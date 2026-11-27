@@ -1,9 +1,9 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.tamutamu/simple-lsp-mcp",
-  "description": "LSP-backed semantic code navigation, bounded impact analysis, verification, and preview-first edits for coding agents; edits are applied only on explicit request.",
+  "description": "LSP symbol search, definitions, references, callers, implementations, and rename for coding agents.",
   "title": "simple-lsp-mcp",
-  "version": "0.10.2",
+  "version": "0.11.0",
   "repository": {
     "url": "https://github.com/tamutamu/simple-lsp-mcp",
     "source": "github"

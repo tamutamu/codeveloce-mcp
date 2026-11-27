@@ -47,18 +47,20 @@ func main() {
 		}
 		return
 	}
-	var root, logLevel string
+	var root, logLevel, resultFormat string
 	var timeout, wait time.Duration
 	var max int
-	var showVersion, autoInstallLSP bool
+	var showVersion, autoInstallLSP, prewarm bool
 
 	// Parse server settings before starting the stdio transport.
 	flag.StringVar(&root, "workspace", "", "workspace root (default: current working directory)")
 	flag.StringVar(&logLevel, "log-level", "info", "debug|info|warn|error")
+	flag.StringVar(&resultFormat, "result-format", "both", "MCP response: both (JSON text + structured), text (JSON only), readable (human-readable source for source-enabled search/relation tools)")
 	flag.DurationVar(&timeout, "request-timeout", 0, "LSP request timeout (default 15s, 180s with managed LSP)")
 	flag.DurationVar(&wait, "diagnostics-wait", 2*time.Second, "push diagnostics wait")
 	flag.IntVar(&max, "max-results", 500, "maximum result count")
 	flag.BoolVar(&showVersion, "version", false, "print version and exit")
+	flag.BoolVar(&prewarm, "prewarm", true, "start installed language servers and load the TypeScript project in the background at startup")
 	flag.BoolVar(&autoInstallLSP, "auto-install-lsp", false, "allow downloading pinned language servers on first use when not installed (requires Go or npx)")
 	flag.Parse()
 
@@ -66,6 +68,10 @@ func main() {
 	if showVersion {
 		fmt.Printf("simple-lsp-mcp %s\n", ver)
 		return
+	}
+	if resultFormat != "both" && resultFormat != "text" && resultFormat != "readable" {
+		fmt.Fprintln(os.Stderr, "invalid --result-format: expected both, text or readable")
+		os.Exit(2)
 	}
 	if root == "" {
 		var err error
@@ -100,7 +106,11 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	server := mcpserver.New(engine, ver)
+	if prewarm {
+		// Background only: the MCP handshake must not wait for a server.
+		engine.Prewarm(ctx)
+	}
+	server := mcpserver.NewWithOptions(engine, ver, resultFormat)
 	if err := server.Run(ctx, &mcp.StdioTransport{}); err != nil && ctx.Err() == nil {
 		slog.Error("mcp server stopped", "error", err)
 	}

@@ -220,6 +220,22 @@ func TestMatchNodesMatchesFlatReceiverQualifiedMethodByLeaf(t *testing.T) {
 	}
 }
 
+func TestMatchNodesMatchesGenericReceiverMethodWithoutTypeParameters(t *testing.T) {
+	nodes := []symbolNode{
+		{Name: "(*Partition[K, V]).GetOrCreate", Segments: []string{"(*Partition[K, V]).GetOrCreate"}, SymbolPath: "(*Partition[K, V]).GetOrCreate"},
+		{Name: "(*Cache).GetOrCreate", Segments: []string{"(*Cache).GetOrCreate"}, SymbolPath: "(*Cache).GetOrCreate"},
+	}
+	for _, requested := range []string{"Partition.GetOrCreate", "(*Partition).GetOrCreate", "Partition[K, V].GetOrCreate", "(*Partition[K, V]).GetOrCreate"} {
+		got := matchNodes(nodes, []string{requested}, false)
+		if len(got) != 1 || got[0].SymbolPath != "(*Partition[K, V]).GetOrCreate" {
+			t.Fatalf("matchNodes(%q) = %#v", requested, got)
+		}
+	}
+	if got := matchNodes(nodes, []string{"Partition", "GetOrCreate"}, false); len(got) != 1 {
+		t.Fatalf("matchNodes(Partition/GetOrCreate) = %#v", got)
+	}
+}
+
 func TestMatchNodesReturnsAmbiguousFlatReceiverQualifiedMethods(t *testing.T) {
 	nodes := []symbolNode{
 		{Name: "(*A).Run", Segments: []string{"(*A).Run"}, SymbolPath: "(*A).Run"},
@@ -227,5 +243,38 @@ func TestMatchNodesReturnsAmbiguousFlatReceiverQualifiedMethods(t *testing.T) {
 	}
 	if got := matchNodes(nodes, []string{"Run"}, false); len(got) != 2 {
 		t.Fatalf("matchNodes = %#v, want two ambiguous methods", got)
+	}
+}
+
+func TestMatchNodesMatchesNestedFieldWrittenAsContainerDotName(t *testing.T) {
+	nodes := []symbolNode{{
+		Name: "contentPlainPlainWords", Segments: []string{"contentPlainPlainWords"},
+		Children: []symbolNode{{
+			Name: "wordCount", ContainerName: "contentPlainPlainWords",
+			Segments: []string{"contentPlainPlainWords", "wordCount"}, SymbolPath: "contentPlainPlainWords/wordCount",
+		}},
+	}}
+	got := matchNodes(nodes, []string{"contentPlainPlainWords.wordCount"}, false)
+	if len(got) != 1 || got[0].SymbolPath != "contentPlainPlainWords/wordCount" {
+		t.Fatalf("matchNodes = %#v", got)
+	}
+}
+
+func TestMatchNodesMatchesGoMethodWrittenAsTypeDotMethod(t *testing.T) {
+	nodes := []symbolNode{
+		{Name: "(*A).Run", Segments: []string{"(*A).Run"}, SymbolPath: "(*A).Run"},
+		{Name: "(B).Run", Segments: []string{"(B).Run"}, SymbolPath: "(B).Run"},
+	}
+	for _, requested := range [][]string{{"A.Run"}, {"(A).Run"}, {"A", "Run"}} {
+		got := matchNodes(nodes, requested, false)
+		if len(got) != 1 || got[0].SymbolPath != "(*A).Run" {
+			t.Fatalf("matchNodes(%q) = %#v, want only (*A).Run", requested, got)
+		}
+	}
+	if got := matchNodes(nodes, []string{"(*B).Run"}, false); len(got) != 1 || got[0].SymbolPath != "(B).Run" {
+		t.Fatalf("matchNodes((*B).Run) = %#v, want (B).Run", got)
+	}
+	if got := matchNodes(nodes, []string{"C.Run"}, false); len(got) != 0 {
+		t.Fatalf("matchNodes(C.Run) = %#v, want none", got)
 	}
 }

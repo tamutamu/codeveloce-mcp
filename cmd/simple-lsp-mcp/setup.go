@@ -25,6 +25,10 @@ func setupCommandOptions(client, binary string, autoInstall bool) (string, []str
 			args = append(args, "--scope", "user")
 		}
 		args = append(args, "simple-lsp", "--", binary)
+		// Both supported coding agents benefit from unescaped code and
+		// compact, human-readable semantic relationships. Avoid changing
+		// the client-wide defaults for structured MCP integrations.
+		args = append(args, "--result-format", "readable")
 		if autoInstall {
 			args = append(args, "--auto-install-lsp")
 		}

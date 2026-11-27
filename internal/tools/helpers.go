@@ -1,11 +1,14 @@
 package tools
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"strings"
+	"regexp"
+	"strconv"
+	"unicode/utf8"
 
 	"github.com/tamutamu/simple-lsp-mcp/internal/core"
 	"github.com/tamutamu/simple-lsp-mcp/internal/document"
@@ -71,6 +74,28 @@ func (e *Engine) document(ctx context.Context, path, languageName string) (langu
 // information to do so safely.
 func (e *Engine) target(ctx context.Context, in map[string]any) (language.Profile, *session.Session, document.Document, protocol.Position, error) {
 	t := targetOf(in)
+	if name := stringVal(in, "name"); name != "" && t.Path != "" && t.Column == 0 && t.SymbolPath == "" && t.SymbolID == "" {
+		text, err := readWorkspaceFile(e.WS, t.Path)
+		if err != nil {
+			return language.Profile{}, nil, document.Document{}, protocol.Position{}, err
+		}
+		column := 0
+		if t.Line > 0 {
+			column, err = columnOfName(text, t.Line, name)
+		}
+		if t.Line < 1 || err != nil {
+			// A failing test names the function, not the line.
+			var line int
+			line, column, err = lineAndColumnOfName(text, name)
+			if err != nil {
+				return language.Profile{}, nil, document.Document{}, protocol.Position{}, err
+			}
+			t.Line = line
+			in["line"] = line
+		}
+		t.Column = column
+		in["column"] = column
+	}
 	if err := t.Validate(); err != nil {
 		return language.Profile{}, nil, document.Document{}, protocol.Position{}, err
 	}
@@ -211,10 +236,6 @@ func (e *Engine) nodeMap(p language.Profile, path, uri, fileHash string, n symbo
 	return x
 }
 
-// locations accepts the three location response shapes permitted by LSP.
-func (e *Engine) locations(raw json.RawMessage, encoding string) ([]core.Location, error) {
-	return e.locationsIn(nil, raw, encoding)
-}
 func (e *Engine) locationsIn(c *fileCache, raw json.RawMessage, encoding string) ([]core.Location, error) {
 	var links []protocol.LocationLink
 	if json.Unmarshal(raw, &links) == nil && len(links) > 0 && links[0].TargetURI != "" {
@@ -259,9 +280,6 @@ func (e *Engine) locationIn(c *fileCache, l protocol.Location, encoding string) 
 	}
 	return core.Location{Path: path, Range: r}, nil
 }
-func (e *Engine) link(l protocol.LocationLink, encoding string) (core.Location, error) {
-	return e.linkIn(nil, l, encoding)
-}
 func (e *Engine) linkIn(c *fileCache, l protocol.LocationLink, encoding string) (core.Location, error) {
 	path, err := normalize.URIPath(e.WS, l.TargetURI)
 	if err != nil {
@@ -275,6 +293,89 @@ func (e *Engine) linkIn(c *fileCache, l protocol.LocationLink, encoding string) 
 }
 
 // rangeFromText converts an LSP range using file content already in memory.
+// columnOfName returns the one-based code-point column of the first whole
+// identifier name on a one-based line. Agents count leading tabs wrongly and
+// then probe column after column; a name on the line needs no counting.
+func columnOfName(text []byte, line int, name string) (int, error) {
+	lines := bytes.Split(text, []byte("\n"))
+	if line < 1 || line > len(lines) {
+		return 0, core.NewError(core.InvalidArgument, "line out of range")
+	}
+	src, needle := lines[line-1], []byte(name)
+	for offset := 0; ; {
+		i := bytes.Index(src[offset:], needle)
+		if i < 0 {
+			return 0, core.NewError(core.SymbolNotFound, "name "+name+" is not on line "+strconv.Itoa(line))
+		}
+		start, end := offset+i, offset+i+len(needle)
+		if (start == 0 || !identifierByte(src[start-1])) && (end == len(src) || !identifierByte(src[end])) {
+			return utf8.RuneCount(src[:start]) + 1, nil
+		}
+		offset = end
+	}
+}
+
+// lineAndColumnOfName finds a whole identifier in the file. A declaration line
+// wins over a later call, so a wrong line still resolves the function to edit.
+// Comment lines never count as declarations: Hono's compose.ts documents
+// "functions ... `koa-compose`" above the real `export const compose`.
+func lineAndColumnOfName(text []byte, name string) (int, int, error) {
+	lines := bytes.Split(text, []byte("\n"))
+	declared := declarationPattern(name)
+	best, bestLine, bestCol := 0, 0, 0
+	for i := range lines {
+		column, err := columnOfName(text, i+1, name)
+		if err != nil {
+			continue
+		}
+		rank := 1
+		switch {
+		case commentLine(lines[i]):
+			rank = 0
+		case declared.Match(lines[i]):
+			return i + 1, column, nil
+		case declarationLine(lines[i]):
+			rank = 2
+		}
+		if rank > best {
+			best, bestLine, bestCol = rank, i+1, column
+		}
+	}
+	if bestLine == 0 {
+		return 0, 0, core.NewError(core.SymbolNotFound, "name "+name+" is not in the file")
+	}
+	return bestLine, bestCol, nil
+}
+
+// declarationPattern matches a line that declares name: a declaration keyword
+// directly before it (a Go receiver may sit in between), or a class method
+// header that opens a body.
+func declarationPattern(name string) *regexp.Regexp {
+	n := regexp.QuoteMeta(name)
+	return regexp.MustCompile(`(?:^|[^\w$])(?:func|function|const|let|var|class|interface|type|def|enum|struct)\s+(?:\([^)]*\)\s*)?\*?` + n + `(?:[^\w$]|$)` +
+		`|^\s*(?:(?:export|default|public|private|protected|static|async|readonly|override|abstract|get|set)\s+)*#?` + n + `\s*(?:<[^>]*>)?\s*\(.*\{\s*$`)
+}
+
+func commentLine(src []byte) bool {
+	trimmed := bytes.TrimSpace(src)
+	for _, prefix := range []string{"//", "/*", "*", "#"} {
+		if bytes.HasPrefix(trimmed, []byte(prefix)) {
+			return true
+		}
+	}
+	return false
+}
+
+func declarationLine(src []byte) bool {
+	trimmed := bytes.TrimSpace(src)
+	for _, keyword := range []string{"func ", "function ", "const ", "let ", "class ", "interface ", "type ", "def "} {
+		if bytes.Contains(trimmed, []byte(keyword)) {
+			return true
+		}
+	}
+	return false
+}
+
 func rangeFromText(text []byte, r protocol.Range, encoding string) (core.Range, error) {
 	a, err := document.FromLSP(text, r.Start, encoding)
 	if err != nil {
@@ -349,15 +450,4 @@ func languageName(key string) string {
 		return "typescript"
 	}
 	return key
-}
-func sliceRange(b []byte, r core.Range) []byte {
-	lines := strings.SplitAfter(string(b), "\n")
-	if r.Start.Line < 1 || r.Start.Line > len(lines) {
-		return nil
-	}
-	end := r.End.Line
-	if end > len(lines) {
-		end = len(lines)
-	}
-	return []byte(strings.Join(lines[r.Start.Line-1:end], ""))
 }

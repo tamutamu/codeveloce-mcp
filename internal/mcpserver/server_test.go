@@ -1,203 +1,295 @@
 package mcpserver
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/tamutamu/simple-lsp-mcp/internal/tools"
 )
 
-func TestDefinitionsContainExactlyTheSpecifiedTools(t *testing.T) {
-	want := []string{
-		"find_symbol", "get_symbol_outline", "get_symbol_context", "get_semantic_slice", "impact_analysis", "verify_change",
-		"rename_symbol", "format_document", "get_code_actions", "apply_code_action", "get_diagnostics",
-		"search_symbols", "list_workspace_symbols", "get_document_symbols", "get_symbol", "get_hover",
-		"get_definition", "find_references", "find_implementations", "get_type_definition", "get_declaration",
-		"get_incoming_calls", "get_outgoing_calls", "get_supertypes", "get_subtypes", "onboard",
+func TestServerAdvertisesDiscoverableMetadata(t *testing.T) {
+	server := New(nil, "test-version")
+	clientTransport, serverTransport := mcp.NewInMemoryTransports()
+	serverSession, err := server.Connect(context.Background(), serverTransport, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	ds := definitions()
-	if len(ds) != len(want) {
-		t.Fatalf("got %d tools, want %d", len(ds), len(want))
+	client := mcp.NewClient(&mcp.Implementation{Name: "metadata-test", Version: "1"}, nil)
+	clientSession, err := client.Connect(context.Background(), clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for i, d := range ds {
-		if d.name != want[i] {
-			t.Fatalf("tool[%d] = %q, want %q", i, d.name, want[i])
-		}
-		if d.schema["type"] != "object" {
-			t.Fatalf("%s lacks object schema", d.name)
+	t.Cleanup(func() {
+		_ = clientSession.Close()
+		_ = serverSession.Wait()
+	})
+
+	info := clientSession.InitializeResult().ServerInfo
+	if info.Title == "" {
+		t.Fatal("server initialization omitted its human-readable title")
+	}
+	listed, err := clientSession.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range listed.Tools {
+		if tool.Title == "" || tool.Description == "" {
+			t.Fatalf("tool %q omitted discovery metadata: title=%q description=%q", tool.Name, tool.Title, tool.Description)
 		}
 	}
 }
 
-func TestToolCatalogStaysWithinPromptBudget(t *testing.T) {
-	const maxBytes = 25 * 1024
-	catalog := make([]*mcp.Tool, 0, len(definitions()))
-	for _, d := range definitions() {
-		catalog = append(catalog, &mcp.Tool{
-			Name: d.name, Description: d.description, InputSchema: d.schema,
-			OutputSchema: objectSchema(), Annotations: toolAnnotations(d.name),
-		})
+var expectedTools = []string{
+	"search_symbols", "get_definition", "find_references",
+	"get_incoming_calls", "find_implementations", "rename_symbol",
+	"describe_symbol", "file_outline", "check_errors", "refactor",
+}
+
+func TestMinimalLSPToolSurface(t *testing.T) {
+	ds := definitions()
+	if len(ds) != len(expectedTools) {
+		t.Fatalf("got %d tools, want %d", len(ds), len(expectedTools))
+	}
+	seen := map[string]bool{}
+	for i, d := range ds {
+		if d.name != expectedTools[i] {
+			t.Fatalf("tool[%d] = %q, want %q", i, d.name, expectedTools[i])
+		}
+		if seen[d.name] {
+			t.Fatalf("duplicate tool: %s", d.name)
+		}
+		seen[d.name] = true
+		if d.schema["type"] != "object" || d.call == nil {
+			t.Fatalf("invalid definition: %s", d.name)
+		}
+	}
+	for _, deleted := range []string{
+		"find_symbol", "get_symbol_outline", "get_symbol_context", "get_semantic_slice",
+		"impact_analysis", "verify_change", "get_symbol", "onboard",
+		"preview_rename", "format_document", "get_code_actions", "apply_code_action",
+		"get_diagnostics", "list_workspace_symbols", "get_document_symbols", "get_hover",
+		"inspect_symbol", "get_type_definition", "get_declaration", "get_outgoing_calls",
+		"get_supertypes", "get_subtypes",
+	} {
+		if seen[deleted] {
+			t.Fatalf("obsolete tool remains: %s", deleted)
+		}
+	}
+}
+
+func TestToolCatalogStaysSmall(t *testing.T) {
+	ds := definitions()
+	catalog := make([]*mcp.Tool, 0, len(ds))
+	for _, d := range ds {
+		catalog = append(catalog, &mcp.Tool{Name: d.name, Description: d.description, InputSchema: d.schema, OutputSchema: objectSchema(), Annotations: toolAnnotations(d.name)})
 	}
 	encoded, err := json.Marshal(catalog)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(encoded) > maxBytes {
-		t.Fatalf("MCP tool catalog is %d bytes; budget is %d bytes. Keep the full API, but compact metadata before growing the model-visible surface.", len(encoded), maxBytes)
+	if len(encoded) > 20*1024 {
+		t.Fatalf("MCP tool catalog uses %d bytes", len(encoded))
 	}
 }
 
-func TestPreferredAgentWorkflowToolsComeFirstWithoutRemovingPrimitives(t *testing.T) {
-	wantPrefix := []string{
-		"find_symbol", "get_symbol_outline", "get_symbol_context", "get_semantic_slice", "impact_analysis", "verify_change",
-		"rename_symbol", "format_document", "get_code_actions", "apply_code_action", "get_diagnostics",
+func TestDirectTargetToolsUseShortInputs(t *testing.T) {
+	want := map[string][]string{
+		"get_definition":       {"path", "line", "name", "column"},
+		"find_references":      {"path", "symbol_path"},
+		"find_implementations": {"path", "symbol_path"},
+		"get_incoming_calls":   {"path", "symbol_path"},
+		"rename_symbol":        {"path", "symbol_path", "new_name", "apply"},
 	}
-	ds := definitions()
-	for i, want := range wantPrefix {
-		if ds[i].name != want {
-			t.Fatalf("preferred tool %d = %q, want %q", i, ds[i].name, want)
-		}
-	}
-	for _, primitive := range []string{"get_definition", "find_references", "find_implementations", "get_type_definition", "get_declaration", "get_incoming_calls", "get_outgoing_calls", "get_supertypes", "get_subtypes"} {
-		found := false
-		for _, d := range ds {
-			if d.name == primitive {
-				found = true
-				break
-			}
-		}
-		if !found {
-			t.Fatalf("required low-level primitive %q was removed", primitive)
-		}
-	}
-}
-
-func TestDiscoveryToolDescriptionsGuideCodeInvestigation(t *testing.T) {
-	descriptions := map[string]string{}
-	for _, definition := range definitions() {
-		descriptions[definition.name] = definition.description
-	}
-	for name, phrase := range map[string]string{
-		"search_symbols":       "non-empty",
-		"get_document_symbols": "prefer it over reading source text",
-	} {
-		if !strings.Contains(strings.ToLower(descriptions[name]), phrase) {
-			t.Fatalf("%s description does not guide MCP selection: %q", name, descriptions[name])
-		}
-	}
-}
-
-func TestWorkspaceListingIsDistinctFromSearch(t *testing.T) {
+	byName := map[string]definition{}
 	for _, d := range definitions() {
-		if d.name != "list_workspace_symbols" {
-			continue
-		}
-		if required, _ := d.schema["required"].([]string); len(required) != 0 {
-			t.Fatal("workspace listing must not require a query or language")
-		}
-		props := d.schema["properties"].(map[string]any)
-		if _, hasQuery := props["query"]; hasQuery {
-			t.Fatal("workspace listing must not accept query")
-		}
-		if _, hasCursor := props["cursor"]; !hasCursor {
-			t.Fatal("workspace listing needs pagination")
-		}
-		return
+		byName[d.name] = d
 	}
-	t.Fatal("workspace enumeration tool not registered")
-}
-
-func TestTargetToolsAcceptSymbolPath(t *testing.T) {
-	for _, name := range []string{"get_definition", "find_references", "find_implementations", "get_type_definition", "get_declaration", "get_incoming_calls", "get_outgoing_calls", "get_supertypes", "get_subtypes", "get_hover"} {
-		found := false
-		for _, d := range definitions() {
-			if d.name != name {
-				continue
-			}
-			found = true
-			properties := d.schema["properties"].(map[string]any)
-			if _, ok := properties["symbol_path"]; !ok {
-				t.Fatalf("%s schema lacks symbol_path: %#v", name, properties)
+	for name, keys := range want {
+		d, ok := byName[name]
+		if !ok {
+			t.Fatalf("missing %s", name)
+		}
+		p := d.schema["properties"].(map[string]any)
+		if len(p) != len(keys) {
+			t.Fatalf("%s properties = %v, want %v", name, keysOf(p), keys)
+		}
+		for _, key := range keys {
+			if _, ok := p[key]; !ok {
+				t.Fatalf("%s missing %s", name, key)
 			}
 		}
-		if !found {
-			t.Fatalf("tool %q not found", name)
-		}
-	}
-}
-
-func TestTargetToolsInferLanguage(t *testing.T) {
-	for _, name := range []string{"find_symbol", "get_symbol_context", "get_semantic_slice", "get_definition", "find_references", "get_hover", "impact_analysis", "rename_symbol"} {
-		for _, d := range definitions() {
-			if d.name != name {
-				continue
-			}
-			required, _ := d.schema["required"].([]string)
-			for _, field := range required {
-				if field == "language" {
-					t.Fatalf("%s still requires language", name)
-				}
+		for _, v := range schemaRequired(d.schema) {
+			if v == "language" {
+				t.Fatalf("%s still requires language", name)
 			}
 		}
 	}
 }
 
-func TestResultStructuredAndTextContentMatch(t *testing.T) {
-	v := map[string]any{"symbols": []string{"one"}}
-	r := result(v, false)
-	if r.StructuredContent == nil || len(r.Content) != 1 {
-		t.Fatal("missing result content")
+func keysOf(p map[string]any) []string {
+	out := make([]string, 0, len(p))
+	for k := range p {
+		out = append(out, k)
 	}
-	b, err := json.Marshal(r.StructuredContent)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(b) != `{"symbols":["one"]}` {
-		t.Fatalf("unexpected structured content: %s", b)
-	}
+	return out
 }
 
-func TestServerInstructionsGuideAgentTowardHighLevelTools(t *testing.T) {
-	for _, phrase := range []string{"get_symbol_context", "get_semantic_slice", "get_symbol_outline", "impact_analysis", "verify_change", "repair_candidates", "apply_code_action", "symbol_id", "INCOMPLETE_SEARCH"} {
-		if !strings.Contains(serverInstructions, phrase) {
-			t.Fatalf("server instructions missing %q: %s", phrase, serverInstructions)
+func schemaRequired(schema map[string]any) []string {
+	raw, _ := schema["required"].([]string)
+	return raw
+}
+
+func TestSimpleServerInstructions(t *testing.T) {
+	// Codex shows only the first ~247 characters before the MCP is opened. That
+	// preview must be the measured v3 text, which drives the six relation tools.
+	const measured = "Rename: rename_symbol first, not rg or sed. Who calls it: get_incoming_calls. Every use, tests included: find_references. Implementers: find_implementations. Declaration a call runs: get_definition. Unknown file: search_symbols."
+	if !strings.HasPrefix(serverInstructions, measured) || len(measured) > 247 {
+		t.Fatalf("instructions must start with the measured v3 text within the preview: %q", serverInstructions)
+	}
+	if len(serverInstructions) > 400 {
+		t.Fatalf("instructions too long: %d", len(serverInstructions))
+	}
+	for _, d := range definitions() {
+		if !strings.Contains(serverInstructions, d.name) {
+			t.Fatalf("instructions never name %s, so the agent has no reason to open the MCP for it", d.name)
 		}
 	}
-	if len(serverInstructions) > 900 {
-		t.Fatalf("server instructions are too verbose for model-visible initialization guidance: %d bytes", len(serverInstructions))
+	for _, deleted := range []string{"impact_analysis", "get_semantic_slice", "get_symbol_context", "verify_change", "inspect_symbol", "get_diagnostics", "get_hover"} {
+		if strings.Contains(serverInstructions, deleted) {
+			t.Fatalf("removed tool remains in instructions: %s", deleted)
+		}
+	}
+	for _, wanted := range []string{
+		"After edits: check_errors",
+		"Types: describe_symbol",
+	} {
+		if !strings.Contains(serverInstructions, wanted) {
+			t.Fatalf("instructions missing %q", wanted)
+		}
+	}
+	if strings.Contains(serverInstructions, "Test: rg") {
+		t.Fatal("normal edits must not be sent to rg")
+	}
+	if strings.Contains(serverInstructions, "not a file") {
+		t.Fatal("a named file is the input of five tools; the preview must not tell the model to skip them")
 	}
 }
 
-func TestToolAnnotationsMarkReadsAndExplicitWrites(t *testing.T) {
+func TestWritesAreExplicitAndReadsStayReadOnly(t *testing.T) {
+	writes := map[string]bool{"rename_symbol": true, "refactor": true}
 	for _, d := range definitions() {
 		a := toolAnnotations(d.name)
 		if a.OpenWorldHint == nil || *a.OpenWorldHint {
-			t.Fatalf("%s must be closed-world", d.name)
+			t.Fatalf("open world: %s", d.name)
 		}
-		if d.name == "onboard" || d.name == "rename_symbol" || d.name == "format_document" || d.name == "apply_code_action" {
-			if a.ReadOnlyHint || a.DestructiveHint == nil || !*a.DestructiveHint {
-				t.Fatalf("%s annotations must declare an explicit write: %#v", d.name, a)
+		if writes[d.name] {
+			if a.DestructiveHint == nil || !*a.DestructiveHint || a.ReadOnlyHint {
+				t.Fatalf("missing write annotation: %s", d.name)
 			}
-			continue
-		}
-		if !a.ReadOnlyHint {
-			t.Fatalf("%s must be marked read-only", d.name)
+		} else if !a.ReadOnlyHint {
+			t.Fatalf("read tool unmarked: %s", d.name)
 		}
 	}
 }
 
-func TestEnumeratedInputsUseJSONSchemaEnums(t *testing.T) {
-	props := allProperties()
-	languageSchema, _ := props["language"].(map[string]any)
-	if values, ok := languageSchema["enum"].([]any); !ok || len(values) == 0 {
-		t.Fatalf("language schema must advertise enum values: %#v", languageSchema)
+func TestCatalogHasTheTools(t *testing.T) {
+	defs := definitions()
+	if len(defs) != len(expectedTools) {
+		t.Fatalf("catalog has %d tools, want %d", len(defs), len(expectedTools))
 	}
-	for _, name := range []string{"include", "kinds", "severities"} {
-		schema, _ := props[name].(map[string]any)
-		items, _ := schema["items"].(map[string]any)
-		if values, ok := items["enum"].([]any); !ok || len(values) == 0 {
-			t.Fatalf("%s item schema must advertise enum values: %#v", name, schema)
+	for i, name := range expectedTools {
+		if defs[i].name != name {
+			t.Fatalf("tool %d is %s, want %s", i, defs[i].name, name)
+		}
+	}
+	catalog := make([]*mcp.Tool, 0, len(defs))
+	for _, d := range defs {
+		catalog = append(catalog, &mcp.Tool{Name: d.name, Description: d.description, InputSchema: d.schema, OutputSchema: objectSchema(), Annotations: toolAnnotations(d.name)})
+	}
+	data, err := json.Marshal(catalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Resent on every model turn: about 1.3k tokens for ten tools.
+	if len(data) > 5200 {
+		t.Fatalf("catalog is %d bytes, want <= 5200", len(data))
+	}
+}
+
+func TestRelationToolsReturnMatchingLines(t *testing.T) {
+	for _, name := range []string{"get_definition", "find_implementations", "get_incoming_calls"} {
+		in := map[string]any{}
+		prepareRelationInput(name, in)
+		if in["relation_view"] != "lines" {
+			t.Fatalf("%s view = %v", name, in["relation_view"])
+		}
+	}
+}
+
+func TestReferencesAlwaysReturnLines(t *testing.T) {
+	base := definition{call: func(_ context.Context, _ *tools.Engine, in map[string]any) (map[string]any, error) {
+		return map[string]any{"relation_view": in["relation_view"], "reference_view": in["reference_view"]}, nil
+	}}
+	in := map[string]any{"path": "a.go", "symbol_path": "Run", "reference_view": "files"}
+	out, err := referenceLines(context.Background(), nil, base, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out["relation_view"] != "lines" || out["reference_view"] != nil {
+		t.Fatalf("references = %#v, want every matching line", out)
+	}
+}
+
+func TestRenameRemainsDestructive(t *testing.T) {
+	if !*toolAnnotations("rename_symbol").DestructiveHint {
+		t.Fatal("rename apply must remain marked destructive")
+	}
+	if !toolAnnotations("find_references").ReadOnlyHint {
+		t.Fatal("find_references should be read-only")
+	}
+}
+
+func TestTextOnlyModeDoesNotDuplicateStructuredPayload(t *testing.T) {
+	payload := map[string]any{"symbols": []string{"one", "two"}}
+	both := resultWithFormat(payload, false, "both")
+	textOnly := resultWithFormat(payload, false, "text")
+	if both.StructuredContent == nil || textOnly.StructuredContent != nil {
+		t.Fatal("MCP result format did not control duplication")
+	}
+	if len(textOnly.Content) != 1 || outputSchemaForFormat("text") != nil || outputSchemaForFormat("both") == nil {
+		t.Fatal("invalid text-only protocol contract")
+	}
+	wireBoth, err := json.Marshal(both)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wireText, err := json.Marshal(textOnly)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(wireText) >= len(wireBoth) {
+		t.Fatalf("text-only payload did not shrink: text=%d both=%d", len(wireText), len(wireBoth))
+	}
+}
+
+// A call with only the required fields must identify a target. find_references
+// and rename_symbol used to accept {path} alone and then fail with "specify
+// exactly one of symbol_id, symbol_path, or path with line and column".
+func TestRequiredFieldsIdentifyATarget(t *testing.T) {
+	for _, d := range definitions() {
+		switch d.name {
+		case "search_symbols", "file_outline", "check_errors", "refactor":
+			continue // file-level or workspace-level, not a symbol target
+		}
+		required := map[string]bool{}
+		for _, v := range schemaRequired(d.schema) {
+			required[v] = true
+		}
+		if !required["symbol_path"] && !(required["path"] && required["name"]) {
+			t.Errorf("%s requires %v, which does not name a symbol", d.name, schemaRequired(d.schema))
 		}
 	}
 }

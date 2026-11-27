@@ -25,7 +25,7 @@ jobs:
           market = json.loads(Path('.claude-plugin/marketplace.json').read_text())
           server = json.loads(Path('.mcp.json').read_text())
           assert codex['skills'] == './skills/'
-          assert server['mcpServers']['simple-lsp']['args'] == ['--auto-install-lsp']
+          assert '--auto-install-lsp' in server['mcpServers']['simple-lsp']['args']
           assert codex['version'] == claude['version'] == market['plugins'][0]['version']
           PYVALID
           sh -n skills/simple-lsp-mcp-setup/scripts/install-release.sh
@@ -40,10 +40,10 @@ jobs:
           npm install -g typescript@6 typescript-language-server pyright
           test -f "$(npm root -g)/typescript/lib/tsserver.js"
           echo "SIMPLE_LSP_TSSERVER_PATH=$(npm root -g)/typescript/lib/tsserver.js" >> "$GITHUB_ENV"
-      - name: Real LSP integration tests (Go, TypeScript, Python, mixed monorepo, edits)
+      - name: Real LSP integration tests (Go, TypeScript, Python, monorepo, rename)
         env:
           SIMPLE_LSP_REAL_LSP: '1'
-        run: go test ./internal/tools -run '^(TestImpactAnalysisWithGopls|TestReal(LanguageServers|GoMonorepoSearchesEveryServer|GoSemanticSlice|WorkspaceEnumeration|ReactFastAPIMonorepoExample|LSPEditing|TypeScriptRangeFormatting|SemanticRenameAcrossLanguages|SemanticChangeGuard.*|AutoDetectedLanguageServers|GoImpactForNonCallable|GoImpactFromUseSite|ImpactForDataSymbolsAcrossLanguages))$' -count=1 -v -timeout=6m
+        run: go test ./internal/tools -run '^TestReal' -count=1 -v -timeout=6m
   windows-plugin-script:
     runs-on: windows-latest
     steps:

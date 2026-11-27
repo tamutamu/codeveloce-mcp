@@ -79,8 +79,3 @@ func ForSessionKey(key, path string) (Profile, error) {
 	}
 	return Profile{}, core.NewError(core.UnsupportedLanguage, "unsupported language server profile")
 }
-
-// SessionKeys returns the configured language-server profile names.
-func SessionKeys() []string {
-	return []string{"python", "typescript-javascript", "go", "html", "css"}
-}

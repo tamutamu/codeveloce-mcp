@@ -5,7 +5,90 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+
 ## [Unreleased]
+
+### Changed
+
+- The relation and rename tools are six: `search_symbols`, `get_definition`, `find_references`, `get_incoming_calls`, `find_implementations`, `rename_symbol` (four assist tools are listed under Added). Schemas are short; `rename_symbol` is annotated destructive. `rename_symbol`'s description says to call it with `apply=true` directly; `apply=false` previews.
+- Relation tools always return matching lines; `relation_view`, `source_limit` and `max_lines` are no longer exposed. `find_references` returns one sorted `path:line: preview` list (numeric line order, one entry per line, tests and aliased imports included).
+- `get_definition` needs only `path` and `name`; a missing or wrong `line` falls back to the declaration line of `name` in that file, ignoring comment lines.
+- Readable mode: empty results say what to check (e.g. `No declaration found…`, `No callers found…`); results hit by a warm-up limit carry an `Incomplete: …` line; errors are `Error (CODE): message` plus `Next: …`, with LSP stack traces stripped.
+- `search_symbols` without a language searches every configured project language (Go, Python, TypeScript), including monorepo subprojects. It skips TypeScript servers nested under another TypeScript root and servers whose root has no file mentioning the query. Readable lines are `path:line — symbol_path (kind)`.
+- Absolute paths inside the workspace are accepted and normalized to workspace-relative.
+- `get_incoming_calls` headings are the call site, `path:line:col — Caller (kind)`, with `+N more calls in this caller`. A nested TypeScript/Python helper is reported as its enclosing method, `via nested <name>`.
+- Candidate-file warm-up is cached per query and invalidated when any source file changes. Read tools continue past warm-up limits (40000 files / 512 MiB / 512 matching files) and mark the result incomplete; `rename_symbol` still fails closed.
+
+### Added
+
+- Four tools for everyday edits (catalog now ten tools, about 5.2 KB):
+  - `describe_symbol(path, name)`: hover signature/type/docs plus the members of the type.
+  - `file_outline(path)`: declaration tree with line ranges.
+  - `check_errors(paths?)`: errors and warnings for the given files or the git-changed files. Only diagnostics computed for the current content are returned: versioned publishes must match the sent version; for unversioned servers (tsserver), a publish after the change, or a quiet period with the last publish newer than the content.
+  - `refactor(path, line?, action?)`: list code actions for a line/range or file-level source actions, and apply one. Command-based actions are applied by capturing `workspace/applyEdit` during `workspace/executeCommand`. Annotated destructive.
+- `--prewarm` (default true): at startup, in the background, start one installed language server per language (TypeScript, Go, Python), the one owning the most source files, and load the tsconfig project for TypeScript. It never blocks the MCP handshake and never downloads; servers needing `--auto-install-lsp` provisioning are skipped. Disable with `--prewarm=false`.
+
+### Removed
+
+- Tools no longer in the public catalog: `get_document_symbols`, `list_workspace_symbols`, `get_hover`, `get_diagnostics` (superseded by `check_errors`), `get_type_definition`, `get_declaration`, `get_outgoing_calls`, `get_supertypes`, `get_subtypes`, `get_code_actions`, `apply_code_action` (superseded by `refactor`), `format_document`, `inspect_symbol`, `preview_rename`. Older entries below describe some of these tools.
+
+### Coding-agent tool economy (2026-10-26)
+
+- Extend `inspect_symbol` with `targets` for 1–8 exact semantic symbols, returning a bounded array of code views with explicit errors. Preserve the original single-target response.
+- An experimental 11-tool read-only catalog (never shipped as a CLI flag) measured MCP catalog JSON **20,319 → 11,507 B (−43.4%)**; this does not establish a Codex token savings. Batching three symbol reads into one MCP request produced identical source and no significant warm-backend latency reduction.
+- [Audit and measurement method](docs/benchmarks/coding-profile-batch-2026-10-26.md).
+
+### Editing context
+
+- Add \`inspect_symbol(view=edit)\`: return precisely one semantically located source declaration with leading decorators and small, referenced current-module import/assignment context when present. Ordinary \`view=source|signature|location\` behavior stays intact; neither the whole file nor unrelated imports are dumped by default.
+- Declare source limits and lexical dependency-selection limits explicitly. Preserve exact LSP target identity; reuse current workspace snapshot; no external dependency files are read without request.
+- Test Python route decorators/multiline imports, module binding dependencies, TypeScript imports, scope isolation, UTF-8/bounds and real Go/Python/TypeScript LSP operations.
+- Benchmark against the same pinned FastAPI tasks with independent acceptance tests. Smaller tool outputs do **not** guarantee lower model token use or faster coding; see [evaluation](docs/benchmarks/fastapi-codex-edit-context-2026-10-25.md).
+
+### Evidence
+
+- Verify the new output contracts on the pinned FastAPI template using real MCP requests: compact eight-symbol listing 1,649 B versus detailed 3,062 B (−46.1%); complete 14-location reference results remain consistent when actual source lines are requested.
+- Complete a cautiously scoped two-task Codex A/B (four independently accepted coding runs) after usage quota reset. MCP-assisted runs used nine successful tools, completed both sample tasks faster, but consumed more input tokens. **Insufficient repetitions to establish a general benefit.** See [measured study](docs/benchmarks/fastapi-codex-action-first-2026-10-25.md).
+
+### Design
+
+- Start from **39 documented coding-agent actions**: map action to minimum evidence and authoritative provider. Leave grep, file edits, Git, test runners and decisions outside the MCP. See [action-to-information matrix](docs/agent-coding-information-needs.md).
+- Return compact symbol discovery results by default; `detail=full` retains original ranges. Return actual implementation text only for a requested symbol using `inspect_symbol(view=source)`.
+- When a file and symbol path are known, call `inspect_symbol` directly without an unnecessary outline call.
+
+### Added
+
+- Introduce `inspect_symbol` with `view=source|signature|location`. An agent can request actual code, a bounded declaration header or only a range for the same semantic LSP target. Source is workspace-confined and truncation is explicitly reported.
+- Add `relation_view=lines` to semantic definition/reference/declaration/implementation tools to return the exact source line with each LSP location on demand; location-only responses remain the default.
+
+### Changed
+
+- Update Claude/Codex instructions and the setup skill to select the smallest useful response for the coding task and avoid redundant full-file reads.
+
+### Changed
+
+- Return concise navigable `get_document_symbols` outlines by default; `detail=full` preserves the complete previous output including local variables and full ranges. Retain `symbol_id` for semantic follow-up. No extra public MCP tools.
+
+### Evidence
+
+- Measured 196,189 of 225,177 bytes (87%) of successful MCP tool text output in the 36-session Codex FastAPI study came from document-symbol dumps. On a fresh Pyright request the default output dropped from 9,800 to 611 bytes (93.8%); TypeScript from 4,733 to 731 bytes (84.6%). This is **not** a coding-agent productivity measurement.
+
+### Fixed
+
+- Position-based `find_references` and incoming hierarchy requests now reuse the LSP's read-only rename preparation to identify the symbol before bounded project warm-up, avoiding incomplete Python/TypeScript cross-file results on the first query.
+- Extend real Pyright/TypeScript Language Server tests to ensure unopened file references are discovered for one-based path/line/column targets.
+
+### Evidence
+
+- Repeat direct-LSP measurements on the official FastAPI template, publishing both correctness gains and added first-reference latency without claiming a coding-agent productivity win.
+
+## [0.11.0] - 2026-10-24
+
+### Changed
+
+- Replace the 26-tool aggregate MCP surface with **18 focused LSP primitives**; agents now choose individual semantic queries without mandatory workflows. This removes eight publicly exposed tools: `find_symbol`, `get_symbol_outline`, `get_symbol_context`, `get_semantic_slice`, `impact_analysis`, `verify_change`, `get_symbol`, and `onboard`.
+- Delete the unused composite impact/slice/verification implementations and Git baseline/diff helper subsystem; preserve workspace-wide symbol listing, symbol-path and symbol-id targets, and LSP rename, formatting, code actions and diagnostics.
+- Update Claude/Codex project instructions, MCP server instructions, setup skill, and current README to avoid unnecessary forced calls. Historic A/B benchmark data remain explicitly labeled as the old 26-tool version, not a measurement of this lean variant.
 
 ## [0.10.2] - 2026-10-24
 

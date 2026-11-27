@@ -5,62 +5,100 @@
 [![Latest release](https://img.shields.io/github/v/release/tamutamu/simple-lsp-mcp)](https://github.com/tamutamu/simple-lsp-mcp/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**A semantic development layer for coding agents, powered by the language servers you already trust.**
+**A lightweight bridge between coding agents and real language servers.**
 
-`simple-lsp-mcp` gives Claude Code, Codex, and other MCP clients one consistent API to **understand code and make LSP-computed changes** across languages. It keeps the language server's semantic precision, but packages common coding-agent tasks into fewer, bounded tool calls.
+`simple-lsp-mcp` exposes **six LSP tools** to Claude Code, Codex, and other MCP clients. It supplies declaration search, definitions, references, incoming calls, implementations, and LSP-computed renames. **The agent** decides what to inspect and whether a change is safe; the MCP does not synthesize an impact graph, rerun its own Git analysis, or dictate a development workflow.
 
 ```text
-understand  → get_semantic_slice / get_symbol_context
-assess      → impact_analysis
-verify      → verify_change
-rename      → rename_symbol
-format      → format_document
-quick-fix   → get_code_actions → apply_code_action
+find a declaration → search_symbols
+follow a link      → get_definition / find_references / find_implementations
+who calls it       → get_incoming_calls
+make a change      → rename_symbol
 ```
-
-The high-level tools come first because they answer complete agent tasks. The precise LSP primitives — definitions, references, implementations, callers/callees, supertypes/subtypes, declarations, and type definitions — **remain available** when a caller needs exactly one relation. Nothing useful is hidden behind a separate mode.
 
 ### Why this exists
 
-Coding agents can reason well once they have the right semantic context. The expensive part is often finding that context and changing code without guessing from text. Plain grep produces name collisions and string matches; reading whole files burns context; raw LSP calls can require several model-visible round trips.
+Text search finds spelling matches; LSP resolves **which declaration a usage refers to**, its exact callers, and its implementations, and skips same-named symbols elsewhere. The relation tools return each matching source line (`path:line: preview`), so the agent usually does not need to reopen files to see the use site. `search_symbols(include_source=true)` returns the declaration body when exactly one declaration matches.
 
-`simple-lsp-mcp` turns those primitives into agent-oriented operations:
+### When coding agents should use it
 
-- `find_symbol` — resolve a human-readable symbol without first knowing its file.
-- `get_symbol_outline` — inspect structure without returning source text.
-- `get_symbol_context` — source plus selected callers, callees, references, and implementations in one call.
-- `get_semantic_slice` — gather a bounded semantic source neighborhood for understanding or changing a symbol.
-- `impact_analysis` — trace likely change impact using **LSP references → enclosing document symbols → incoming call hierarchy**, alongside implementations. For a changed constant, field or type, identify the actual referencing functions (`direct.dependent_symbols`), their test candidates, and—with `depth: 2` or `3`—their upstream callers (`indirect.callers`). Functions retain direct caller analysis. A source position on a symbol **use-site** (including a nested field) is resolved to an unambiguous in-workspace declaration using LSP definition, not string search. A bounded response exposes `analysis_mode: call_hierarchy | references_only | reference_usage_graph` and incomplete/truncated metadata; it never claims a candidate necessarily requires an edit.
-- `verify_change` — Semantic Change Guard: compare the current Git diff with LSP impact, related tests, and current diagnostics before an agent declares the task complete.
-- `rename_symbol` — preview/apply a cross-file rename calculated by the language server.
-- `format_document` — preview/apply document or range formatting.
-- `get_code_actions` / `apply_code_action` — inspect and apply WorkspaceEdit-backed LSP fixes.
+Use it for true callers, every use of a declaration (including tests and aliased imports), implementations, and cross-file renames. Use `rg` for literal text, and tests to verify behavior. The project instructions do **not** require arbitrary LSP calls before every edit. A tool call that cannot change the next decision is unnecessary.
 
-Example: with `impact_analysis({"symbol_path":"TaxRate","path":"config.go","depth":2})`, the MCP can show a reference inside `Invoice` and then its caller `HandleInvoice` even when `HandleInvoice` does not mention `TaxRate` at all. It can also mark `TestTaxRate` as a **test candidate** when that test directly references the symbol. All identities and edges come from LSP results, not identifier-string guesses. This is a navigation aid, **not proof of a bug or missing edit**. The same feature was exercised on the real [full-stack-fastapi-template](https://github.com/fastapi/full-stack-fastapi-template) (`settings → send_email → recover_password`); see [measured evidence](docs/evidence.md#real-application-verification-not-only-synthetic-fixtures).
+For example, before changing a function's signature, `get_incoming_calls(path, symbol_path)` lists the call sites, and `find_references(path, symbol_path)` adds tests and non-call uses such as function values. To rename a declaration and not the same-named methods elsewhere, call `rename_symbol(symbol_path, new_name, path, apply=true)`. This is not a claim that every task becomes faster.
 
-```text
-❌ grep → read → grep → infer → edit matching text → hope
-✅ semantic context → impact → LSP-computed edit → verify_change → finish
+See [General-development workflows](docs/general-development.md) for command examples. The installer registers **readable** mode (`--result-format readable`) for both Codex and Claude Code, while structured JSON modes remain available explicitly.
+
+### Codex comparison on Hono, current ten-tool build (27 November 2026)
+
+Codex CLI 0.171.0 (`gpt-6-luna`, effort `max`) ran eight ordinary Japanese requests on [Hono](https://github.com/honojs/hono) `75ff8e3`, with and without simple-lsp. Prompts name no tools. Each task ran 3 laps per arm, each session on a fresh Codex process with no warmup turn, and every run was correct (48/48). List answers are graded by the TypeScript compiler, not by the MCP. Numbers are medians.
+
+| Task | Time | Input tokens | MCP calls per lap |
+| --- | ---: | ---: | --- |
+| Rename a function that has a same-named decoy | 72s → 53s (−26%) | 145k → 113k (−22%) | 2,2,2 |
+| List callers | 48s → 35s (−26%) | 93k → 79k (−16%) | 1,1,1 |
+| List every implementer of an interface (18 classes) | 66s → 60s (−10%) | 184k → 153k (−17%) | 1,0,1 |
+| List every use, including aliased imports | 33s → 30s (−7%) | 68k → 54k (−21%) | 1,1,0 |
+| Find which declaration a re-exported call runs | 26s → 24s (−5%) | 74k → 56k (−24%) | 0,1,1 |
+| Add a method to an interface and every implementer | 184s → 170s (−8%) | 483k → 415k (−14%) | 0,0,0 |
+| Change a return contract and update aliased callers | 58s → 63s (+9%) | 163k → 204k (+25%) | 0,0,0 |
+| Fix a bug from a symptom only | 38s → 37s (−3%) | 161k → 124k (−23%) | 0,0,0 |
+
+Rename and callers are clear wins; references, implementers and definition cost fewer tokens. The definition row is the rerun after the `get_definition` fix described in the report (the first run lost: +24% time, +65% tokens). The last three rows never called the MCP, so their differences are run-to-run noise. Details, failures and an instruction-text regression found during the run are in [the report](docs/benchmarks/hono-official-2026-11-27.md). The previous six-tool run is in [the 22 November report](docs/benchmarks/hono-plain-2026-11-22.md).
+
+### Codex comparison on Hugo (13 November 2026)
+
+Codex `gpt-6-luna` at effort `max` solved the same tasks on [Hugo v0.152.2](https://github.com/gohugoio/hugo/commit/6abdacad3f3fe944ea42177844469139e81feda6) (`6abdaca`) with and without simple-lsp. Each task was run 5 times. The only difference was the MCP server: an earlier five-tool build, not the current six-tool catalog. Numbers are medians. A negative percent means the MCP run used less.
+
+When the prompt already names the function and the test, results are mixed. MCP is not faster or cheaper on every task.
+
+| Task | Pass without / with | Time | Input tokens |
+| --- | ---: | ---: | ---: |
+| Fix word count | 5/5 / 5/5 | 77.6s → 66.5s (−14%) | 142,930 → 161,163 (+13%) |
+| Fix path sanitizing | 5/5 / 5/5 | 82.9s → 89.1s (+8%) | 252,938 → 247,073 (−2%) |
+| Fix exact byte boundaries | 5/5 / 5/5 | 71.2s → 61.4s (−14%) | 170,777 → 160,550 (−6%) |
+| Add DistinctCount | 5/5 / 5/5 | 66.7s → 86.2s (+29%) | 184,879 → 238,326 (+29%) |
+| Rename UniqueStrings | 5/5 / 5/5 | 78.0s → 69.9s (−10%) | 175,294 → 180,985 (+3%) |
+| List AbsURL callers | 4/5 / 5/5 | 47.6s → 39.1s (−18%) | 139,629 → 123,585 (−11%) |
+
+When the work is finding the right declaration among similar names, one result is clear and the others are not. Listing real callers of `paths.Sanitize` (and not methods that only share that name) was correct in 5/5 MCP runs and 0/5 runs without it. Renaming that function, and not the unrelated `Sanitize` methods, was faster and used fewer input tokens. The other search tasks called MCP many times and took longer.
+
+| Task | Pass without / with | Time | Input tokens |
+| --- | ---: | ---: | ---: |
+| Find a wrong word count | 5/5 / 5/5 | 36.7s → 60.1s (+64%) | 158,416 → 278,044 (+76%) |
+| Find gigabyte-sized small values | 5/5 / 5/5 | 36.0s → 86.9s (+142%) | 114,206 → 194,793 (+71%) |
+| Rename paths.Sanitize only | 5/5 / 5/5 | 112.7s → 97.3s (−14%) | 299,705 → 210,127 (−30%) |
+| Add FileWatcher.Name | 5/5 / 5/5 | 37.7s → 97.3s (+158%) | 138,765 → 279,334 (+101%) |
+| List Sanitize function callers | 0/5 / 5/5 | 19.0s → 38.7s (+104%) | 63,410 → 86,020 (+36%) |
+| Add a parameter to FirstUpper | 5/5 / 5/5 | 176.0s → 267.8s (+52%) | 362,634 → 398,331 (+10%) |
+
+The byte-size task was regraded after the run. The first hidden test also required exact powers of two to round up, which the prompt did not ask for. Both arms had already fixed the reported gigabyte bug, and all 10 trials pass the corrected test. Time and token figures are from the original runs.
+
+Reproduce with Codex 0.169, an authenticated `CODEX_HOME`, and the Hugo checkout above:
+
+```bash
+python3 docs/benchmarks/compare_mcp.py
 ```
 
-### Make coding agents actually use the MCP
+Logs and `results.csv` are written under `~/.local/share/simple-lsp-ab/gpt-6-luna-max-v2/`.
 
-**A connected tool is not necessarily a used tool.** Claude Code reads workspace `CLAUDE.md`; Codex follows `AGENTS.md`. For non-trivial multi-file changes, add a short project instruction rather than relying only on the MCP tool catalog:
+### Source-budget measurement (November 2026, older response options)
 
-```md
-When `simple-lsp` MCP is connected and a task changes multiple modules,
-call `get_symbol_context` / `get_semantic_slice` and `impact_analysis`
-on the affected symbol before editing. Use `rename_symbol` for semantic
-renames, and `verify_change` plus tests afterward. Do not trust truncated
-results as complete. If MCP is unavailable or the change is trivial,
-use normal tools and continue.
-```
+This measured response options that agents can no longer select: the six-tool catalog always returns matching lines from the relation tools and does not expose `relation_view` or `source_limit`. The engine logic is still covered by tests.
 
-The `/simple-lsp-mcp-setup` skill can add this policy to the relevant project's instruction file when explicitly asked to configure coding-agent use. It preserves existing content. It does **not** alter a user's project instructions for a connection check or diagnostics request.
+In a real **gopls** fixture, a function has 13 callsites (12 in one caller, one in a different caller). `find_references(relation_view=source, source_limit=3)` returned all 14 semantic locations, including its declaration:
+
+| Response | Distinct function bodies | Callsite positions | Includes second caller? |
+| --- | ---: | ---: | --- |
+| Previous source-budget logic | 2 | 14 | No |
+| **Current source-budget logic** | **3** | **14** | **Yes** |
+
+The improvement is *more useful unique code per call*, not a misleading lower byte count: the response is slightly larger because it actually contains the previously missing function. The automated real-gopls regression is `internal/tools/source_unique_budget_real_test.go`.
+
+Historical agent A/B results below measured older architectures (the 26-tool v0.10.2 and the 18-tool build that followed); do **not** assume they measure the current six-tool catalog or its response behavior.
 
 ### Evidence: measured on real coding tasks
 
-We compared **Claude Code with and without simple-lsp-mcp** on the official [FastAPI full-stack template](https://github.com/fastapi/full-stack-fastapi-template) (pinned commit `b1125d8`): **six tasks × three runs × two conditions = 36 independent coding sessions**. Both conditions used the same model, prompts, project instructions and file tools. **Claude's own LSP was disabled**; the only intended difference was whether simple-lsp-mcp was connected.
+We compared **Claude Code with and without the previous 26-tool simple-lsp-mcp v0.10.2** on the official [FastAPI full-stack template](https://github.com/fastapi/full-stack-fastapi-template) (pinned commit `b1125d8`): **six tasks × three runs × two conditions = 36 independent coding sessions**. Both conditions used the same model, prompts, project instructions and file tools. **Claude's own LSP was disabled**; the only intended difference was whether simple-lsp-mcp was connected.
 
 | Task | Verified solutions without / with MCP | Average time without / with MCP | Average estimated API cost without / with MCP |
 | --- | --- | ---: | ---: |
@@ -74,24 +112,30 @@ We compared **Claude Code with and without simple-lsp-mcp** on the official [Fas
 
 **What the evidence says:** in this compact real project, MCP made **no measurable difference in acceptance-test success** and increased average time (27%) and reported cost (69%). All 18 MCP-enabled sessions actually used the tools (47 MCP calls total); neither condition used Claude's LSP. This is **not** evidence of a universal coding productivity boost, and we won't advertise one. The exact task prompts, independent HTTP/AST graders, PostgreSQL cross-check, methodology and **all 36 raw outcome rows** are published in the [FastAPI A/B report](docs/benchmarks/fastapi-template-2026-10-24.md).
 
-**Why use simple-lsp-mcp anyway?** Its distinct value is direct access to LSP-backed **symbol identity, impact relations, cross-file edits and change verification**, rather than hoping text search has captured semantic connections. The [earlier three-pair Go rename pilot](docs/evidence.md#coding-agent-outcome-ab-pilot-2026-10-24) did show fewer tool calls and lower reported cost on that specific task; the FastAPI results show how strongly outcomes depend on workload. Prefer these semantic tools when the change is genuinely ambiguous or high-risk, **not as extra round trips for every straightforward edit**.
+**What we changed afterward:** the benchmark tested the old composite-tool architecture, **not** the 18-tool version that followed it or the current six-tool catalog. We removed the composite analysis/guard tools and eliminated the mandatory tool workflow. The previous [three-pair Go rename pilot](docs/evidence.md#coding-agent-outcome-ab-pilot-2026-10-24) did show savings on that one task; the FastAPI results show why one workload cannot justify blanket productivity claims. The lean bridge still requires its own A/B study. A [36-run reproducible evaluation harness](docs/benchmarks/run_fastapi_agent_ab.py) is available. The first 2026-10-25 authenticated run revealed that optional MCP was never invoked; the controlled rerun explicitly mandates relevant LSP calls whenever MCP is connected. Interpret the two configurations separately.
+
+**2026-10-25: real Codex A/B on the lean 18-tool build.** Six pinned FastAPI tasks × three runs × two conditions (**36 accepted solutions / 36 attempts**) with Codex CLI 0.147.0, gpt-5.6-sol, and a shared conditional mandatory-MCP `AGENTS.md`: adding Simple LSP did **not** improve focused grader acceptance (**18/18 in both arms**). Mean duration was **66.08 s without MCP vs 70.01 s with MCP (+5.95%)**; average reported input tokens were **307,843 vs 477,106 (+55.0%)**. The agent made 48 MCP calls, of which **11 `rename_symbol` calls were cancelled by Codex** (including read-only previews), and one run did not connect to MCP. This is not evidence of a general benefit or a significant slowdown beyond these tasks. The [complete measured report](docs/benchmarks/fastapi-codex-lean-2026-10-25.md), [36-row data](docs/benchmarks/fastapi-codex-lean-2026-10-25.csv) and [reproducible runner](docs/benchmarks/run_fastapi_codex_ab.py) are published; the rename approval issue is the first remediation priority.
+
+**MCP payload audit (18-tool build; `get_document_symbols` has since been removed):** In the real Codex traces, `get_document_symbols` accounted for **87% of successful MCP response bytes**. That build then switched to a compact outline by default, keeping `detail="full"` for the complete tree. On representative FastAPI files, direct Pyright/TypeScript payloads decreased by **84–94%** with semantic symbol handles still usable. This is **not** an agent-task speedup claim; details and limits are in the [payload audit](docs/benchmarks/fastapi-codex-mcp-payload-audit-2026-10-25.md).
+
+**Lean bridge follow-up (18-tool build, direct LSP only):** A [three-pair test on the same FastAPI checkout](docs/benchmarks/fastapi-template-lean-direct-2026-10-24.md) confirmed that the 18-tool catalog is 29.6% smaller and that position-based Python reference searches now return **13** actual references at first request rather than **1** (a previously hidden incomplete result). This improvement needs about 163 ms for that initial reference request versus about 5 ms before the fix; the entire direct-tool sequence was about 6.6% slower. **It is a direct-tool test, not an agent A/B result.** The independent Codex coding-agent A/B result is reported immediately above.
 
 ### Design boundaries
 
-- **Reads stay read-only; writes are explicit.** `rename_symbol` and `format_document` preview by default. `apply_code_action` applies only the selected WorkspaceEdit-backed action.
+- **Five read-only tools, one write.** Only `rename_symbol(apply=true)` writes, and it applies the validated LSP edit; `apply=false` returns a preview.
 - **No hidden index or embeddings.** Results come live from configured local language servers.
-- **Bounded project warm-up where needed.** TypeScript/Pyright project-wide relations open only candidate source files containing the target spelling, under hard file/byte/match limits; semantic answers still come from the LSP.
+- **Bounded project warm-up, partial results marked.** For project-wide relations, files that mention the target are opened in tsserver/Pyright/gopls under limits (40000 files, 512 MiB, 512 matching files). The opened set is cached per query and invalidated when any source file changes. If a limit is hit, read tools return what they found with an `Incomplete: …` line; `rename_symbol` fails instead. Semantic answers still come from the LSP.
 - **No external indexing service.** Workspace code stays local to the MCP/LSP processes.
-- **Bounded context.** High-level responses have result/source/byte budgets and fail closed when a bounded search cannot finish.
-- **Cross-language API.** The same semantic operations work across supported LSP profiles; language is inferred for most target-based tools.
-- **Low-level primitives remain public.** High-level tools guide the common path without removing precise LSP access.
-- **Lazy startup.** A language server starts only when a request needs it.
+- **Bounded results.** Searches enforce result budgets and surface incomplete operations.
+- **Cross-language API.** The same operations work across supported LSP profiles; the language is inferred from `path`, and `search_symbols` searches every configured project language.
+- **Direct LSP operations.** The agent—not the MCP—decides whether and how to combine the results.
+- **Background prewarm.** With `--prewarm` (default on), startup launches, in the background, one installed language server per language (TypeScript, Go, Python): the one owning the most source files, plus the tsconfig project for TypeScript. It never blocks the MCP handshake and never downloads; servers that would need `--auto-install-lsp` provisioning are skipped and still start on first use. Other servers start when a request needs them. Disable with `--prewarm=false`.
 
 See [SECURITY.md](SECURITY.md) for the write/confinement model and [docs/evidence.md](docs/evidence.md) for what is proven by real-language-server tests.
 
 ## Supported languages
 
-| MCP `language` | LSP configuration profile | Typical extensions |
+| Language | LSP configuration profile | Typical extensions |
 | --- | --- | --- |
 | `python` | `python` | `.py` |
 | `typescript`, `typescriptreact` | `typescript-javascript` | `.ts`, `.tsx` |
@@ -100,7 +144,7 @@ See [SECURITY.md](SECURITY.md) for the write/confinement model and [docs/evidenc
 | `html` | `html` | `.html` |
 | `css` | `css` | `.css` |
 
-The MCP language name and the LSP configuration profile are different. For example, TypeScript maps to the shared `typescript-javascript` profile. Most target-based tools now infer the language automatically from `symbol_id`, a file extension, or configured profiles; `search_symbols` requires a non-empty `query` and `language` to keep workspace-wide searches bounded.
+The language name and the LSP configuration profile are different. For example, TypeScript maps to the shared `typescript-javascript` profile. Tools take no `language` argument: target-based tools infer it from the extension of `path`, and `search_symbols` searches every configured project language (Go, Python, TypeScript), including monorepo subprojects.
 
 ## Setup from inside the coding agent
 
@@ -118,8 +162,9 @@ The packaged `.mcp.json` already enables managed LSP provisioning for plugin use
 **Register `simple-lsp-mcp` once with Claude Code or Codex.** You do not need
 separate LSP plugins for each language. Without any `.simple-lsp.yaml`, the MCP
 automatically discovers Go, Python, TypeScript/JavaScript, HTML and CSS projects
-(including monorepos) and starts language servers only when an MCP tool needs
-them. In the default no-download mode, the MCP uses LSPs installed on PATH;
+(including monorepos). With `--prewarm` (default) it starts one installed
+server per language in the background at startup; others start when an MCP
+tool needs them. In the default no-download mode, the MCP uses LSPs installed on PATH;
 managed mode instead uses its **own isolated versioned cache**. Detection does not modify workspace files or
 install any packages.
 
@@ -150,8 +195,7 @@ LSP executables are reported rather than downloaded.
 
 An existing `.simple-lsp.yaml` (or `.simple-lsp.yml`) always wins over discovery
 and the managed defaults. For custom language servers, project-specific settings
-or unusual layouts, call the optional `onboard` MCP tool to generate a starter
-configuration, then restart/reconnect the MCP server. **Ordinary projects need
+or unusual layouts, create `.simple-lsp.yaml` yourself; CLI `setup` and `doctor` handle client registration and diagnostics. **Ordinary projects need
 no YAML and no restart after detection.**
 
 ### Inspect without installing
@@ -206,7 +250,7 @@ Each server entry supports:
 - An installed LSP server for each language, or Node.js/npm and/or Go with `--auto-install-lsp`
 - An MCP client such as Codex or Claude Code
 
-No separate Claude Code LSP plugin is needed. The plugin-managed LSP mode installs and launches pinned language servers entirely from a private cache; individual LSP executables need not be on PATH. Each server starts lazily on the first request for its language.
+No separate Claude Code LSP plugin is needed. The plugin-managed LSP mode installs and launches pinned language servers entirely from a private cache; individual LSP executables need not be on PATH. A managed server that is not yet installed is installed and started on the first request for its language; prewarm does not install it.
 
 | Language | LSP server | Example installation |
 | --- | --- | --- |
@@ -246,7 +290,7 @@ Install the binary and use the clients' own MCP registration commands without ma
 
 ```sh
 simple-lsp-mcp doctor --workspace .
-simple-lsp-mcp doctor --workspace . --probe internal/tools/semantic.go
+simple-lsp-mcp doctor --workspace . --probe internal/tools/engine.go
 simple-lsp-mcp setup claude           # preview only
 simple-lsp-mcp setup claude --apply    # explicitly register; no downloads
 simple-lsp-mcp setup codex --apply
@@ -276,7 +320,7 @@ For direct MCP registration instead of the plugin package, add the following to 
 command = "simple-lsp-mcp"
 ```
 
-In Codex, begin with `get_semantic_slice` when you need enough code to understand or change one symbol, `get_symbol_context` when you need its immediate neighborhood, or `get_symbol_outline` when you only need structure. `language` is usually unnecessary: `get_document_symbols(path="src/greeting.ts")` infers TypeScript from the path, while `find_symbol(symbol_path="formatGreeting")` can search configured profiles when no path is known.
+In Codex, call the particular LSP tool that answers your question: `search_symbols` to find the file declaring a name, `get_definition` for the declaration a call runs, `find_references` for every use, `get_incoming_calls` for callers, and `rename_symbol` for an LSP-calculated rename. The MCP infers the language from the file path. `setup codex` also adds `--result-format readable`; add `args = ["--result-format", "readable"]` to get the same output with a manual registration.
 
 ## Claude Code configuration
 
@@ -298,6 +342,8 @@ Or add this configuration directly:
 }
 ```
 
+`simple-lsp-mcp setup claude --apply` registers the same command with `--result-format readable`.
+
 This repository is also a Claude Code plugin (`.claude-plugin/plugin.json`), so
 it can be installed from a marketplace pointing at this repository instead of
 hand-editing MCP config:
@@ -309,104 +355,43 @@ claude plugin install simple-lsp-mcp@simple-lsp-mcp
 
 The plugin includes the `/simple-lsp-mcp-setup` skill. Run it from Claude Code to install the binary and verify LSPs from inside the agent. Codex includes the same skill as `$simple-lsp-mcp-setup`. If you install the binary separately, it still needs to be resolvable by the MCP client or registered by absolute path; a session restart may be necessary.
 
+**Design reference:** [39 coding-agent actions mapped to required information and appropriate providers](docs/agent-coding-information-needs.md). The [action-first MCP tool and small Codex A/B report (older architecture)](docs/benchmarks/fastapi-codex-action-first-2026-10-25.md) includes direct wire-size checks and an independently graded two-task sample (4/4 passes); this preliminary sample is **not** evidence of universal productivity improvement. This is the source of truth for selecting LSP-derived information; file reading, Git, tests and judgment remain outside the MCP.
+
 ## MCP tools
 
-The complete tool surface is intentionally retained. Tools are exposed in this order: **high-level semantic workflows**, **discovery/inspection**, **precise LSP relationship primitives**, then **setup**. Agents should normally start with the high-level group; direct primitives remain useful for exact queries.
+The server exposes ten tools. Positions are **one-based** and paths workspace-relative; absolute paths inside the workspace are accepted and normalized. `symbol_path` is a symbol name inside the file given by `path` (Go methods as `Type.Method`), never a file name. Tool calls are not mandatory.
 
-Every tool returns structured data. Symbol, position, and range lines and columns are **one-based**; paths are relative to the workspace.
+| Tool | Required inputs | Optional | What it returns |
+| --- | --- | --- | --- |
+| `search_symbols` | `query` | `include_source`, `limit` | Declarations with that exact name across every configured project language (Go, Python, TypeScript), including monorepo subprojects. Readable lines are `path:line — symbol_path (kind)`. `include_source=true` adds the body only when exactly one declaration matches. |
+| `get_definition` | `path`, `name` | `line`, `column` | The declaration a call runs. If `line` is missing or wrong, the declaration line of `name` in that file is used (comment lines are ignored). `column` is needed only if `name` repeats on the line. |
+| `find_references` | `path`, `symbol_path` | — | One sorted `path:line: preview` list: numeric line order, one entry per line, tests and aliased imports included, same-named symbols omitted. |
+| `get_incoming_calls` | `path`, `symbol_path` | — | Functions and methods that call the declaration. Each heading is the call site, `path:line:col — Caller (kind)`, with `+N more calls in this caller` when there are several. A nested TypeScript/Python helper is reported as its enclosing method, `via nested <name>`. |
+| `find_implementations` | `path`, `symbol_path` | — | Classes implementing the interface, including aliases and extended interfaces (Go: embedding). |
+| `rename_symbol` | `symbol_path`, `new_name` | `path`, `apply` | Renames one declaration everywhere, including tests; same-named declarations stay. The tool description tells agents to call it with `apply=true` directly; `apply=false` returns a preview. |
+| `describe_symbol` | `path`, `name` | `line` | Hover signature, type and docs for a name (library types included), plus the members of its type (fields and methods with their lines). |
+| `file_outline` | `path` | — | The declarations of one file as a tree with line ranges; locals are skipped. |
+| `check_errors` | — | `paths` | Errors and warnings from the language server for `paths`, or for the files `git` reports as changed (up to 50). Each file is re-sent to the server and only diagnostics computed for its current content are returned. |
+| `refactor` | `path` | `line`, `name`, `end_line`, `action` | Without `action`: the language server's code actions for a line or range (no `line`: file-level source actions such as organize imports and add missing imports). With `action` (number or title): applies that one, including actions that run as server commands. |
 
-A **target** identifies one symbol or position, in exactly one of three forms: a `symbol_id` returned by an earlier call, a human-readable `symbol_path` such as `"UserService/createUser"` (optionally scoped to one file with `path`; see [Finding a symbol by name](#finding-a-symbol-by-name) below), or `path` together with `line` and `column`.
+`rename_symbol` and `refactor` are annotated destructive; the other eight are read-only. The relation tools always return the matching source line for each location; there is no option to request enclosing bodies. `rg` remains the right tool for literal text search.
 
-### High-level semantic workflows
+### Readable output (`--result-format readable`)
 
-| Tool | Purpose | Required input |
-| --- | --- | --- |
-| `find_symbol` | Resolve one symbol by `symbol_path` without knowing its file | `symbol_path` |
-| `get_symbol_outline` | Structure without source text | target or `path` |
-| `get_symbol_context` | Source plus selected callers/callees/references/implementations | target |
-| `get_semantic_slice` | Byte-bounded semantic source neighborhood | target |
-| `impact_analysis` | Refactor blast radius and affected files | target |
-| `verify_change` | Semantic Change Guard for the current Git diff | None (`base` defaults to `HEAD`) |
-| `rename_symbol` | Preview/apply an LSP semantic rename | target, `new_name` |
-| `format_document` | Preview/apply document or range formatting | `path` |
-| `get_code_actions` | List LSP code actions without writing | `path`, `line`, `column` |
-| `apply_code_action` | Apply one WorkspaceEdit-backed action | `path`, `line`, `column`, `action_id` |
-| `get_diagnostics` | LSP diagnostics for a file/cached workspace state | `path` when file-specific |
+`setup` and the packaged `.mcp.json` register readable mode. In it:
 
-### Discovery and direct inspection
+- An empty result says what to check (for example `No declaration found…` or `No callers found…`) instead of presenting the empty list as a final answer.
+- If a warm-up limit was hit, the result carries an `Incomplete: …` line instead of failing.
+- Errors are one or two lines, `Error (CODE): message` and `Next: <what to do>`, with language-server stack traces stripped.
+- An applied rename returns changed files and edit counts rather than every edit.
 
-| Tool | Purpose | Required input |
-| --- | --- | --- |
-| `search_symbols` | Search workspace symbols by name | `query`, `language` |
-| `list_workspace_symbols` | Enumerate all configured source symbols page by page | None |
-| `get_document_symbols` | Hierarchical symbols for one file | `path` |
-| `get_symbol` | Reuse an acquired `symbol_id` and optional source | `symbol_id` |
-| `get_hover` | LSP hover/type information for an exact target | target |
+`--result-format text` returns the JSON result as text; `both` (the CLI default) also includes structured content.
 
-### Precise LSP relationship primitives
-
-These stay public intentionally. Use them when one exact LSP relation is preferable to an aggregate high-level result.
-
-| Tool | Purpose | Required input |
-| --- | --- | --- |
-| `get_definition` | Definition locations | target |
-| `find_references` | Reference locations | target |
-| `find_implementations` | Implementation locations | target |
-| `get_type_definition` | Type-definition locations | target |
-| `get_declaration` | Declaration locations | target |
-| `get_incoming_calls` | Direct callers | target |
-| `get_outgoing_calls` | Direct callees | target |
-| `get_supertypes` | Direct supertypes | target |
-| `get_subtypes` | Direct subtypes | target |
-
-### Setup
-
-| Tool | Purpose | Required input |
-| --- | --- | --- |
-| `onboard` | Detect projects and generate `.simple-lsp.yaml` | None |
-
-`search_symbols` requires a non-empty name query. **`list_workspace_symbols` really lists the workspace**, without a query, by fetching `textDocument/documentSymbol` for each source file. Use `get_document_symbols` for just one file.
-
-To enumerate, call `list_workspace_symbols(limit=100)` and repeat with `cursor=<next_cursor>` until `next_cursor` is absent. Optional `language` and `kinds` filter the results; without `language`, all configured language profiles are included. Each call visits at most 32 files and returns at most 100 symbols, including nested symbols, with paths, ranges, and reusable `symbol_id`/`symbol_path` values. `meta.complete=false` and `meta.truncated=true` mean more pages remain, not a failed search. A page may contain no symbols when files have none; continue while `next_cursor` exists. `.git`, dependency, cache, and generated-output directories (for example `node_modules`, `dist`, `build`) and symlinks are excluded. This is a live traversal, not a snapshot: restart without a cursor if the workspace changes during pagination. Errors are returned explicitly rather than silently skipping failed LSP requests.
-
-### Finding a symbol by name
-
-`find_symbol`, `get_symbol_outline`, `get_symbol_context`, and every target-based tool above accept `symbol_path`: the names of a symbol and its enclosing symbols, joined by `/`, such as `UserService/createUser`. A trailing portion alone (`createUser`) is accepted when it is unambiguous anywhere in the searched file or workspace; prefix the path with `/` to require an exact match instead. Escape a literal `/` inside a name as `%2F`.
-
-A `symbol_path` reflects whatever shape the language server's own `documentSymbol` response has — it is never inferred or restructured. Methods commonly nest under their type (`UserService/createUser`), but some language servers report them as one flat, already-qualified name instead (for example Go's `gopls`, which reports `(*UserService).CreateUser` as a single segment). Call `get_symbol_outline` or `get_document_symbols` first if you are unsure which form a given server uses.
-
-When no file is specified, the server searches every configured LSP instance for the selected language and inspects every server-returned candidate up to a 128-file safety limit. If the lookup cannot finish, it raises `INCOMPLETE_SEARCH` rather than reporting a false unique result or false not-found. Supply `path` to narrow an incomplete search. Completeness refers to the LSP-returned candidate set: language-server indexes may themselves omit unindexed files.
-
-When a `symbol_path` matches more than one symbol, `find_symbol`, `get_symbol_outline`, and `get_symbol_context` return `{"ambiguous": true, "candidates": [...]}` instead of failing — each candidate carries its own `symbol_id`, so the next call can target it directly. The same ambiguity on any other tool is an `AMBIGUOUS_SYMBOL` error listing candidates in its message, since those tools' output shape has nowhere else to put them.
-
-### Semantic Change Guard
-
-`verify_change` is the post-edit guard for coding agents. With no arguments it compares the current Git working tree to `HEAD`; `base` can select another commit. It is read-only.
-
-The guard:
-
-1. reads staged, unstaged, and untracked working-tree changes,
-2. maps changed lines to the innermost current LSP symbols,
-3. reuses semantic impact/context to find callers, references, implementations, and affected files,
-4. lists related test files,
-5. checks LSP error diagnostics on changed files and declaration-affected files,
-6. when current errors exist, materializes the committed `base` into a bounded temporary snapshot and asks an isolated LSP engine whether each error already existed,
-7. for newly introduced diagnostics, asks the current language server for applicable WorkspaceEdit-backed code actions and returns reusable `apply_code_action` inputs, and
-8. returns `PASS`, `WARNING`, or `FAIL` with structured findings.
-
-A declaration change that reaches an untouched non-test file is a warning by itself. An LSP error becomes `FAIL` only when it is **new relative to the committed base**. Pre-existing errors remain visible in `diagnostics` and `diagnostic_diff.unchanged_count`, but do not make an unrelated change fail. If the base snapshot cannot be verified safely, current errors are downgraded to warnings instead of being presented as proven regressions. `repair_candidates` are suggestions only: `verify_change` remains read-only, and the agent must explicitly call `apply_code_action` to write a selected LSP fix.
-
-The base snapshot is created outside the worktree with `git archive`; it never changes Git metadata or source files. Extraction is bounded to 20,000 files / 512 MiB, rejects links and path escapes, and uses the same generated/cache-directory exclusions as workspace traversal. A clean current diagnostic set skips the baseline LSP entirely, so the common successful path does not pay for a second language-server startup.
-
-This still does **not** prove business correctness and does not yet build a complete before/after semantic graph for the base commit. The current semantic impact graph comes from the working tree; the base snapshot is used for diagnostic regression comparison. Future relation-graph comparison can strengthen change classification without changing the public `verify_change` API.
+Ambiguous names return `AMBIGUOUS_SYMBOL` instead of guessing; pass `path` as the declaring file to choose one.
 
 ### LSP-backed editing
 
-`simple-lsp-mcp` never guesses text replacements for semantic edits. It asks the configured language server to calculate them.
-
-- `rename_symbol` calls `textDocument/prepareRename` when advertised, then `textDocument/rename`. It previews the complete cross-file `WorkspaceEdit` by default; `apply=true` writes it.
-- `format_document` calls `textDocument/formatting`, or `textDocument/rangeFormatting` when a full start/end range is supplied. It also previews by default.
-- `get_code_actions` calls `textDocument/codeAction` without writing. `apply_code_action` may use `codeAction/resolve`, then applies only an action backed by a `WorkspaceEdit`. Command-only actions, or actions that also require `workspace/executeCommand`, are refused rather than partially executed.
+`simple-lsp-mcp` never guesses text replacements for semantic edits. `rename_symbol` asks the configured language server for a cross-file `WorkspaceEdit` and, with `apply=true`, writes it. `refactor` applies the `WorkspaceEdit` of the chosen code action; when the action is a server command, the edits the server sends back through `workspace/applyEdit` during that command are collected and written the same way.
 
 Before any write, every edit is validated: paths must stay inside the running workspace, targets must be regular non-symlink files, ranges must be valid and non-overlapping, and LSP resource operations such as create/delete/rename-file are rejected. All target files are rechecked for staleness before the first write.
 
@@ -414,7 +399,7 @@ Before any write, every edit is validated: paths must stay inside the running wo
 
 Run `go test ./...` and `go test -race ./...` before contributing. CI also runs integration tests against actual Go, TypeScript, and Python language servers.
 
-For a concrete mixed-language proof, see [`examples/react-fastapi-monorepo`](examples/react-fastapi-monorepo/). One `simple-lsp-mcp` engine opens a React/TypeScript + FastAPI/Python monorepo, routes files to separate real LSP servers, lists symbols from both languages in one workspace traversal, and follows cross-file calls with `get_semantic_slice` on both sides. The fixture also exercises per-LSP `env`, `settings`, and `initialization_options`. CI runs this example so the claim cannot silently drift away from the implementation.
+For a concrete mixed-language proof, see [`examples/react-fastapi-monorepo`](examples/react-fastapi-monorepo/). One `simple-lsp-mcp` engine opens a React/TypeScript + FastAPI/Python monorepo, routes files to separate real LSP servers, lists symbols from both languages in one workspace traversal, and allows separate reference and call-hierarchy lookups. The fixture also exercises per-LSP `env`, `settings`, and `initialization_options`. CI runs this example so the claim cannot silently drift away from the implementation.
 
 See [`docs/evidence.md`](docs/evidence.md) for exactly what is proven today and what still needs agent-level benchmarking. These tests verify semantic navigation and LSP-computed edits; they do **not** yet prove that an AI agent completes tasks faster or more accurately. No such claim is made without real agent-task results.
 
@@ -424,6 +409,8 @@ See [`docs/evidence.md`](docs/evidence.md) for exactly what is proven today and 
 | --- | --- | --- |
 | `--workspace` | Current working directory | Workspace root to inspect (defaults to process current working directory) |
 | `--log-level` | `info` | `debug`, `info`, `warn`, or `error` |
+| `--result-format` | `both` | `both` (JSON text + structured content), `text` (JSON text only), or `readable` (agent-oriented text; registered by `setup` and `.mcp.json`) |
+| `--prewarm` | `true` | Start one installed language server per language (and the TypeScript project) in the background at startup; never downloads. `--prewarm=false` disables it |
 | `--auto-install-lsp` | `false` | Install and use isolated pinned LSP packages on first use (requires Node.js/npm or Go; no LSP PATH) |
 | `--request-timeout` | `15s` (`180s` with managed LSP) | Timeout for each LSP request; explicitly supplied value takes priority |
 | `--diagnostics-wait` | `2s` | Time to wait for push diagnostics |

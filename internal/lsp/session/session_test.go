@@ -100,7 +100,7 @@ func TestSessionPassesConfiguredEnvSettingsAndInitializationOptions(t *testing.T
 }
 
 func TestManagerRejectsUnconfiguredProfile(t *testing.T) {
-	_, err := NewManager(t.TempDir(), map[string][]config.Server{}).For("go")
+	_, err := NewManager(t.TempDir(), map[string][]config.Server{}).ForPath("go", "")
 	var appErr *core.AppError
 	if !errors.As(err, &appErr) || appErr.Code != core.UnsupportedLanguage {
 		t.Fatalf("For error = %v", err)
@@ -191,5 +191,45 @@ func TestForAllIncludesEveryMonorepoServer(t *testing.T) {
 	b, err := manager.ForPath("go", "apps/b/x.go")
 	if err != nil || b != sessions[1] {
 		t.Fatalf("ForPath(b) = %v, %v", b, err)
+	}
+}
+
+// check_errors needs to tell a fresh publish from an old one: an empty list
+// from before the last edit is not "no errors".
+func TestPublishedDiagnosticsRecordVersionAndTime(t *testing.T) {
+	s := New("typescript-javascript", t.TempDir(), config.Server{})
+	before := time.Now()
+	s.notification(transport.Message{Method: "textDocument/publishDiagnostics",
+		Params: json.RawMessage(`{"uri":"file:///a.ts","version":3,"diagnostics":[{"message":"bad","range":{"start":{"line":0,"character":0},"end":{"line":0,"character":1}}}]}`)})
+	got, ok := s.PublishedDiagnostics("file:///a.ts")
+	if !ok || got.Version != 3 || len(got.Diagnostics) != 1 || got.At.Before(before) {
+		t.Fatalf("published = %+v, %v", got, ok)
+	}
+	s.notification(transport.Message{Method: "textDocument/publishDiagnostics", Params: json.RawMessage(`{"uri":"file:///b.ts","diagnostics":[]}`)})
+	if got, ok := s.PublishedDiagnostics("file:///b.ts"); !ok || got.Version != -1 {
+		t.Fatalf("unversioned publish = %+v, %v", got, ok)
+	}
+	if _, ok := s.PublishedDiagnostics("file:///c.ts"); ok {
+		t.Fatal("a file with no publish reported one")
+	}
+}
+
+// Refactors in typescript-language-server run as commands; the server sends
+// workspace/applyEdit back. Only inside an explicit capture are they accepted.
+func TestApplyEditIsAcceptedOnlyWhileCapturing(t *testing.T) {
+	s := New("typescript-javascript", t.TempDir(), config.Server{})
+	edit := transport.Message{Method: "workspace/applyEdit", Params: json.RawMessage(`{"edit":{"changes":{"file:///a.ts":[]}}}`)}
+	if res, _ := s.serverRequest(context.Background(), edit); res.(map[string]any)["applied"] != false {
+		t.Fatalf("applyEdit outside a capture = %v", res)
+	}
+	s.BeginEditCapture()
+	if res, _ := s.serverRequest(context.Background(), edit); res.(map[string]any)["applied"] != true {
+		t.Fatalf("applyEdit inside a capture = %v", res)
+	}
+	if edits := s.EndEditCapture(); len(edits) != 1 || edits[0].Changes["file:///a.ts"] == nil {
+		t.Fatalf("captured = %+v", edits)
+	}
+	if edits := s.EndEditCapture(); len(edits) != 0 {
+		t.Fatal("a second end returned edits again")
 	}
 }

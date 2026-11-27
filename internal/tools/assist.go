@@ -1,0 +1,550 @@
+package tools
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"os/exec"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/tamutamu/simple-lsp-mcp/internal/core"
+	"github.com/tamutamu/simple-lsp-mcp/internal/document"
+	"github.com/tamutamu/simple-lsp-mcp/internal/language"
+	"github.com/tamutamu/simple-lsp-mcp/internal/lsp/protocol"
+	"github.com/tamutamu/simple-lsp-mcp/internal/lsp/session"
+	"github.com/tamutamu/simple-lsp-mcp/internal/normalize"
+)
+
+const (
+	checkErrorsMaxFiles = 50
+	// A push server (tsserver, Pyright) may publish syntax errors first and
+	// semantic errors a moment later for the same version.
+	diagnosticsSettle  = 400 * time.Millisecond
+	diagnosticsTimeout = 20 * time.Second
+	diagnosticsQuiet   = 1500 * time.Millisecond
+	outlineMaxSymbols  = 400
+	membersMax         = 60
+)
+
+// CheckErrors reports the language server's errors and warnings for the given
+// files, or for the files git reports as changed. Every file is re-sent with
+// a new version first, so a result is never a push from before the last edit.
+func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string]any, error) {
+	paths := stringList(in["paths"])
+	fromGit := len(paths) == 0
+	if fromGit {
+		changed, err := e.changedFiles(ctx)
+		if err != nil {
+			return nil, err
+		}
+		paths = changed
+	}
+	var checkable, skipped []string
+	for _, path := range paths {
+		path = e.WS.Normalize(path)
+		if p, err := language.FromPath(path); err == nil && e.Sessions.Configured(p.SessionKey) {
+			checkable = append(checkable, path)
+		} else {
+			skipped = append(skipped, path)
+		}
+	}
+	truncated := len(checkable) > checkErrorsMaxFiles
+	if truncated {
+		checkable = checkable[:checkErrorsMaxFiles]
+	}
+	type pending struct {
+		rel  string
+		s    *session.Session
+		d    document.Document
+		sent time.Time
+	}
+	var waiting []pending
+	var found []core.Diagnostic
+	var warnings []string
+	for _, rel := range checkable {
+		p, err := language.FromPath(rel)
+		if err != nil {
+			continue
+		}
+		s, err := e.Sessions.ForPath(p.SessionKey, rel)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.Ensure(ctx); err != nil {
+			return nil, err
+		}
+		full, err := e.WS.Resolve(rel)
+		if err != nil {
+			warnings = append(warnings, rel+": "+err.Error())
+			continue
+		}
+		sent := time.Now()
+		d, err := e.Docs.Touch(ctx, s, full, p.LanguageID)
+		if err != nil {
+			return nil, err
+		}
+		if s.Capabilities().Diagnostics {
+			var report struct {
+				Items []protocol.Diagnostic `json:"items"`
+			}
+			callCtx, cancel := e.callContext(ctx)
+			err := s.Request(callCtx, "textDocument/diagnostic", map[string]any{"textDocument": protocol.TextDocumentIdentifier{URI: d.URI}, "previousResultId": nil}, &report)
+			cancel()
+			if err == nil {
+				found = append(found, e.diagnostics(rel, report.Items, s.Capabilities().PositionEncoding)...)
+				continue
+			}
+		}
+		waiting = append(waiting, pending{rel: rel, s: s, d: d, sent: sent})
+	}
+	deadline := time.Now().Add(max(diagnosticsTimeout, e.DiagnosticsWait))
+	for len(waiting) > 0 {
+		var still []pending
+		for _, w := range waiting {
+			if pub, ready := diagnosticsReady(w.s, w.d, w.sent); ready {
+				found = append(found, e.diagnostics(w.rel, pub.Diagnostics, w.s.Capabilities().PositionEncoding)...)
+				continue
+			}
+			still = append(still, w)
+		}
+		waiting = still
+		if len(waiting) == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			for _, w := range waiting {
+				pub, ok := w.s.PublishedDiagnostics(w.d.URI)
+				warnings = append(warnings, fmt.Sprintf("%s: the language server sent no diagnostics within %s (expected version %d, last published version %d, published=%v)",
+					w.rel, diagnosticsTimeout, w.d.Version, pub.Version, ok))
+			}
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	var kept []core.Diagnostic
+	for _, d := range found {
+		if d.Severity == "error" || d.Severity == "warning" {
+			kept = append(kept, d)
+		}
+	}
+	sort.SliceStable(kept, func(i, j int) bool {
+		if kept[i].Path != kept[j].Path {
+			return kept[i].Path < kept[j].Path
+		}
+		return kept[i].Range.Start.Line < kept[j].Range.Start.Line
+	})
+	if truncated {
+		warnings = append(warnings, fmt.Sprintf("only the first %d files were checked", checkErrorsMaxFiles))
+	}
+	return map[string]any{
+		"files":         checkable,
+		"skipped":       skipped,
+		"from_git":      fromGit,
+		"diagnostics":   kept,
+		"meta":          core.Meta{Complete: len(warnings) == 0, Truncated: truncated, Warnings: warnings},
+		"files_checked": len(checkable),
+	}, nil
+}
+
+// diagnosticsReady reports whether the last push for d describes its current
+// text. Versioned push: it must carry the version just sent. Unversioned push
+// (tsserver): a push after the re-send that has settled, or, once the server
+// stayed quiet, the last push after the last content change, because
+// tsserver does not re-publish an unchanged result.
+func diagnosticsReady(s *session.Session, d document.Document, sent time.Time) (session.Published, bool) {
+	pub, ok := s.PublishedDiagnostics(d.URI)
+	if !ok {
+		return pub, false
+	}
+	fresh := pub.Version == int(d.Version) || (pub.Version < 0 && pub.At.After(sent))
+	if fresh {
+		return pub, time.Since(pub.At) >= diagnosticsSettle
+	}
+	return pub, pub.Version < 0 && time.Since(sent) >= diagnosticsQuiet && pub.At.After(d.ContentAt)
+}
+
+// freshDiagnostics re-sends one document and waits for its diagnostics, so a
+// quick-fix request sees the errors of the current text.
+func (e *Engine) freshDiagnostics(ctx context.Context, s *session.Session, path, languageID string) error {
+	sent := time.Now()
+	d, err := e.Docs.Touch(ctx, s, path, languageID)
+	if err != nil || s.Capabilities().Diagnostics {
+		return err
+	}
+	deadline := time.Now().Add(diagnosticsTimeout)
+	for {
+		if _, ready := diagnosticsReady(s, d, sent); ready || time.Now().After(deadline) {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+}
+
+// changedFiles lists modified, staged and untracked files git reports.
+func (e *Engine) changedFiles(ctx context.Context) ([]string, error) {
+	seen := map[string]bool{}
+	var out []string
+	for _, args := range [][]string{{"diff", "--name-only", "HEAD"}, {"ls-files", "--others", "--exclude-standard"}} {
+		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", e.WS.Root()}, args...)...)
+		b, err := cmd.Output()
+		if err != nil {
+			return nil, core.NewError(core.InvalidArgument, "git could not list changed files; pass paths")
+		}
+		for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+			if line != "" && !seen[line] {
+				seen[line] = true
+				out = append(out, line)
+			}
+		}
+	}
+	return out, nil
+}
+
+// DescribeSymbol returns the language server's signature, type and
+// documentation for a name, plus the members of its type.
+func (e *Engine) DescribeSymbol(ctx context.Context, in map[string]any) (map[string]any, error) {
+	p, s, d, pos, err := e.target(ctx, in)
+	if err != nil {
+		return nil, err
+	}
+	if !capable(s.Capabilities(), "hover") {
+		return nil, e.unsupported(p, "textDocument/hover")
+	}
+	var raw json.RawMessage
+	callCtx, cancel := e.callContext(ctx)
+	err = s.Request(callCtx, "textDocument/hover", map[string]any{"textDocument": protocol.TextDocumentIdentifier{URI: d.URI}, "position": pos}, &raw)
+	cancel()
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]any{"path": relativeMust(e, d.Path), "name": stringVal(in, "name"), "line": intVal(in, "line")}
+	if !isNullJSON(raw) {
+		var h protocol.Hover
+		if json.Unmarshal(raw, &h) == nil {
+			text, _ := hoverText(h.Contents)
+			if len(text) > hoverMaxBytes {
+				text = text[:hoverMaxBytes]
+			}
+			out["hover"] = text
+		}
+	}
+	if typ, members := e.typeMembers(ctx, s, d, pos); len(members) > 0 {
+		out["type"] = typ
+		out["members"] = members
+	}
+	return map[string]any{"symbol": out, "meta": core.Meta{Complete: true}}, nil
+}
+
+// typeMembers finds the declaration of the symbol's type (typeDefinition,
+// else its own definition) and lists that declaration's children.
+func (e *Engine) typeMembers(ctx context.Context, s *session.Session, d document.Document, pos protocol.Position) (map[string]any, []map[string]any) {
+	for _, method := range []string{"textDocument/typeDefinition", "textDocument/definition"} {
+		capName := "typeDefinition"
+		if method == "textDocument/definition" {
+			capName = "definition"
+		}
+		if !capable(s.Capabilities(), capName) {
+			continue
+		}
+		locs, err := e.locationsAt(ctx, nil, s, d.URI, pos, method, nil)
+		if err != nil || len(locs) == 0 {
+			continue
+		}
+		loc := locs[0]
+		profile, err := language.FromPath(loc.Path)
+		if err != nil {
+			continue
+		}
+		full, err := e.WS.Resolve(loc.Path)
+		if err != nil {
+			continue
+		}
+		td, err := e.Docs.Sync(ctx, s, full, profile.LanguageID)
+		if err != nil {
+			continue
+		}
+		raw, err := e.requestDocumentSymbolTree(ctx, profile, s, td)
+		if err != nil {
+			continue
+		}
+		var tree []protocol.DocumentSymbol
+		if json.Unmarshal(raw, &tree) != nil {
+			continue
+		}
+		target, err := document.ToLSP(td.Text, loc.Range.Start, s.Capabilities().PositionEncoding)
+		if err != nil {
+			continue
+		}
+		node := symbolAt(tree, target)
+		if node == nil || len(node.Children) == 0 {
+			continue
+		}
+		var members []map[string]any
+		for _, child := range node.Children {
+			if len(members) >= membersMax {
+				break
+			}
+			member := map[string]any{"name": child.Name, "kind": normalize.Kind(child.Kind), "line": child.SelectionRange.Start.Line + 1}
+			if child.Detail != "" {
+				member["detail"] = child.Detail
+			}
+			members = append(members, member)
+		}
+		return map[string]any{"name": node.Name, "kind": normalize.Kind(node.Kind), "path": loc.Path, "line": node.SelectionRange.Start.Line + 1}, members
+	}
+	return nil, nil
+}
+
+// symbolAt returns the innermost declaration whose name range contains pos,
+// or failing that the innermost declaration containing it.
+func symbolAt(tree []protocol.DocumentSymbol, pos protocol.Position) *protocol.DocumentSymbol {
+	for i := range tree {
+		n := &tree[i]
+		if !rangeContains(n.Range, pos) {
+			continue
+		}
+		if inner := symbolAt(n.Children, pos); inner != nil {
+			return inner
+		}
+		return n
+	}
+	return nil
+}
+
+// FileOutline lists a file's declarations with their lines.
+func (e *Engine) FileOutline(ctx context.Context, in map[string]any) (map[string]any, error) {
+	path := stringVal(in, "path")
+	p, s, d, err := e.document(ctx, path, "")
+	if err != nil {
+		return nil, err
+	}
+	raw, err := e.requestDocumentSymbolTree(ctx, p, s, d)
+	if err != nil {
+		return nil, err
+	}
+	var rows []map[string]any
+	truncated := false
+	var walk func(nodes []protocol.DocumentSymbol, depth int)
+	walk = func(nodes []protocol.DocumentSymbol, depth int) {
+		for _, n := range nodes {
+			kind := normalize.Kind(n.Kind)
+			// Locals inside functions are noise for finding where to read.
+			if depth > 0 && (kind == "variable" || kind == "constant") {
+				continue
+			}
+			if len(rows) >= outlineMaxSymbols {
+				truncated = true
+				return
+			}
+			rows = append(rows, map[string]any{"name": n.Name, "kind": kind, "line": n.SelectionRange.Start.Line + 1,
+				"end_line": n.Range.End.Line + 1, "depth": depth})
+			if kind != "function" && kind != "method" && kind != "constructor" {
+				walk(n.Children, depth+1)
+			}
+		}
+	}
+	var tree []protocol.DocumentSymbol
+	if json.Unmarshal(raw, &tree) == nil && len(tree) > 0 && tree[0].Name != "" {
+		walk(tree, 0)
+	} else {
+		var flat []protocol.SymbolInformation
+		if json.Unmarshal(raw, &flat) == nil {
+			for _, f := range flat {
+				if len(rows) >= outlineMaxSymbols {
+					truncated = true
+					break
+				}
+				rows = append(rows, map[string]any{"name": f.Name, "kind": normalize.Kind(f.Kind), "line": f.Location.Range.Start.Line + 1, "depth": 0})
+			}
+		}
+	}
+	lines := bytes.Count(d.Text, []byte("\n")) + 1
+	return map[string]any{"path": relativeMust(e, d.Path), "file_lines": lines, "outline": rows,
+		"meta": core.Meta{Complete: !truncated, Truncated: truncated}}, nil
+}
+
+// Refactor lists the language server's quick fixes and refactors at a line
+// (or the file-level source actions when no line is given) and applies the
+// one named by action: its number in the list or its exact title.
+func (e *Engine) Refactor(ctx context.Context, in map[string]any) (map[string]any, error) {
+	path := stringVal(in, "path")
+	if path == "" {
+		return nil, core.NewError(core.InvalidArgument, "path is required")
+	}
+	_, _, d, err := e.document(ctx, path, "")
+	if err != nil {
+		return nil, err
+	}
+	query := map[string]any{"path": path}
+	lines := bytes.Split(d.Text, []byte("\n"))
+	line := intVal(in, "line")
+	if line == 0 {
+		// File-level: missing imports, organize imports, fix all.
+		query["line"], query["column"] = 1, 1
+		query["end_line"] = len(lines)
+		query["end_column"] = len([]rune(string(lines[len(lines)-1]))) + 1
+		query["code_action_kinds"] = []string{"source"}
+	} else {
+		if line < 1 || line > len(lines) {
+			return nil, core.NewError(core.InvalidArgument, "line out of range")
+		}
+		endLine := intVal(in, "end_line")
+		if endLine < line {
+			endLine = line
+		}
+		if endLine > len(lines) {
+			endLine = len(lines)
+		}
+		start, end := 1, len([]rune(string(lines[endLine-1])))+1
+		if name := stringVal(in, "name"); name != "" && endLine == line {
+			if column, err := columnOfName(d.Text, line, name); err == nil {
+				start, end = column, column+len([]rune(name))
+			}
+		}
+		query["line"], query["column"], query["end_line"], query["end_column"] = line, start, endLine, end
+	}
+	if p, err := language.FromPath(d.Path); err == nil {
+		if s, err := e.Sessions.ForPath(p.SessionKey, relativeMust(e, d.Path)); err == nil {
+			if err := e.freshDiagnostics(ctx, s, d.Path, p.LanguageID); err != nil {
+				return nil, err
+			}
+		}
+	}
+	query["diagnostics_ready"] = true
+	result, err := e.codeActions(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	type option struct {
+		action protocol.CodeAction
+		raw    json.RawMessage
+	}
+	var options []option
+	for _, raw := range result.Actions {
+		if action, ok := decodeCodeAction(raw); ok {
+			if action.Disabled == nil {
+				options = append(options, option{action: action, raw: raw})
+			}
+			continue
+		}
+		var command protocol.Command
+		if json.Unmarshal(raw, &command) == nil && command.Command != "" {
+			options = append(options, option{action: protocol.CodeAction{Title: command.Title, Command: &command}, raw: raw})
+		}
+	}
+	choice := stringVal(in, "action")
+	if choice == "" {
+		listed := make([]map[string]any, 0, len(options))
+		for i, o := range options {
+			listed = append(listed, map[string]any{"number": i + 1, "title": o.action.Title, "kind": o.action.Kind})
+		}
+		return map[string]any{"path": relativeMust(e, d.Path), "line": line, "actions": listed, "applied": false, "meta": core.Meta{Complete: true}}, nil
+	}
+	selected := -1
+	for i, o := range options {
+		if o.action.Title == choice {
+			selected = i
+			break
+		}
+	}
+	if selected < 0 {
+		if n, err := strconv.Atoi(strings.TrimSpace(choice)); err == nil && n >= 1 && n <= len(options) {
+			selected = n - 1
+		}
+	}
+	if selected < 0 {
+		return nil, core.NewError(core.InvalidArgument, "no action "+strconv.Quote(choice)+" here; call refactor without action to list them")
+	}
+	files, edits, err := e.applyCodeAction(ctx, result.Session, options[selected].action)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"path": relativeMust(e, d.Path), "applied": true, "title": options[selected].action.Title,
+		"files": files, "edit_count": edits, "meta": core.Meta{Complete: true}}, nil
+}
+
+// applyCodeAction writes a code action: its WorkspaceEdit (resolved first if
+// the server defers it), then its command, whose workspace/applyEdit requests
+// are captured and written the same way.
+func (e *Engine) applyCodeAction(ctx context.Context, s *session.Session, action protocol.CodeAction) ([]string, int, error) {
+	if action.Edit == nil && action.Data != nil && s.Capabilities().CodeActionResolve {
+		callCtx, cancel := e.callContext(ctx)
+		var resolved protocol.CodeAction
+		err := s.Request(callCtx, "codeAction/resolve", action, &resolved)
+		cancel()
+		if err != nil {
+			return nil, 0, err
+		}
+		action = resolved
+	}
+	var edits []protocol.WorkspaceEdit
+	if action.Edit != nil {
+		edits = append(edits, *action.Edit)
+	}
+	if action.Command != nil {
+		s.BeginEditCapture()
+		callCtx, cancel := e.callContext(ctx)
+		var ignored json.RawMessage
+		err := s.Request(callCtx, "workspace/executeCommand", map[string]any{"command": action.Command.Command, "arguments": action.Command.Arguments}, &ignored)
+		cancel()
+		captured := s.EndEditCapture()
+		if err != nil {
+			return nil, 0, err
+		}
+		edits = append(edits, captured...)
+	}
+	if len(edits) == 0 {
+		return nil, 0, core.NewError(core.MethodNotSupported, "the language server returned no edit for this action")
+	}
+	seen := map[string]bool{}
+	var files []string
+	total := 0
+	for _, edit := range edits {
+		plan, previews, count, err := e.workspaceEditPlan(edit, s.Capabilities().PositionEncoding)
+		if err != nil {
+			return nil, 0, err
+		}
+		if _, err := e.applyWorkspaceEditPlan(ctx, plan); err != nil {
+			return nil, 0, err
+		}
+		total += count
+		for _, preview := range previews {
+			if !seen[preview.Path] {
+				seen[preview.Path] = true
+				files = append(files, preview.Path)
+			}
+		}
+	}
+	return files, total, nil
+}
+
+func stringList(v any) []string {
+	var out []string
+	switch items := v.(type) {
+	case []any:
+		for _, item := range items {
+			if s, ok := item.(string); ok && s != "" {
+				out = append(out, s)
+			}
+		}
+	case []string:
+		out = append(out, items...)
+	case string:
+		if items != "" {
+			out = append(out, items)
+		}
+	}
+	return out
+}

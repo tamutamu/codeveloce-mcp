@@ -30,17 +30,41 @@ type Session struct {
 	t           *transport.Transport
 	caps        protocol.Capabilities
 	crashed     error
-	diagnostics map[string][]protocol.Diagnostic
+	diagnostics map[string]Published
+	capturing   bool
+	captured    []protocol.WorkspaceEdit
+}
+
+// Published is the last publishDiagnostics for one document. Version is -1
+// when the server did not send one; At is when it arrived.
+type Published struct {
+	Diagnostics []protocol.Diagnostic
+	Version     int
+	At          time.Time
 }
 
 func New(key, root string, cfg config.Server) *Session {
-	return &Session{key: key, root: root, cfg: cfg, diagnostics: map[string][]protocol.Diagnostic{}}
+	return &Session{key: key, root: root, cfg: cfg, diagnostics: map[string]Published{}}
 }
 
 // Root returns the filesystem root served by this language-server instance.
 // It is used by bounded fallback discovery when workspace/symbol is unavailable
 // before a server has indexed or opened a project.
 func (s *Session) Root() string { return s.root }
+
+// Launchable reports whether the server can start without a download:
+// a managed server already in the cache, or a command found on PATH.
+func (s *Session) Launchable() bool {
+	if s.cfg.Managed {
+		_, ready, missing, err := managedlsp.Status(s.key)
+		return err == nil && ready && missing == ""
+	}
+	if s.cfg.Command == "" {
+		return false
+	}
+	_, err := exec.LookPath(s.cfg.Command)
+	return err == nil
+}
 func (s *Session) Ensure(ctx context.Context) error {
 	s.mu.Lock()
 	if s.t != nil && s.crashed == nil {
@@ -240,7 +264,36 @@ func (s *Session) Capabilities() protocol.Capabilities {
 func (s *Session) Diagnostics(uri string) []protocol.Diagnostic {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return append([]protocol.Diagnostic(nil), s.diagnostics[uri]...)
+	return append([]protocol.Diagnostic(nil), s.diagnostics[uri].Diagnostics...)
+}
+
+// PublishedDiagnostics returns the last push for uri with its version and
+// arrival time, so a caller can tell a fresh result from one before an edit.
+func (s *Session) PublishedDiagnostics(uri string) (Published, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	p, ok := s.diagnostics[uri]
+	p.Diagnostics = append([]protocol.Diagnostic(nil), p.Diagnostics...)
+	return p, ok
+}
+
+// BeginEditCapture accepts workspace/applyEdit requests until EndEditCapture.
+// typescript-language-server runs refactors as commands that send the edit
+// back to the client; the engine applies the captured edits itself, as an
+// explicit write the agent asked for. Outside a capture they are refused.
+func (s *Session) BeginEditCapture() {
+	s.mu.Lock()
+	s.capturing, s.captured = true, nil
+	s.mu.Unlock()
+}
+
+// EndEditCapture stops accepting edits and returns the captured ones.
+func (s *Session) EndEditCapture() []protocol.WorkspaceEdit {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	edits := s.captured
+	s.capturing, s.captured = false, nil
+	return edits
 }
 func (s *Session) Shutdown(ctx context.Context) error {
 	s.mu.RLock()
@@ -269,7 +322,16 @@ func (s *Session) serverRequest(_ context.Context, m transport.Message) (any, *t
 	case "workspace/workspaceFolders":
 		return []map[string]string{{"uri": fileURI(s.root), "name": "workspace"}}, nil
 	case "workspace/applyEdit":
-		return map[string]any{"applied": false, "failureReason": "workspace edits are applied only by explicit MCP write tools"}, nil
+		var p struct {
+			Edit protocol.WorkspaceEdit `json:"edit"`
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if !s.capturing || json.Unmarshal(m.Params, &p) != nil {
+			return map[string]any{"applied": false, "failureReason": "workspace edits are applied only by explicit MCP write tools"}, nil
+		}
+		s.captured = append(s.captured, p.Edit)
+		return map[string]any{"applied": true}, nil
 	case "client/registerCapability", "client/unregisterCapability", "window/workDoneProgress/create":
 		return map[string]any{}, nil
 	default:
@@ -282,11 +344,16 @@ func (s *Session) notification(m transport.Message) {
 	}
 	var p struct {
 		URI         string                `json:"uri"`
+		Version     *int                  `json:"version"`
 		Diagnostics []protocol.Diagnostic `json:"diagnostics"`
 	}
 	if json.Unmarshal(m.Params, &p) == nil {
+		version := -1
+		if p.Version != nil {
+			version = *p.Version
+		}
 		s.mu.Lock()
-		s.diagnostics[p.URI] = p.Diagnostics
+		s.diagnostics[p.URI] = Published{Diagnostics: p.Diagnostics, Version: version, At: time.Now()}
 		s.mu.Unlock()
 	}
 }
@@ -377,10 +444,6 @@ type Manager struct {
 
 func NewManager(root string, servers map[string][]config.Server) *Manager {
 	return &Manager{root: root, servers: servers, sessions: map[string]*Session{}}
-}
-
-func (m *Manager) For(key string) (*Session, error) {
-	return m.ForPath(key, "")
 }
 
 // Configured reports whether at least one server is configured for a profile.

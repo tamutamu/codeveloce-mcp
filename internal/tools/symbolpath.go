@@ -139,7 +139,7 @@ func matchNodes(nodes []symbolNode, segments []string, anchored bool) []symbolNo
 	walk = func(ns []symbolNode) {
 		for _, n := range ns {
 			switch {
-			case segmentsEqual(n.Segments, segments):
+			case segmentsEqual(n.Segments, segments) || receiverMethodMatch(n.Segments, segments) || dottedContainerMatch(n, segments):
 				exact = append(exact, n)
 			case !anchored && (suffixMatch(n.Segments, segments) || qualifiedLeafMatch(n.Segments, segments)):
 				suffix = append(suffix, n)
@@ -180,6 +180,66 @@ func qualifiedLeafMatch(full, requested []string) bool {
 	name := full[0]
 	dot := strings.LastIndex(name, ".")
 	return dot >= 0 && dot+1 < len(name) && name[dot+1:] == requested[0]
+}
+
+// dottedContainerMatch accepts the qualified name gopls shows for a nested
+// field, such as "contentPlainPlainWords.wordCount", when the document
+// symbol is the child "wordCount" of "contentPlainPlainWords".
+func dottedContainerMatch(n symbolNode, requested []string) bool {
+	if len(requested) != 1 || strings.Contains(requested[0], "(") {
+		return false
+	}
+	dot := strings.LastIndex(requested[0], ".")
+	if dot <= 0 || dot+1 >= len(requested[0]) {
+		return false
+	}
+	container, leaf := requested[0][:dot], requested[0][dot+1:]
+	if n.Name == leaf && (n.ContainerName == container || (len(n.Segments) >= 2 && n.Segments[len(n.Segments)-2] == container)) {
+		return true
+	}
+	return false
+}
+
+// receiverMethodMatch accepts "T.M", "(T).M", "(*T).M", or "T/M" for a Go
+// method that gopls reports as the single flat name "(*T).M" or "(T).M".
+func receiverMethodMatch(full, requested []string) bool {
+	if len(full) != 1 || !strings.HasPrefix(full[0], "(") {
+		return false
+	}
+	var want string
+	switch len(requested) {
+	case 1:
+		want = requested[0]
+	case 2:
+		want = requested[0] + "." + requested[1]
+	default:
+		return false
+	}
+	got := methodKey(full[0])
+	return got != "" && got == methodKey(want)
+}
+
+// methodKey reduces a receiver-qualified method name to "T.M". Type
+// parameters are dropped, since gopls reports "(*Partition[K, V]).Get" while
+// callers and search_symbols name it "Partition.Get".
+func methodKey(name string) string {
+	if strings.HasPrefix(name, "(") {
+		end := strings.Index(name, ").")
+		if end < 0 {
+			return ""
+		}
+		name = strings.TrimPrefix(name[1:end], "*") + name[end+1:]
+	}
+	if open := strings.Index(name, "["); open > 0 {
+		if end := strings.Index(name[open:], "]."); end > 0 {
+			name = name[:open] + name[open+end+1:]
+		}
+	}
+	dot := strings.Index(name, ".")
+	if dot <= 0 || dot+1 >= len(name) {
+		return ""
+	}
+	return name
 }
 
 func suffixMatch(full, requested []string) bool {

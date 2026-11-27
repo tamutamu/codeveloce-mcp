@@ -3,44 +3,254 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/tamutamu/simple-lsp-mcp/internal/core"
 	"github.com/tamutamu/simple-lsp-mcp/internal/tools"
 )
 
-// New registers semantic navigation plus explicit LSP-backed edit tools on an MCP server.
-const serverInstructions = "Prefer high-level tools: find_symbol, get_symbol_outline, get_symbol_context, get_semantic_slice, impact_analysis, verify_change, rename_symbol, format_document, and code actions. After code changes, use verify_change before declaring completion. If it returns repair_candidates, use their apply_input with apply_code_action when appropriate. Use low-level definition/reference/call/type tools only for one exact LSP primitive. A bare symbol_path can resolve without shell path discovery. rename_symbol and format_document preview by default; apply_code_action is a write. Reuse symbol_id for follow-ups. If INCOMPLETE_SEARCH, incomplete results, or pagination is reported, continue or narrow rather than assuming absence."
+// New exposes precise LSP navigation and edits to coding agents.
+// serverInstructions is the only text Codex shows the model before it opens the
+// MCP, cut at about 247 characters. It has to name the question each tool
+// answers in the words a developer uses while changing code. A local one-line
+// fix can stay on rg; a cross-file edit should not.
+// serverInstructions: Codex previews only the first ~247 characters. The first
+// sentence block is the v3 text measured in the Hono A/B; a shorter rewrite
+// ("Uses: find_references", ...) dropped MCP use to 2 calls in 24 sessions
+// (2026-11-27). Keep that prefix verbatim; newer tools go after it.
+const serverInstructions = "Rename: rename_symbol first, not rg or sed. Who calls it: get_incoming_calls. Every use, tests included: find_references. Implementers: find_implementations. Declaration a call runs: get_definition. Unknown file: search_symbols. Types: describe_symbol. Outline: file_outline. After edits: check_errors. Fixes, imports: refactor."
 
 func New(engine *tools.Engine, version string) *mcp.Server {
-	s := mcp.NewServer(&mcp.Implementation{Name: "simple-lsp-mcp", Version: version}, &mcp.ServerOptions{Instructions: serverInstructions})
+	return NewWithOptions(engine, version, "both")
+}
+
+// Text-only responses avoid transmitting the same JSON twice.
+// The original dual response remains the compatible default.
+func NewWithOptions(engine *tools.Engine, version, resultFormat string) *mcp.Server {
+	s := mcp.NewServer(&mcp.Implementation{
+		Name:       "simple-lsp-mcp",
+		Title:      "Simple LSP semantic code navigation",
+		Version:    version,
+		WebsiteURL: "https://github.com/tamutamu/simple-lsp-mcp",
+	}, &mcp.ServerOptions{Instructions: serverInstructions})
 	for _, d := range definitions() {
 		def := d
-		s.AddTool(&mcp.Tool{Name: def.name, Description: def.description, InputSchema: def.schema, OutputSchema: objectSchema(), Annotations: toolAnnotations(def.name)}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		s.AddTool(&mcp.Tool{Name: def.name, Title: toolTitle(def.name), Description: def.description, InputSchema: def.schema, OutputSchema: outputSchemaForFormat(resultFormat), Annotations: toolAnnotations(def.name)}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			var in map[string]any
 			if len(req.Params.Arguments) > 0 {
 				if err := json.Unmarshal(req.Params.Arguments, &in); err != nil {
-					return result(map[string]any{"error": map[string]any{"code": core.InvalidArgument, "message": "invalid tool arguments"}}, true), nil
+					return resultWithFormat(map[string]any{"error": map[string]any{"code": core.InvalidArgument, "message": "invalid tool arguments"}}, true, resultFormat), nil
 				}
+			}
+			// Applied renames already changed the workspace. A coding agent
+			// normally needs paths/counts and should not reread every edit that
+			// was just previewed. Keep legacy text/both output unchanged.
+			// An explicit result_detail=full always wins.
+			if def.name == "rename_symbol" && in["apply"] == true && in["result_detail"] == nil &&
+				resultFormat == "readable" {
+				in["result_detail"] = "summary"
 			}
 			out, err := def.call(ctx, engine, in)
 			if err != nil {
-				return result(map[string]any{"error": errorObject(err)}, true), nil
+				if resultFormat == "readable" {
+					return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: readableError(def.name, err)}}, IsError: true}, nil
+				}
+				return resultWithFormat(map[string]any{"error": errorObject(err)}, true, resultFormat), nil
 			}
-			return result(out, false), nil
+			if resultFormat == "readable" && def.name == "rename_symbol" {
+				if text, ok := renderAppliedRename(out); ok {
+					return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}, nil
+				}
+				if text, ok := renderRenamePreview(out); ok {
+					return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}, nil
+				}
+			}
+			if resultFormat == "readable" {
+				if text, ok := renderAssist(def.name, out); ok {
+					return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}, nil
+				}
+			}
+			if resultFormat == "readable" && def.name == "search_symbols" && in["include_source"] != true {
+				if text, ok := renderSearchSymbols(out); ok {
+					return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}, nil
+				}
+			}
+			if resultFormat == "readable" {
+				if in["include_source"] == true || in["relation_view"] == "source" || in["relation_view"] == "lines" {
+					if formatted, ok := renderAgentSourceResponse(def.name, out); ok {
+						return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: formatted}}}, nil
+					}
+				}
+			}
+			return resultWithFormat(out, false, resultFormat), nil
 		})
 	}
 	return s
 }
 
+func toolTitle(name string) string {
+	switch name {
+	case "get_definition":
+		return "Declaration this call runs"
+	case "find_references":
+		return "Every use, including tests"
+	case "find_implementations":
+		return "Classes that implement this"
+	case "get_incoming_calls":
+		return "Who calls this"
+	case "rename_symbol":
+		return "Rename first, not rg or sed"
+	case "describe_symbol":
+		return "Type, signature and members"
+	case "file_outline":
+		return "What is in this file"
+	case "check_errors":
+		return "Errors after editing"
+	case "refactor":
+		return "Fixes and refactors"
+	default:
+		words := strings.Split(name, "_")
+		if len(words) == 0 || words[0] == "" {
+			return name
+		}
+		words[0] = strings.ToUpper(words[0][:1]) + words[0][1:]
+		return strings.Join(words, " ")
+	}
+}
+
+// prepareRelationInput keeps list and definition results to the matching line.
+// A full function body did not stop the model from reading the file, so it
+// only added context.
+func prepareRelationInput(name string, in map[string]any) {
+	switch name {
+	case "get_definition", "get_incoming_calls", "find_implementations":
+		in["relation_view"] = "lines"
+	}
+}
+
 func toolAnnotations(name string) *mcp.ToolAnnotations {
 	closedWorld := false
-	if name == "onboard" || name == "rename_symbol" || name == "format_document" || name == "apply_code_action" {
+	if name == "rename_symbol" || name == "refactor" {
 		destructive := true
 		return &mcp.ToolAnnotations{DestructiveHint: &destructive, OpenWorldHint: &closedWorld}
 	}
 	return &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: &closedWorld}
+}
+
+// definitions is the only tool catalog. Schemas stay short because a large tool
+// list is resent on every model turn after the first call.
+func definitions() []definition {
+	calls := engineCalls()
+	wrap := func(name, description string, schema map[string]any, required ...string) definition {
+		base := definition{name: name, call: calls[name]}
+		return definition{name: name, description: description, schema: leanSchema(schema, required...), call: func(c context.Context, e *tools.Engine, in map[string]any) (map[string]any, error) {
+			if path, ok := in["path"].(string); ok && e != nil && e.WS != nil {
+				in["path"] = e.WS.Normalize(path)
+			}
+			// Reads continue past a warm-up limit and come back marked
+			// incomplete; rename has no report and still fails closed.
+			finish := func(map[string]any) {}
+			if name != "rename_symbol" && name != "refactor" {
+				c, finish = tools.WithWarmReport(c)
+			}
+			var (
+				out map[string]any
+				err error
+			)
+			if name == "find_references" {
+				out, err = referenceLines(c, e, base, in)
+			} else {
+				prepareRelationInput(name, in)
+				out, err = base.call(c, e, in)
+			}
+			if err == nil {
+				finish(out)
+			}
+			return out, err
+		}}
+	}
+	position := map[string]any{
+		"path":   leanString("Workspace-relative file."),
+		"line":   leanInt("One-based line."),
+		"name":   leanString("Identifier on the line, e.g. Lang in s.Lang()."),
+		"column": leanInt("Only if name repeats."),
+	}
+	return []definition{
+		wrap("search_symbols", "Exact identifier whose file you do not have. Not an English word, and not a file a test already names. Source only when exactly one declaration has that name.", map[string]any{
+			"query":          leanString("Exact identifier, not an English word."),
+			"include_source": leanBool("Include source only when exactly one declaration matches."),
+			"limit":          leanInt("Maximum matches."),
+		}, "query"),
+		wrap("get_definition", "Declaration a call runs. path and name are enough. Same-named helpers elsewhere are omitted. Not rg.", position, "path", "name"),
+		wrap("find_references", "Every use of one declaration, including tests and aliased imports. One call returns the sorted path:line list. Same-named symbols omitted. Not rg.", map[string]any{
+			"path":        leanString("File containing the declaration."),
+			"symbol_path": leanString("Symbol name inside that file."),
+		}, "path", "symbol_path"),
+		wrap("get_incoming_calls", "Functions and methods that call this declaration. Use before changing it. Tests and other uses are in find_references. Not rg.", map[string]any{
+			"path":        leanString("File containing the declaration."),
+			"symbol_path": leanString("Symbol name inside that file; Go method as Type.Method."),
+		}, "path", "symbol_path"),
+		wrap("find_implementations", "Every class that implements this interface, including aliases and extended interfaces. Update from this list. Not rg.", map[string]any{
+			"path":        leanString("File declaring the interface."),
+			"symbol_path": leanString("Interface name inside that file."),
+		}, "path", "symbol_path"),
+		wrap("rename_symbol", "Rename one declaration everywhere, including tests. First call apply=true. Same-named declarations stay. Not rg, sed, or a preview.", map[string]any{
+			"path":        leanString("File containing the declaration."),
+			"symbol_path": leanString("Symbol name inside that file."),
+			"new_name":    leanString("New name."),
+			"apply":       leanBool("Write the rename. False previews."),
+		}, "symbol_path", "new_name"),
+		wrap("describe_symbol", "Signature, type, docs and members of a name, library types too. No need to read the file.", map[string]any{
+			"path": leanString("File."),
+			"name": leanString("Identifier."),
+			"line": leanInt("Line, if name repeats."),
+		}, "path", "name"),
+		wrap("file_outline", "Declarations of one file with line ranges.", map[string]any{
+			"path": leanString("File."),
+		}, "path"),
+		wrap("check_errors", "Type errors in changed files (git) or paths, from the language server. Run after edits.", map[string]any{
+			"paths": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Default: changed files."},
+		}),
+		wrap("refactor", "Language-server fixes: missing imports, implement interface, extract, organize imports. No action: list for a line (no line: file). action: apply one.", map[string]any{
+			"path":     leanString("File."),
+			"line":     leanInt("Line."),
+			"name":     leanString("Identifier on the line."),
+			"end_line": leanInt("Range end."),
+			"action":   leanString("Number or title."),
+		}, "path"),
+	}
+}
+
+// referenceLines returns every matching line. A file list hid function-value
+// uses such as "return FirstUpper", and past 40 hits it hid the lines an edit
+// has to change. The readable renderer keys off relation_view=lines.
+func referenceLines(c context.Context, e *tools.Engine, base definition, in map[string]any) (map[string]any, error) {
+	delete(in, "reference_view")
+	in["relation_view"] = "lines"
+	return base.call(c, e, in)
+}
+
+func leanSchema(properties map[string]any, required ...string) map[string]any {
+	schema := map[string]any{"type": "object", "properties": properties}
+	if len(required) > 0 {
+		schema["required"] = required
+	}
+	return schema
+}
+
+func leanString(description string) map[string]any {
+	return map[string]any{"type": "string", "description": description}
+}
+
+func leanBool(description string) map[string]any {
+	return map[string]any{"type": "boolean", "description": description}
+}
+
+func leanInt(description string) map[string]any {
+	return map[string]any{"type": "integer", "minimum": 1, "description": description}
 }
 
 // definition binds MCP metadata to an engine operation.
@@ -50,77 +260,34 @@ type definition struct {
 	call              func(context.Context, *tools.Engine, map[string]any) (map[string]any, error)
 }
 
-// definitions is the stable public tool surface exposed by this server.
-func definitions() []definition {
-	return []definition{
-		// High-level semantic operations. Agents should prefer these because one
-		// call answers a complete code-understanding or semantic-change question.
-		{"find_symbol", "Resolve one symbol by symbol_path; path can scope the lookup. Ambiguity returns candidates.", objSchema(props("symbol_path", "path", "language", "include_source", "max_source_lines", "limit"), "symbol_path"), func(c context.Context, e *tools.Engine, i map[string]any) (map[string]any, error) {
-			return e.FindSymbol(c, i)
-		}},
-		{"get_symbol_outline", "Get a symbol's children or a file's top-level structure without source text.", objSchema(props("symbol_path", "path", "language", "depth", "limit")), func(c context.Context, e *tools.Engine, i map[string]any) (map[string]any, error) {
-			return e.SymbolOutline(c, i)
-		}},
-		{"get_symbol_context", "Get selected source and immediate callers, callees, references, or implementations in one call; prefer this over separate relationship tools.", objSchema(props("symbol_path", "symbol_id", "path", "line", "column", "language", "include", "limit", "max_source_lines")), func(c context.Context, e *tools.Engine, i map[string]any) (map[string]any, error) {
-			return e.SymbolContext(c, i)
-		}},
-		{"get_semantic_slice", "Get a byte-bounded semantic source neighborhood for understanding or changing one symbol.", objSchema(props("symbol_id", "symbol_path", "path", "line", "column", "language", "depth", "limit", "max_source_lines", "max_bytes")), func(c context.Context, e *tools.Engine, i map[string]any) (map[string]any, error) {
-			return e.SemanticSlice(c, i)
-		}},
-		{"impact_analysis", "Trace change impact via LSP references, enclosing symbols, callers and implementations; report incomplete graphs.", objSchema(props("symbol_id", "symbol_path", "path", "line", "column", "language", "depth", "limit", "include_references", "include_implementations")), func(c context.Context, e *tools.Engine, i map[string]any) (map[string]any, error) {
-			return e.ImpactAnalysis(c, i)
-		}},
-		{"verify_change", "Semantic Change Guard: verify the Git working-tree diff against LSP impact and diagnostics; read-only.", objSchema(props("base", "depth", "limit")), func(c context.Context, e *tools.Engine, i map[string]any) (map[string]any, error) {
-			return e.VerifyChange(c, i)
-		}},
-		{"rename_symbol", "Preview an LSP semantic rename; apply=true writes the validated cross-file WorkspaceEdit.", objSchema(props("symbol_id", "symbol_path", "path", "line", "column", "language", "new_name", "apply"), "new_name"), func(c context.Context, e *tools.Engine, i map[string]any) (map[string]any, error) {
-			return e.RenameSymbol(c, i)
-		}},
-		{"format_document", "Preview LSP document/range formatting; apply=true writes the validated edits.", objSchema(props("path", "language", "line", "column", "end_line", "end_column", "tab_size", "insert_spaces", "trim_trailing_whitespace", "insert_final_newline", "trim_final_newlines", "apply"), "path"), func(c context.Context, e *tools.Engine, i map[string]any) (map[string]any, error) {
-			return e.FormatDocument(c, i)
-		}},
-		{"get_code_actions", "List LSP code actions without writing; use the returned action_id with apply_code_action.", objSchema(props("path", "language", "line", "column", "end_line", "end_column", "code_action_kinds", "limit"), "path", "line", "column"), func(c context.Context, e *tools.Engine, i map[string]any) (map[string]any, error) {
-			return e.GetCodeActions(c, i)
-		}},
-		{"apply_code_action", "Apply the selected action_id only when it resolves to the same WorkspaceEdit-backed action; commands are not executed.", objSchema(props("path", "language", "line", "column", "end_line", "end_column", "code_action_kinds", "action_id"), "path", "line", "column", "action_id"), func(c context.Context, e *tools.Engine, i map[string]any) (map[string]any, error) {
-			return e.ApplyCodeAction(c, i)
-		}},
-		{"get_diagnostics", "Get LSP diagnostics for a file, or cached diagnostics when path is omitted.", objSchema(props("path", "language", "severities", "limit")), func(c context.Context, e *tools.Engine, i map[string]any) (map[string]any, error) {
-			return e.Diagnostics(c, i)
-		}},
-
-		// Discovery and direct symbol inspection.
-		{"search_symbols", "Search workspace symbols by non-empty name query; language selects the LSP profile.", objSchema(props("query", "language", "kinds", "limit"), "query", "language"), func(c context.Context, e *tools.Engine, i map[string]any) (map[string]any, error) {
+// engineCalls binds each public tool name to its engine operation. The
+// public description and schema are in definitions().
+func engineCalls() map[string]func(context.Context, *tools.Engine, map[string]any) (map[string]any, error) {
+	return map[string]func(context.Context, *tools.Engine, map[string]any) (map[string]any, error){
+		"search_symbols": func(c context.Context, e *tools.Engine, i map[string]any) (map[string]any, error) {
 			return e.SearchSymbols(c, i)
-		}},
-		{"list_workspace_symbols", "Enumerate configured source symbols page by page; follow next_cursor until absent.", objSchema(props("language", "kinds", "limit", "cursor")), func(c context.Context, e *tools.Engine, i map[string]any) (map[string]any, error) {
-			return e.ListWorkspaceSymbols(c, i)
-		}},
-		{"get_document_symbols", "Get hierarchical LSP symbols for one file; prefer it over reading source text.", objSchema(props("path", "language"), "path"), func(c context.Context, e *tools.Engine, i map[string]any) (map[string]any, error) {
-			return e.DocumentSymbols(c, i)
-		}},
-		{"get_symbol", "Get a previously returned symbol_id and optional source.", objSchema(props("symbol_id", "include_source"), "symbol_id"), func(c context.Context, e *tools.Engine, i map[string]any) (map[string]any, error) {
-			return e.GetSymbol(c, i)
-		}},
-		{"get_hover", "Get LSP hover/type information for an exact target.", objSchema(props("symbol_id", "symbol_path", "path", "line", "column", "language")), func(c context.Context, e *tools.Engine, i map[string]any) (map[string]any, error) {
-			return e.Hover(c, i)
-		}},
-
-		// Low-level LSP primitives remain public for callers that need one exact
-		// relationship instead of the aggregate high-level tools above.
-		{"get_definition", "Low-level LSP primitive: definition locations for a target.", targetSchema(), relation("get_definition", "textDocument/definition", "definition")},
-		{"find_references", "Low-level LSP primitive: reference locations for a target.", objSchema(targetProps("include_declaration")), relation("find_references", "textDocument/references", "references")},
-		{"find_implementations", "Low-level LSP primitive: implementation locations for a target.", targetSchema(), relation("find_implementations", "textDocument/implementation", "implementation")},
-		{"get_type_definition", "Low-level LSP primitive: type-definition locations for a target.", targetSchema(), relation("get_type_definition", "textDocument/typeDefinition", "typeDefinition")},
-		{"get_declaration", "Low-level LSP primitive: declaration locations for a target.", targetSchema(), relation("get_declaration", "textDocument/declaration", "declaration")},
-		{"get_incoming_calls", "Low-level LSP primitive: direct callers.", targetSchema(), hierarchy("get_incoming_calls")},
-		{"get_outgoing_calls", "Low-level LSP primitive: direct callees.", targetSchema(), hierarchy("get_outgoing_calls")},
-		{"get_supertypes", "Low-level LSP primitive: direct supertypes.", targetSchema(), hierarchy("get_supertypes")},
-		{"get_subtypes", "Low-level LSP primitive: direct subtypes.", targetSchema(), hierarchy("get_subtypes")},
-
-		{"onboard", "Detect projects and generate .simple-lsp.yaml; this is an explicit configuration write.", objSchema(props("workspace", "overwrite")), func(c context.Context, e *tools.Engine, i map[string]any) (map[string]any, error) {
-			return e.Onboard(c, i)
-		}},
+		},
+		"get_definition": func(c context.Context, e *tools.Engine, i map[string]any) (map[string]any, error) {
+			return e.Definition(c, i)
+		},
+		"find_references":      relation("find_references", "textDocument/references", "references"),
+		"get_incoming_calls":   hierarchy("get_incoming_calls"),
+		"find_implementations": relation("find_implementations", "textDocument/implementation", "implementation"),
+		"rename_symbol": func(c context.Context, e *tools.Engine, i map[string]any) (map[string]any, error) {
+			return e.RenameSymbol(c, i)
+		},
+		"describe_symbol": func(c context.Context, e *tools.Engine, i map[string]any) (map[string]any, error) {
+			return e.DescribeSymbol(c, i)
+		},
+		"file_outline": func(c context.Context, e *tools.Engine, i map[string]any) (map[string]any, error) {
+			return e.FileOutline(c, i)
+		},
+		"check_errors": func(c context.Context, e *tools.Engine, i map[string]any) (map[string]any, error) {
+			return e.CheckErrors(c, i)
+		},
+		"refactor": func(c context.Context, e *tools.Engine, i map[string]any) (map[string]any, error) {
+			return e.Refactor(c, i)
+		},
 	}
 }
 
@@ -138,95 +305,66 @@ func hierarchy(name string) func(context.Context, *tools.Engine, map[string]any)
 
 func objectSchema() map[string]any { return map[string]any{"type": "object"} }
 
-// objSchema builds an input schema exposing exactly the named properties.
-func objSchema(properties map[string]any, required ...string) map[string]any {
-	s := objectSchema()
-	s["properties"] = properties
-	if len(required) > 0 {
-		s["required"] = required
-	}
-	return s
-}
-
-// allProperties is the full catalogue of tool input properties, each documented once.
-func allProperties() map[string]any {
-	return map[string]any{
-		"query":                    describe(stringSchema(), "Non-empty symbol query."),
-		"cursor":                   describe(stringSchema(), "next_cursor from a prior workspace-symbol page."),
-		"path":                     describe(stringSchema(), "Workspace-relative file path."),
-		"symbol_id":                describe(stringSchema(), "Previously returned symbol_id."),
-		"symbol_path":              describe(stringSchema(), "Symbol path like UserService/createUser; a unique suffix is allowed, leading / requires exact, and path scopes the file."),
-		"line":                     describe(positiveIntegerSchema(), "One-based line."),
-		"column":                   describe(positiveIntegerSchema(), "One-based column."),
-		"limit":                    describe(positiveIntegerSchema(), "Maximum results."),
-		"language":                 describe(enumStringSchema("python", "typescript", "typescriptreact", "javascript", "javascriptreact", "go", "html", "css"), "Language; target tools infer it when possible."),
-		"kinds":                    describe(map[string]any{"type": "array", "items": enumStringSchema("file", "module", "namespace", "package", "class", "method", "property", "field", "constructor", "enum", "interface", "function", "variable", "constant", "string", "number", "boolean", "array", "object", "key", "null", "enum_member", "struct", "event", "operator", "type_parameter")}, "Allowed symbol kinds."),
-		"severities":               describe(map[string]any{"type": "array", "items": enumStringSchema("error", "warning", "information", "hint")}, "Allowed diagnostic severities."),
-		"include_source":           describe(map[string]any{"type": "boolean"}, "Include source; default true."),
-		"include_declaration":      describe(map[string]any{"type": "boolean"}, "Include declaration among references."),
-		"overwrite":                describe(map[string]any{"type": "boolean"}, "Overwrite existing configuration."),
-		"workspace":                describe(stringSchema(), "Running workspace root; normally omit."),
-		"max_source_lines":         describe(positiveIntegerSchema(), "Maximum source lines; default 200."),
-		"max_bytes":                describe(positiveIntegerSchema(), "Serialized JSON byte budget; default 24576, range 2048-81920."),
-		"depth":                    describe(positiveIntegerSchema(), "Traversal depth; max 3."),
-		"include":                  describe(map[string]any{"type": "array", "items": enumStringSchema("source", "incoming_calls", "outgoing_calls", "references", "implementations")}, "Context sections to return."),
-		"include_references":       describe(map[string]any{"type": "boolean"}, "Include references; default true."),
-		"include_implementations":  describe(map[string]any{"type": "boolean"}, "Include implementations; default true."),
-		"new_name":                 describe(stringSchema(), "New LSP rename name."),
-		"apply":                    describe(map[string]any{"type": "boolean"}, "Apply validated edits; preview tools default false."),
-		"end_line":                 describe(positiveIntegerSchema(), "One-based range end line."),
-		"end_column":               describe(positiveIntegerSchema(), "One-based range end column."),
-		"tab_size":                 describe(positiveIntegerSchema(), "Formatting tab size; default 4."),
-		"insert_spaces":            describe(map[string]any{"type": "boolean"}, "Formatting insertSpaces; default true."),
-		"trim_trailing_whitespace": describe(map[string]any{"type": "boolean"}, "Formatting trimTrailingWhitespace."),
-		"insert_final_newline":     describe(map[string]any{"type": "boolean"}, "Formatting insertFinalNewline."),
-		"trim_final_newlines":      describe(map[string]any{"type": "boolean"}, "Formatting trimFinalNewlines."),
-		"code_action_kinds":        describe(map[string]any{"type": "array", "items": stringSchema()}, "Requested code-action kinds."),
-		"action_id":                describe(stringSchema(), "action_id returned by get_code_actions."),
-		"base":                     describe(stringSchema(), "Git base revision for verify_change; default HEAD."),
-	}
-}
-
-// props selects a subset of allProperties by name, in a stable field order.
-func props(names ...string) map[string]any {
-	all := allProperties()
-	out := make(map[string]any, len(names))
-	for _, n := range names {
-		out[n] = all[n]
+// Text-only mode sends JSON in content without a duplicate structuredContent.
+func resultWithFormat(v map[string]any, isError bool, format string) *mcp.CallToolResult {
+	b, _ := json.Marshal(v)
+	out := &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(b)}}, IsError: isError}
+	if format == "both" {
+		out.StructuredContent = v
 	}
 	return out
 }
 
-// targetProps is the symbol_id-or-position target shared by relation and hierarchy tools,
-// plus any tool-specific properties.
-func targetProps(extra ...string) map[string]any {
-	return props(append([]string{"symbol_id", "symbol_path", "path", "line", "column", "language", "limit"}, extra...)...)
-}
-
-func describe(s map[string]any, description string) map[string]any {
-	s["description"] = description
-	return s
-}
-
-func stringSchema() map[string]any { return map[string]any{"type": "string"} }
-
-func enumStringSchema(values ...string) map[string]any {
-	enum := make([]any, len(values))
-	for i, value := range values {
-		enum[i] = value
+func outputSchemaForFormat(format string) any {
+	if format != "both" {
+		return nil
 	}
-	return map[string]any{"type": "string", "enum": enum}
+	return objectSchema()
 }
 
-func positiveIntegerSchema() map[string]any {
-	return map[string]any{"type": "integer", "minimum": 1}
+// readableError is the error an agent reads in readable mode: the code, the
+// message, and the next step that can actually change the answer.
+func readableError(tool string, err error) string {
+	code, message := core.InternalError, fmt.Sprint(err)
+	var app *core.AppError
+	if errors.As(err, &app) {
+		code, message = app.Code, app.Message
+	}
+	// Language servers attach stack traces ("    at Object.ThrowNoProject
+	// ...") that cost context and say nothing the agent can act on.
+	if cut := strings.Index(message, "\n    at "); cut >= 0 {
+		message = message[:cut]
+	}
+	text := fmt.Sprintf("Error (%s): %s", code, message)
+	if next := errorNextStep(tool, code); next != "" {
+		text += "\nNext: " + next
+	}
+	return text + "\n"
 }
 
-func targetSchema() map[string]any { return objSchema(targetProps()) }
-
-func result(v map[string]any, isError bool) *mcp.CallToolResult {
-	b, _ := json.Marshal(v)
-	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(b)}}, StructuredContent: v, IsError: isError}
+func errorNextStep(tool string, code core.ErrorCode) string {
+	switch code {
+	case core.SymbolNotFound:
+		if tool == "get_definition" {
+			return "name must be an identifier written in path. If the file is unknown, call search_symbols(query=name)."
+		}
+		return "symbol_path is the name declared in path (Go methods as Type.Method). If the declaring file is unknown, call search_symbols(query=name)."
+	case core.AmbiguousSymbol:
+		return "pass path as the declaring file to choose one."
+	case core.LanguageServerNotFound:
+		return "install the language server, or register simple-lsp-mcp with --auto-install-lsp. Use rg for this question meanwhile."
+	case core.LanguageServerStartFailed, core.LSPServerCrashed:
+		return "the language server is unavailable; use rg and tests for this question."
+	case core.RequestTimeout:
+		return "the language server may still be loading the project; retry once."
+	case core.InvalidPath:
+		return "path must be an existing file, relative to the workspace root."
+	case core.IncompleteSearch:
+		return "the language server could not answer for every file; use rg for this question."
+	case core.MethodNotSupported, core.UnsupportedLanguage:
+		return "this language server cannot answer it; use rg."
+	}
+	return ""
 }
 
 func errorObject(err error) map[string]any {

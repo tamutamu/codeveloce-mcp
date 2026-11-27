@@ -47,6 +47,24 @@ func (w *Workspace) Resolve(path string) (string, error) {
 	return real, nil
 }
 
+// Normalize rewrites an absolute path inside the workspace to its
+// workspace-relative form. Any other path is returned unchanged, so Resolve
+// still rejects absolute paths outside the root.
+func (w *Workspace) Normalize(path string) string {
+	if !filepath.IsAbs(path) {
+		return path
+	}
+	clean := filepath.Clean(path)
+	if real, err := filepath.EvalSymlinks(clean); err == nil {
+		clean = real
+	}
+	rel, err := filepath.Rel(w.root, clean)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return path
+	}
+	return filepath.ToSlash(rel)
+}
+
 // Relative converts an in-workspace path into its workspace-relative form.
 func (w *Workspace) Relative(path string) (string, error) {
 	rel, err := filepath.Rel(w.root, path)
