@@ -300,6 +300,8 @@ simple-lsp-mcp setup codex --apply --auto-install-lsp
 
 `doctor` reports auto-discovered or explicitly configured LSPs, the running binary/version, and missing executables. It never writes configuration and only attempts a first-use package download if **both** `--auto-install-lsp` and `--probe` are supplied. `setup` defaults to preview, does not download software, and refuses to overwrite existing registrations. `--apply` registers the MCP using the selected client's CLI. To change an existing MCP registration to managed mode, remove it using that client's CLI before registering again.
 
+`--apply` also adds a short usage block, between `<!-- simple-lsp:begin -->` and `<!-- simple-lsp:end -->` markers, to the client's global instruction file: `~/.codex/AGENTS.md` (or `$CODEX_HOME/AGENTS.md`) for Codex and `~/.claude/CLAUDE.md` for Claude Code. It maps each kind of question to its tool. Codex shows the model only the first ~247 characters of the MCP's own instructions, and in the A/B below the agent skipped the MCP in most sessions without this block. Rerunning setup replaces the block in place; `--no-guidance` skips it, and `simple-lsp-mcp guidance` prints it for a manual install.
+
 ## Codex configuration
 
 ### Codex plugin package

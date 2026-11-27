@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -50,6 +51,29 @@ func TestRealDefinitionOfAssignedNameReturnsCallsOnLine(t *testing.T) {
 	locations := calls[0]["locations"].([]core.Location)
 	if len(locations) != 1 || locations[0].Path != "url.ts" || locations[0].Range.Start.Line != 1 {
 		t.Fatalf("joinBase should resolve through the alias to url.ts:1, got %+v", locations)
+	}
+
+	guessed, err := e.Definition(ctx, map[string]any{"path": "app.ts", "line": 6, "name": "joinPaths", "relation_view": "lines"})
+	if err != nil {
+		t.Fatalf("a name missing from the file should fall back to the calls on the line: %v", err)
+	}
+	if guessed["name_missing"] != true || len(guessed["calls_on_line"].([]map[string]any)) != 1 {
+		t.Fatalf("guessed = %+v", guessed)
+	}
+	if _, err := e.Definition(ctx, map[string]any{"path": "app.ts", "line": 3, "name": "nothingHere", "relation_view": "lines"}); err == nil {
+		t.Fatal("a missing name on a line without calls must stay an error")
+	}
+
+	outline, err := e.FileOutline(ctx, map[string]any{"path": "app.ts"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var order []string
+	for _, row := range outline["outline"].([]map[string]any) {
+		order = append(order, row["name"].(string))
+	}
+	if got := strings.Join(order, ","); !strings.HasPrefix(got, "App,basePath,sub") {
+		t.Fatalf("outline must follow the file, got %s", got)
 	}
 
 	called, err := e.Definition(ctx, map[string]any{"path": "app.ts", "line": 6, "name": "joinBase", "relation_view": "lines"})

@@ -327,8 +327,16 @@ func (e *Engine) FileOutline(ctx context.Context, in map[string]any) (map[string
 	}
 	var rows []map[string]any
 	truncated := false
+	src := bytes.Split(d.Text, []byte("\n"))
 	var walk func(nodes []protocol.DocumentSymbol, depth int)
 	walk = func(nodes []protocol.DocumentSymbol, depth int) {
+		// tsserver returns children sorted by name; the outline is read top
+		// to bottom, so it follows the file (Hono A/B: an alphabetical member
+		// list sent the agent to describe_symbol and sed).
+		nodes = append([]protocol.DocumentSymbol(nil), nodes...)
+		sort.SliceStable(nodes, func(i, j int) bool {
+			return nodes[i].SelectionRange.Start.Line < nodes[j].SelectionRange.Start.Line
+		})
 		for _, n := range nodes {
 			kind := normalize.Kind(n.Kind)
 			// Locals inside functions are noise for finding where to read.
@@ -339,8 +347,12 @@ func (e *Engine) FileOutline(ctx context.Context, in map[string]any) (map[string
 				truncated = true
 				return
 			}
-			rows = append(rows, map[string]any{"name": n.Name, "kind": kind, "line": n.SelectionRange.Start.Line + 1,
-				"end_line": n.Range.End.Line + 1, "depth": depth})
+			row := map[string]any{"name": n.Name, "kind": kind, "line": n.SelectionRange.Start.Line + 1,
+				"end_line": n.Range.End.Line + 1, "depth": depth}
+			if decl := declarationText(src, n.SelectionRange.Start.Line); decl != "" {
+				row["declaration"] = decl
+			}
+			rows = append(rows, row)
 			if kind != "function" && kind != "method" && kind != "constructor" {
 				walk(n.Children, depth+1)
 			}
@@ -564,12 +576,7 @@ func describeMembers(text []byte, children []protocol.DocumentSymbol) []map[stri
 		}
 		line := child.SelectionRange.Start.Line
 		member := map[string]any{"name": child.Name, "kind": normalize.Kind(child.Kind), "line": line + 1, "overloads": 1}
-		if line < len(lines) {
-			decl := strings.TrimSpace(string(lines[line]))
-			decl = strings.TrimSpace(strings.TrimSuffix(decl, "{"))
-			if utf8.RuneCountInString(decl) > 120 {
-				decl = string([]rune(decl)[:120]) + "…"
-			}
+		if decl := declarationText(lines, line); decl != "" {
 			member["declaration"] = decl
 			if strings.HasPrefix(child.Name, "#") || strings.HasPrefix(decl, "private ") || strings.Contains(decl, " private ") {
 				member["private"] = true
@@ -579,4 +586,18 @@ func describeMembers(text []byte, children []protocol.DocumentSymbol) []map[stri
 		members = append(members, member)
 	}
 	return members
+}
+
+// declarationText is the declaration's first source line, trimmed, without
+// a trailing "{", at most 120 runes.
+func declarationText(lines [][]byte, line int) string {
+	if line < 0 || line >= len(lines) {
+		return ""
+	}
+	decl := strings.TrimSpace(string(lines[line]))
+	decl = strings.TrimSpace(strings.TrimSuffix(decl, "{"))
+	if utf8.RuneCountInString(decl) > 120 {
+		decl = string([]rune(decl)[:120]) + "…"
+	}
+	return decl
 }

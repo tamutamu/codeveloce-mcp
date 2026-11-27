@@ -10,6 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.12.0] - 2026-11-28
 
+### Added
+
+- `setup claude|codex --apply` writes a marked usage block to the client's global instruction file (`~/.codex/AGENTS.md` or `$CODEX_HOME/AGENTS.md`, `~/.claude/CLAUDE.md`); `--no-guidance` skips it and `simple-lsp-mcp guidance` prints it.
+- `get_definition` also resolves the calls on the line when the passed name is not called there (`calls_on_line`).
+- `describe_symbol` lists members in source order with their declaration line; overloads are collapsed.
+
 ### Changed
 
 - The relation and rename tools are six: `search_symbols`, `get_definition`, `find_references`, `get_incoming_calls`, `find_implementations`, `rename_symbol` (four assist tools are listed under Added). Schemas are short; `rename_symbol` is annotated destructive. `rename_symbol`'s description says to call it with `apply=true` directly; `apply=false` previews.

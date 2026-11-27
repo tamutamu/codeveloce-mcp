@@ -3,8 +3,11 @@ package tools
 import (
 	"bytes"
 	"context"
+	"errors"
 	"regexp"
 	"unicode/utf8"
+
+	"github.com/tamutamu/simple-lsp-mcp/internal/core"
 )
 
 // definitionMaxCallees bounds the extra definition requests for one line.
@@ -31,21 +34,43 @@ func (e *Engine) Definition(ctx context.Context, in map[string]any) (map[string]
 	name, path, line := stringVal(in, "name"), stringVal(in, "path"), intVal(in, "line")
 	explicitColumn := intVal(in, "column") > 0
 	out, err := e.Relationship(ctx, "get_definition", "textDocument/definition", "definition", in)
-	if err != nil || name == "" || path == "" || line < 1 || explicitColumn {
+	if name == "" || path == "" || line < 1 || explicitColumn {
 		return out, err
 	}
-	text, err := readWorkspaceFile(e.WS, path)
-	if err != nil {
-		return out, nil
+	var app *core.AppError
+	missing := err != nil && errors.As(err, &app) && app.Code == core.SymbolNotFound
+	if err != nil && !missing {
+		return out, err
+	}
+	text, readErr := readWorkspaceFile(e.WS, path)
+	if readErr != nil {
+		return out, err
 	}
 	lines := bytes.Split(text, []byte("\n"))
 	if line > len(lines) {
-		return out, nil
+		return out, err
 	}
 	src := lines[line-1]
-	if _, err := columnOfName(text, line, name); err != nil || nameIsCalled(src, name) {
-		return out, nil
+	if !missing {
+		if _, err := columnOfName(text, line, name); err != nil || nameIsCalled(src, name) {
+			return out, nil
+		}
 	}
+	calls := e.callsOnLine(ctx, in, path, line, src, name)
+	if len(calls) == 0 {
+		return out, err
+	}
+	if missing {
+		// A guessed name (Hono A/B: "mergePath" where the line calls the
+		// alias joinBase) still has an answer: what the line calls.
+		out = map[string]any{"locations": []core.Location{}, "name_missing": true, "meta": core.Meta{Complete: true}}
+	}
+	out["not_called"] = name
+	out["calls_on_line"] = calls
+	return out, nil
+}
+
+func (e *Engine) callsOnLine(ctx context.Context, in map[string]any, path string, line int, src []byte, name string) []map[string]any {
 	var calls []map[string]any
 	for _, callee := range calleesOnLine(src, name) {
 		sub := map[string]any{"path": path, "line": line, "name": callee.name, "column": callee.column, "relation_view": stringVal(in, "relation_view")}
@@ -58,11 +83,7 @@ func (e *Engine) Definition(ctx context.Context, in map[string]any) (map[string]
 		}
 		calls = append(calls, map[string]any{"name": callee.name, "locations": result["locations"]})
 	}
-	if len(calls) > 0 {
-		out["not_called"] = name
-		out["calls_on_line"] = calls
-	}
-	return out, nil
+	return calls
 }
 
 type callee struct {

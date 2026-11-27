@@ -40,12 +40,13 @@ func setupCommandOptions(client, binary string, autoInstall bool) (string, []str
 
 func runSetup(args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: simple-lsp-mcp setup claude|codex [--apply] [--auto-install-lsp]")
+		return fmt.Errorf("usage: simple-lsp-mcp setup claude|codex [--apply] [--auto-install-lsp] [--no-guidance]")
 	}
 	flags := flag.NewFlagSet("setup", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	apply := flags.Bool("apply", false, "explicitly register the MCP server with the client")
 	autoInstall := flags.Bool("auto-install-lsp", false, "allow pinned language server packages to be downloaded when first needed")
+	noGuidance := flags.Bool("no-guidance", false, "do not add the simple-lsp usage block to the client's global instruction file")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -75,6 +76,13 @@ func runSetup(args []string, out io.Writer) error {
 	if *autoInstall {
 		fmt.Fprintln(out, "Managed LSP mode: the first LSP request may download pinned packages using npx or go; no packages are downloaded by setup itself.")
 	}
+	guidancePath := ""
+	if !*noGuidance {
+		if guidancePath, err = guidanceFile(args[0]); err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "Guidance: a marked simple-lsp block is added to %s (--no-guidance skips it).\n", guidancePath)
+	}
 	if !*apply {
 		fmt.Fprintln(out, "Preview only; use --apply to register the server.")
 		return nil
@@ -90,6 +98,12 @@ func runSetup(args []string, out io.Writer) error {
 	action.Stdin, action.Stdout, action.Stderr = os.Stdin, out, os.Stderr
 	if err := action.Run(); err != nil {
 		return fmt.Errorf("%s setup failed: %w", binary, err)
+	}
+	if guidancePath != "" {
+		if err := writeGuidance(guidancePath); err != nil {
+			return fmt.Errorf("server registered, but writing guidance to %s failed: %w", guidancePath, err)
+		}
+		fmt.Fprintf(out, "Guidance written to %s\n", guidancePath)
 	}
 	return nil
 }

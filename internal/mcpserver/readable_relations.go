@@ -130,6 +130,9 @@ func renderAgentSourceResponse(name string, data map[string]any) (string, bool) 
 			fmt.Fprintf(&output, "Results truncated at %d; pass a higher limit (e.g. limit=%d) only if the task needs every hit.\n", len(items), 2*len(items))
 		}
 	}
+	if name == "get_definition" && data["name_missing"] == true && renderCallsOnLine(&output, data) {
+		return output.String(), true
+	}
 	if len(items) == 0 {
 		if text, ok := emptyRelationText(name); ok {
 			output.WriteString(text)
@@ -557,7 +560,12 @@ func renderCallsOnLine(output *strings.Builder, data map[string]any) bool {
 	if json.Unmarshal(raw, &calls) != nil || len(calls) == 0 {
 		return false
 	}
-	fmt.Fprintf(output, "%s is not called on this line. The calls on this line run these declarations; answer with the one the question is about:\n", notCalled)
+	missing := data["name_missing"] == true
+	if missing {
+		fmt.Fprintf(output, "%s is not written in this file. The calls on this line run these declarations; answer with the one the question is about:\n", notCalled)
+	} else {
+		fmt.Fprintf(output, "%s is not called on this line. The calls on this line run these declarations; answer with the one the question is about:\n", notCalled)
+	}
 	for _, call := range calls {
 		for _, item := range call.Locations {
 			path, _ := item["path"].(string)
@@ -569,6 +577,8 @@ func renderCallsOnLine(output *strings.Builder, data map[string]any) bool {
 			fmt.Fprintf(output, "- %s() → %s:%d: %s\n", call.Name, path, line, strings.TrimSpace(preview))
 		}
 	}
-	fmt.Fprintf(output, "Declaration of %s itself:\n", notCalled)
+	if !missing {
+		fmt.Fprintf(output, "Declaration of %s itself:\n", notCalled)
+	}
 	return true
 }

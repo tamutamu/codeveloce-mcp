@@ -120,6 +120,7 @@ func renderOutline(data map[string]any) string {
 	var b strings.Builder
 	rows, _ := data["outline"].([]any)
 	fmt.Fprintf(&b, "## file_outline — %v (%d lines, %d declarations)\n", data["path"], num(data["file_lines"]), len(rows))
+	b.WriteString("Source order; each line is start-end: the declaration as written. Private: # or private.\n")
 	metaWarnings(data, &b)
 	for _, raw := range rows {
 		r, _ := raw.(map[string]any)
@@ -129,7 +130,11 @@ func renderOutline(data map[string]any) string {
 		if end > line {
 			span = fmt.Sprintf("%d-%d", line, end)
 		}
-		fmt.Fprintf(&b, "%s%s %v %v\n", indent, span, r["kind"], r["name"])
+		if decl, _ := r["declaration"].(string); decl != "" {
+			fmt.Fprintf(&b, "%s%s: %s\n", indent, span, decl)
+		} else {
+			fmt.Fprintf(&b, "%s%s %v %v\n", indent, span, r["kind"], r["name"])
+		}
 	}
 	if len(rows) == 0 {
 		b.WriteString("No declarations reported for this file.\n")

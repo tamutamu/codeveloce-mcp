@@ -40,6 +40,11 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "guidance" {
+		// The block setup --apply writes, for manual installs and benchmarks.
+		fmt.Print(agentGuidance)
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "doctor" {
 		if err := runDoctor(os.Args[2:], os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, err)

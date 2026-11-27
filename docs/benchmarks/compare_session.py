@@ -128,6 +128,8 @@ RETRY_PROMPT = "That is not correct yet. Look again and fix it."
 # The harness resets the tree between tasks; without saying so, the agent trusts
 # its memory of earlier edits (e.g. a finished rename) instead of the files.
 WARMUP = True
+# --guidance: the MCP arm also gets the usage block setup --apply installs.
+GUIDANCE = False
 TASK_PREFIX = "New task. The working tree was reset to a clean commit, so changes from earlier tasks are gone.\n\n"
 FIELDS = ["group", "lap", "position", "task", "arm", "attempts", "passed", "seconds", "input_tokens", "cached_input_tokens",
           "noncached_input_tokens", "output_tokens", "mcp_calls", "tools", "model_requests", "profile", "error",
@@ -355,7 +357,7 @@ def validate_group(tasks: list[str]) -> None:
             owner[path] = task
 
 
-def make_workspace(name: str) -> tuple[Path, str]:
+def make_workspace(name: str, arm: str = "baseline") -> tuple[Path, str]:
     dest = OUT / "work" / name
     suffix = 1
     while dest.exists():
@@ -371,6 +373,12 @@ def make_workspace(name: str) -> tuple[Path, str]:
         if proc.returncode:
             raise RuntimeError(proc.stderr[-400:])
         (dest / "AGENTS.md").write_text(m.AGENTS)
+    if arm == "mcp" and GUIDANCE:
+        # What `simple-lsp-mcp setup --apply` writes to ~/.codex/AGENTS.md;
+        # Codex reads the global and the project AGENTS.md together.
+        block = subprocess.run([m.MCP, "guidance"], capture_output=True, text=True, check=True).stdout
+        agents = dest / "AGENTS.md"
+        agents.write_text(agents.read_text().rstrip("\n") + "\n\n" + block)
     git(dest, "add", "-A")
     git(dest, "commit", "-qm", "base")
     return dest, git(dest, "rev-parse", "HEAD")
@@ -418,7 +426,7 @@ def run_session(group: str, lap: int, arm: str, order: list[str], timeout: int) 
     sessions = OUT / "sessions"
     sessions.mkdir(parents=True, exist_ok=True)
     partial = sessions / f"{name}.partial.csv"
-    work, base = make_workspace(name)
+    work, base = make_workspace(name, arm)
     cache = OUT / "gocache" / "shared"
     env = m.go_env(cache)
     for task_id in order:
@@ -562,6 +570,7 @@ def main() -> None:
     parser.add_argument("--summary", action="store_true")
     parser.add_argument("--no-warmup", action="store_true", help="skip the uncounted first turn (the MCP prewarms on its own)")
     parser.add_argument("--jobs", type=int, default=1, help="sessions run in parallel; each has its own workspace")
+    parser.add_argument("--guidance", action="store_true", help="MCP arm: add the setup --apply usage block to AGENTS.md")
     parser.add_argument("--check", action="store_true", help="check that every group is disjoint and exit")
     args = parser.parse_args()
     missing = sorted(set(m.TASKS) - set(TASK_FILES))
@@ -581,8 +590,9 @@ def main() -> None:
     if args.summary:
         summarize()
         return
-    global WARMUP
+    global WARMUP, GUIDANCE
     WARMUP = not args.no_warmup
+    GUIDANCE = args.guidance
     runs = []
     for lap in range(1, args.laps + 1):
         selected = [arm for arm in args.arms.split(",") if arm]
