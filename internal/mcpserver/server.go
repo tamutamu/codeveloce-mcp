@@ -17,11 +17,14 @@ import (
 // MCP, cut at about 247 characters. It has to name the question each tool
 // answers in the words a developer uses while changing code. A local one-line
 // fix can stay on rg; a cross-file edit should not.
-// serverInstructions: Codex previews only the first ~247 characters. The first
-// sentence block is the v3 text measured in the Hono A/B; a shorter rewrite
+// serverInstructions: Codex previews only the first ~247 characters, and the
+// agent opens the MCP only for questions that preview names. The relation
+// phrases are the v3 text measured in the Hono A/B; a shorter rewrite
 // ("Uses: find_references", ...) dropped MCP use to 2 calls in 24 sessions
-// (2026-11-27). Keep that prefix verbatim; newer tools go after it.
-const serverInstructions = "Rename: rename_symbol first, not rg or sed. Who calls it: get_incoming_calls. Every use, tests included: find_references. Implementers: find_implementations. Declaration a call runs: get_definition. Unknown file: search_symbols. Types: describe_symbol. Outline: file_outline. After edits: check_errors. Fixes, imports: refactor."
+// (2026-11-27). Keep them verbatim. The refactor phrase must stay inside the
+// preview: placed after it, refactor was never chosen for a missing-import fix
+// (2026-11-28).
+const serverInstructions = "Rename: rename_symbol first, not rg or sed. Who calls it: get_incoming_calls. Every use, tests included: find_references. Implementers: find_implementations. Declaration a call runs: get_definition. Missing imports: refactor, not hand edits. Type errors: check_errors. Members: describe_symbol. Outline: file_outline. Unknown file: search_symbols."
 
 func New(engine *tools.Engine, version string) *mcp.Server {
 	return NewWithOptions(engine, version, "both")

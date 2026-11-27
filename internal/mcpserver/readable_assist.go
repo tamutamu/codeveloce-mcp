@@ -99,11 +99,16 @@ func renderDescribe(data map[string]any) string {
 	members, _ := sym["members"].([]any)
 	if typ, ok := sym["type"].(map[string]any); ok && len(members) > 0 {
 		fmt.Fprintf(&b, "\nMembers of %v %v (%v:%d):\n", typ["kind"], typ["name"], typ["path"], num(typ["line"]))
+		b.WriteString("Source order, one line per member as declared; overloads collapsed. Private: # or private.\n")
 		for _, raw := range members {
 			m, _ := raw.(map[string]any)
-			fmt.Fprintf(&b, "- %v (%v)", m["name"], m["kind"])
-			if detail, _ := m["detail"].(string); detail != "" {
-				fmt.Fprintf(&b, " %s", detail)
+			decl, _ := m["declaration"].(string)
+			if decl == "" {
+				decl = fmt.Sprintf("%v (%v)", m["name"], m["kind"])
+			}
+			fmt.Fprintf(&b, "- %d: %s", num(m["line"]), decl)
+			if n := num(m["overloads"]); n > 1 {
+				fmt.Fprintf(&b, "  (%d overloads)", n)
 			}
 			b.WriteByte('\n')
 		}

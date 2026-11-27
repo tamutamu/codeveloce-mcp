@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/tamutamu/simple-lsp-mcp/internal/core"
 	"github.com/tamutamu/simple-lsp-mcp/internal/document"
@@ -291,17 +292,7 @@ func (e *Engine) typeMembers(ctx context.Context, s *session.Session, d document
 		if node == nil || len(node.Children) == 0 {
 			continue
 		}
-		var members []map[string]any
-		for _, child := range node.Children {
-			if len(members) >= membersMax {
-				break
-			}
-			member := map[string]any{"name": child.Name, "kind": normalize.Kind(child.Kind), "line": child.SelectionRange.Start.Line + 1}
-			if child.Detail != "" {
-				member["detail"] = child.Detail
-			}
-			members = append(members, member)
-		}
+		members := describeMembers(td.Text, node.Children)
 		return map[string]any{"name": node.Name, "kind": normalize.Kind(node.Kind), "path": loc.Path, "line": node.SelectionRange.Start.Line + 1}, members
 	}
 	return nil, nil
@@ -547,4 +538,45 @@ func stringList(v any) []string {
 		}
 	}
 	return out
+}
+
+// describeMembers lists a type's members in source order, one entry per name.
+// Overloads collapse into one entry with a count, and each entry carries its
+// declaration line as written (`get url(): string`, `private errorHandler…`),
+// so getters, visibility and signatures are visible without opening the file.
+// In the Hono A/B the bare name list (header ×4, no getter or private mark)
+// sent the agent back to reading request.ts.
+func describeMembers(text []byte, children []protocol.DocumentSymbol) []map[string]any {
+	lines := bytes.Split(text, []byte("\n"))
+	sorted := append([]protocol.DocumentSymbol(nil), children...)
+	sort.SliceStable(sorted, func(i, j int) bool {
+		return sorted[i].SelectionRange.Start.Line < sorted[j].SelectionRange.Start.Line
+	})
+	var members []map[string]any
+	index := map[string]int{}
+	for _, child := range sorted {
+		if at, seen := index[child.Name]; seen {
+			members[at]["overloads"] = members[at]["overloads"].(int) + 1
+			continue
+		}
+		if len(members) >= membersMax {
+			break
+		}
+		line := child.SelectionRange.Start.Line
+		member := map[string]any{"name": child.Name, "kind": normalize.Kind(child.Kind), "line": line + 1, "overloads": 1}
+		if line < len(lines) {
+			decl := strings.TrimSpace(string(lines[line]))
+			decl = strings.TrimSpace(strings.TrimSuffix(decl, "{"))
+			if utf8.RuneCountInString(decl) > 120 {
+				decl = string([]rune(decl)[:120]) + "…"
+			}
+			member["declaration"] = decl
+			if strings.HasPrefix(child.Name, "#") || strings.HasPrefix(decl, "private ") || strings.Contains(decl, " private ") {
+				member["private"] = true
+			}
+		}
+		index[child.Name] = len(members)
+		members = append(members, member)
+	}
+	return members
 }

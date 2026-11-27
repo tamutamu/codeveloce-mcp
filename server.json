@@ -3,7 +3,7 @@
   "name": "io.github.tamutamu/simple-lsp-mcp",
   "description": "LSP symbol search, definitions, references, callers, implementations, and rename for coding agents.",
   "title": "simple-lsp-mcp",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "repository": {
     "url": "https://github.com/tamutamu/simple-lsp-mcp",
     "source": "github"

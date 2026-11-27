@@ -145,9 +145,9 @@ func schemaRequired(schema map[string]any) []string {
 func TestSimpleServerInstructions(t *testing.T) {
 	// Codex shows only the first ~247 characters before the MCP is opened. That
 	// preview must be the measured v3 text, which drives the six relation tools.
-	const measured = "Rename: rename_symbol first, not rg or sed. Who calls it: get_incoming_calls. Every use, tests included: find_references. Implementers: find_implementations. Declaration a call runs: get_definition. Unknown file: search_symbols."
-	if !strings.HasPrefix(serverInstructions, measured) || len(measured) > 247 {
-		t.Fatalf("instructions must start with the measured v3 text within the preview: %q", serverInstructions)
+	const preview = "Rename: rename_symbol first, not rg or sed. Who calls it: get_incoming_calls. Every use, tests included: find_references. Implementers: find_implementations. Declaration a call runs: get_definition. Missing imports: refactor, not hand edits."
+	if !strings.HasPrefix(serverInstructions, preview) || len(preview) > 247 {
+		t.Fatalf("instructions must start with the measured preview text: %q", serverInstructions)
 	}
 	if len(serverInstructions) > 400 {
 		t.Fatalf("instructions too long: %d", len(serverInstructions))
@@ -163,8 +163,9 @@ func TestSimpleServerInstructions(t *testing.T) {
 		}
 	}
 	for _, wanted := range []string{
-		"After edits: check_errors",
-		"Types: describe_symbol",
+		"Missing imports: refactor",
+		"Type errors: check_errors",
+		"Members: describe_symbol",
 	} {
 		if !strings.Contains(serverInstructions, wanted) {
 			t.Fatalf("instructions missing %q", wanted)

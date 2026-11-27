@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-11-28
+
 ### Changed
 
 - The relation and rename tools are six: `search_symbols`, `get_definition`, `find_references`, `get_incoming_calls`, `find_implementations`, `rename_symbol` (four assist tools are listed under Added). Schemas are short; `rename_symbol` is annotated destructive. `rename_symbol`'s description says to call it with `apply=true` directly; `apply=false` previews.

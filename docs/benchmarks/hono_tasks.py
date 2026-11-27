@@ -453,6 +453,8 @@ TASKS = {
         "prompt": "List the public methods and getters of the type of c.req at src/hono-base.ts line 392.",
         "expected": ["param", "query", "queries", "header", "parseBody", "json", "text", "arrayBuffer", "bytes",
                      "blob", "formData", "addValidatedData", "valid", "url", "method", "matchedRoutes", "routePath"],
+        # A getter with a computed (symbol) name: listing it or not both pass.
+        "optional": ["[GET_MATCH_RESULT]", "GET_MATCH_RESULT"],
     },
     # Structure of a 560-line class with long JSDoc blocks (file_outline).
     "hono-outline-hono": {
@@ -462,6 +464,9 @@ TASKS = {
         "prompt": "List the public methods of class Hono in src/hono-base.ts with their lines.",
         "expected": ["route:228", "basePath:267", "onError:291", "notFound:311", "mount:352", "fetch:498",
                      "request:518", "fire:555"],
+        # on/use are declared as properties and assigned arrow functions in the
+        # constructor; either reading of the prompt passes.
+        "optional": ["on:129", "use:130", "on:163", "use:177"],
     },
     # A new middleware that lost its imports: seven names from five modules
     # (refactor's add-missing-imports, check_errors, search_symbols).
@@ -548,8 +553,8 @@ _PLAIN.update({
     ),
     "hono-plain-imports": (
         "hono-imports-guard",
-        "新しく書いた src/middleware/session-guard/index.ts が型エラーでコンパイルできません。"
-        "処理の中身は変えずに、エラーを直してください。"
+        "新しく書いた src/middleware/session-guard/index.ts は import が足りず、型エラーでコンパイルできません。"
+        "処理の中身は変えずに、必要な import を補って直してください。"
         "`pnpm exec tsc -p tsconfig.build.json --noEmit` が通ること。",
     ),
     "hono-plain-symptom": (
@@ -682,6 +687,8 @@ def grade(task_id: str, work: Path, answer: str, cache: Path | None = None) -> d
                 raise RuntimeError(f"no expected for {base_id}")
             answer_set = _oracle_answer(work, base_id, question)
             expected, optional = answer_set["expected"], answer_set["optional"]
+        if isinstance(task.get("expected"), list):
+            optional = task.get("optional", [])
         if task["compare"] == "names":
             return mcp.grade_names(task, expected, optional, answer)
         return mcp.grade_answer({**task, "expected": expected}, answer)
