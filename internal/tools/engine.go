@@ -2,12 +2,14 @@
 package tools
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -125,6 +127,7 @@ func (e *Engine) SearchSymbols(ctx context.Context, in map[string]any) (map[stri
 	if len(searched) == 0 && len(failures) > 0 {
 		return nil, failures[0]
 	}
+	all, otherMatches := e.declarationsNamed(all, query)
 	// Coding agents usually search a named declaration, not every local
 	// containing the query. Return exact/top-level names before incidental
 	// nested variables instead of letting alphabetical file order hide the
@@ -165,7 +168,45 @@ func (e *Engine) SearchSymbols(ctx context.Context, in map[string]any) (map[stri
 		meta.Warnings = append(meta.Warnings, firstLine(failure.Error()))
 	}
 	meta.Warnings = append(meta.Warnings, partial...)
-	return map[string]any{"symbols": output, "total_matches": totalMatches, "meta": meta}, nil
+	result := map[string]any{"symbols": output, "total_matches": totalMatches, "meta": meta}
+	if otherMatches > 0 {
+		result["other_matches"] = otherMatches
+	}
+	return result, nil
+}
+
+// reexportLine matches lines that only import or re-export a name.
+var reexportLine = regexp.MustCompile(`^\s*(import\b|export\s*(type\s*)?\{|export\s*\*|from\s)`)
+
+// declarationsNamed keeps the declarations spelled exactly like the query
+// when there are any: tsserver's workspace/symbol also returns
+// case-insensitive and substring names (UpgradeWebSocket for
+// upgradeWebSocket) and the names bound by `export { x } from` and imports,
+// which on Hono buried 6 declarations among 38 hits. Other hits are counted,
+// not listed. With no exact declaration, every hit is kept (fuzzy search).
+func (e *Engine) declarationsNamed(all []core.SymbolSummary, query string) ([]core.SymbolSummary, int) {
+	files := map[string][][]byte{}
+	var exact []core.SymbolSummary
+	for _, item := range all {
+		if item.Name != query {
+			continue
+		}
+		lines, ok := files[item.Path]
+		if !ok {
+			if text, err := readWorkspaceFile(e.WS, item.Path); err == nil {
+				lines = bytes.Split(text, []byte("\n"))
+			}
+			files[item.Path] = lines
+		}
+		if line := item.SelectionRange.Start.Line; line >= 1 && line <= len(lines) && reexportLine.Match(lines[line-1]) {
+			continue
+		}
+		exact = append(exact, item)
+	}
+	if len(exact) == 0 {
+		return all, 0
+	}
+	return exact, len(all) - len(exact)
 }
 
 // searchProfile queries every configured server of one language profile.

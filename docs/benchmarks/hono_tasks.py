@@ -468,6 +468,17 @@ TASKS = {
         # constructor; either reading of the prompt passes.
         "optional": ["on:129", "use:130", "on:163", "use:177"],
     },
+    # Declarations of a name whose files are unknown (search_symbols): the
+    # spelling also appears in re-exports, imports, tests, an interface
+    # property and the type UpgradeWebSocket.
+    "hono-search-upgrade": {
+        "kind": "answer",
+        "compare": "sites",
+        "answer_key": "sites",
+        "prompt": "List the runtime implementations of upgradeWebSocket under src.",
+        "expected": ["src/adapter/bun/websocket.ts:59", "src/adapter/cloudflare-workers/websocket.ts:8",
+                     "src/adapter/deno/websocket.ts:7"],
+    },
     # A new middleware that lost its imports: seven names from five modules
     # (refactor's add-missing-imports, check_errors, search_symbols).
     "hono-imports-guard": {
@@ -551,6 +562,13 @@ _PLAIN.update({
         "行番号はメソッド名が書かれている行です。ファイルは変更しないでください。"
         '最後は次の JSON だけ返してください。{"methods":["name:line"]}',
     ),
+    "hono-plain-search": (
+        "hono-search-upgrade",
+        "src 以下で、ランタイムごとの upgradeWebSocket の実装を宣言している場所を全部挙げてください。"
+        "定数や関数として宣言している行が対象です。import、再エクスポート、テスト、インターフェースのプロパティ、"
+        "deno.d.ts の型宣言、src/helper/websocket の内部関数は除きます。ファイルは変更しないでください。"
+        '最後は次の JSON だけ返してください。{"sites":["src/path/file.ts:line"]}',
+    ),
     "hono-plain-imports": (
         "hono-imports-guard",
         "新しく書いた src/middleware/session-guard/index.ts は import が足りず、型エラーでコンパイルできません。"
@@ -586,6 +604,8 @@ TASK_FILES = {
     "hono-describe-req": ["src/hono-base.ts", "src/request.ts"],
     "hono-outline-hono": ["src/hono-base.ts"],
     "hono-imports-guard": ["src/middleware/session-guard/index.ts"],
+    "hono-search-upgrade": ["src/adapter/bun/websocket.ts", "src/adapter/cloudflare-workers/websocket.ts",
+                            "src/adapter/deno/websocket.ts"],
 }
 for _plain_id, (_base_id, _prompt) in _PLAIN.items():
     TASK_FILES[_plain_id] = list(TASK_FILES[_base_id])
@@ -607,6 +627,7 @@ GROUPS = {
     "plain-describe": ["hono-plain-describe"],
     "plain-outline": ["hono-plain-outline"],
     "plain-imports": ["hono-plain-imports"],
+    "plain-search": ["hono-plain-search"],
 }
 WARMUP_FILES = ["src/compose.ts"]
 WARMUP_PROMPT = (

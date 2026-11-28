@@ -14,24 +14,28 @@ const (
 
 // agentGuidance is written to the client's global instruction file by
 // `setup --apply`. Codex shows the model only the first ~247 characters of the
-// MCP server instructions, so the agent did not pick the MCP for half of the
-// tasks it helps with; an instruction file is read in full.
+// MCP server instructions, and without this block the agent skipped the MCP in
+// 21 of 33 Hono sessions. A first version ("ask the MCP before rg") made it
+// call search_symbols, file_outline and refactor 6-22 times in debugging and
+// edit tasks, doubling their time, so the block names the questions the tools
+// answer and the work they do not help with (2026-11-28).
 const agentGuidance = guidanceBegin + `
 ## simple-lsp (MCP): semantic code questions
 
-For TypeScript, JavaScript, Go and Python, ask the simple-lsp MCP before rg, sed or reading whole files:
+For TypeScript, JavaScript, Go and Python, the questions below have a one-call answer from the language server. When a task asks one of them, call the tool instead of searching with rg or reading files, and treat a complete result as final:
 
-- Rename a symbol: rename_symbol(apply=true), then check that the diff and tests are right.
+- Rename a symbol: rename_symbol(apply=true).
 - Who calls a function or method: get_incoming_calls(path, symbol_path).
 - Every use, including tests and aliased imports: find_references(path, symbol_path).
-- Classes implementing an interface, including through aliases and extended interfaces: find_implementations(path, symbol_path).
+- Every class implementing an interface, including through aliases: find_implementations(path, symbol_path).
 - Which declaration a call runs: get_definition(path, name, line).
-- Signature, type and members of a name, library types included: describe_symbol(path, name, line).
-- Declarations of a long file with their lines: file_outline(path).
-- Missing imports and other compiler quick fixes: refactor(path) lists them, refactor(path, action=N) applies one.
-- Type errors after an edit, in seconds: check_errors(). Still run the build or tests the task names.
+- Members and signatures of a type: describe_symbol(path, name, line).
+- The declarations of a file with their lines: file_outline(path).
+- Where a name is declared when the file is unknown: search_symbols(query).
 
-A complete tool result is the answer; do not repeat it with rg. Use rg for literal text such as strings, comments and config keys.
+Also available: check_errors() type-checks edited files in seconds; refactor(path) lists compiler quick fixes such as missing imports (check which module each added import comes from).
+
+Do not use these tools to explore code, to debug from a symptom, or file by file during an edit you can make by reading: rg and reading the files are faster there.
 ` + guidanceEnd + "\n"
 
 // guidanceFile is the global instruction file each client reads.

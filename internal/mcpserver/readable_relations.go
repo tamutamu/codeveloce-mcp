@@ -528,6 +528,9 @@ func renderSearchSymbols(data map[string]any) (string, bool) {
 		output.WriteString("No declaration with that name in the workspace. The query must be an exact identifier, not a description.\n")
 		return output.String(), true
 	}
+	if other, ok := data["other_matches"].(int); ok && other > 0 {
+		fmt.Fprintf(&output, "Declarations named exactly this, tests included; %d imports, re-exports and other spellings omitted.\n", other)
+	}
 	for _, item := range items {
 		path, _ := item["path"].(string)
 		name, _ := item["symbol_path"].(string)
