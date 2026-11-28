@@ -152,6 +152,7 @@ func renderRefactor(data map[string]any) string {
 		}
 		fmt.Fprintf(&b, "Applied: %v. %d edit(s) written to %s. Run check_errors, then the tests.\n",
 			data["title"], num(data["edit_count"]), strings.Join(names, ", "))
+		writeAmbiguousImports(&b, data, true)
 		return b.String()
 	}
 	actions, _ := data["actions"].([]any)
@@ -167,11 +168,37 @@ func renderRefactor(data map[string]any) string {
 	for _, raw := range actions {
 		a, _ := raw.(map[string]any)
 		fmt.Fprintf(&b, "%d. %v", num(a["number"]), a["title"])
+		if name, _ := a["for"].(string); name != "" {
+			fmt.Fprintf(&b, " for %s", name)
+		}
 		if kind, _ := a["kind"].(string); kind != "" {
 			fmt.Fprintf(&b, " (%s)", kind)
 		}
 		b.WriteByte('\n')
 	}
+	writeAmbiguousImports(&b, data, false)
 	b.WriteString("Call refactor again with the same path and line and action=<number> to apply one.\n")
 	return b.String()
+}
+
+// writeAmbiguousImports names the missing names several modules export.
+func writeAmbiguousImports(b *strings.Builder, data map[string]any, applied bool) {
+	list, _ := data["ambiguous_imports"].([]any)
+	if len(list) == 0 {
+		return
+	}
+	if applied {
+		b.WriteString("Check these imports: several modules export the name and the action picked one.\n")
+	} else {
+		b.WriteString("Several modules export these names; \"Add all missing imports\" picks one. Prefer the per-name action for the module you mean:\n")
+	}
+	for _, raw := range list {
+		item, _ := raw.(map[string]any)
+		modules, _ := item["modules"].([]any)
+		parts := make([]string, 0, len(modules))
+		for _, m := range modules {
+			parts = append(parts, fmt.Sprintf("%q", m))
+		}
+		fmt.Fprintf(b, "- %v: %s\n", item["name"], strings.Join(parts, ", "))
+	}
 }

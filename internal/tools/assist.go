@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"os/exec"
+	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -447,13 +449,26 @@ func (e *Engine) Refactor(ctx context.Context, in map[string]any) (map[string]an
 			options = append(options, option{action: protocol.CodeAction{Title: command.Title, Command: &command}, raw: raw})
 		}
 	}
+	actionsOnly := make([]protocol.CodeAction, len(options))
+	for i, o := range options {
+		actionsOnly[i] = o.action
+	}
+	ambiguous := ambiguousImports(actionsOnly)
 	choice := stringVal(in, "action")
 	if choice == "" {
 		listed := make([]map[string]any, 0, len(options))
 		for i, o := range options {
-			listed = append(listed, map[string]any{"number": i + 1, "title": o.action.Title, "kind": o.action.Kind})
+			row := map[string]any{"number": i + 1, "title": o.action.Title, "kind": o.action.Kind}
+			if name := missingName(o.action); name != "" && importModule(o.action.Title) != "" {
+				row["for"] = name
+			}
+			listed = append(listed, row)
 		}
-		return map[string]any{"path": relativeMust(e, d.Path), "line": line, "actions": listed, "applied": false, "meta": core.Meta{Complete: true}}, nil
+		out := map[string]any{"path": relativeMust(e, d.Path), "line": line, "actions": listed, "applied": false, "meta": core.Meta{Complete: true}}
+		if len(ambiguous) > 0 {
+			out["ambiguous_imports"] = ambiguous
+		}
+		return out, nil
 	}
 	selected := -1
 	for i, o := range options {
@@ -474,8 +489,63 @@ func (e *Engine) Refactor(ctx context.Context, in map[string]any) (map[string]an
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"path": relativeMust(e, d.Path), "applied": true, "title": options[selected].action.Title,
-		"files": files, "edit_count": edits, "meta": core.Meta{Complete: true}}, nil
+	out := map[string]any{"path": relativeMust(e, d.Path), "applied": true, "title": options[selected].action.Title,
+		"files": files, "edit_count": edits, "meta": core.Meta{Complete: true}}
+	if (strings.Contains(options[selected].action.Kind, "addMissingImports") || strings.Contains(options[selected].action.Title, "missing imports")) && len(ambiguous) > 0 {
+		out["ambiguous_imports"] = ambiguous
+	}
+	return out, nil
+}
+
+var (
+	importTitle = regexp.MustCompile(`^(?:Add|Update) import from "([^"]+)"`)
+	quotedName  = regexp.MustCompile(`'([A-Za-z_$][A-Za-z0-9_$]*)'`)
+)
+
+// importModule is the module of an "Add import from "x"" quick fix.
+func importModule(title string) string {
+	if m := importTitle.FindStringSubmatch(title); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
+// missingName is the name a quick fix is for ("Cannot find name 'x'").
+func missingName(action protocol.CodeAction) string {
+	for _, d := range action.Diagnostics {
+		if m := quotedName.FindStringSubmatch(d.Message); m != nil {
+			return m[1]
+		}
+	}
+	return ""
+}
+
+// ambiguousImports lists missing names that more than one module can
+// provide. "Add all missing imports" silently picks one: on Hono it imported
+// timingSafeEqual from node:crypto instead of the project's utils/buffer, and
+// the agent spent a type-check and three more calls finding out.
+func ambiguousImports(actions []protocol.CodeAction) []map[string]any {
+	modules := map[string][]string{}
+	var order []string
+	for _, action := range actions {
+		module, name := importModule(action.Title), missingName(action)
+		if module == "" || name == "" {
+			continue
+		}
+		if _, seen := modules[name]; !seen {
+			order = append(order, name)
+		}
+		if !slices.Contains(modules[name], module) {
+			modules[name] = append(modules[name], module)
+		}
+	}
+	var out []map[string]any
+	for _, name := range order {
+		if len(modules[name]) > 1 {
+			out = append(out, map[string]any{"name": name, "modules": modules[name]})
+		}
+	}
+	return out
 }
 
 // applyCodeAction writes a code action: its WorkspaceEdit (resolved first if
