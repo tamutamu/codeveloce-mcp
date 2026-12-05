@@ -9,15 +9,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tamutamu/simple-lsp-mcp/internal/config"
-	"github.com/tamutamu/simple-lsp-mcp/internal/core"
-	"github.com/tamutamu/simple-lsp-mcp/internal/workspace"
+	"github.com/tamutamu/codeveloce-mcp/internal/config"
+	"github.com/tamutamu/codeveloce-mcp/internal/core"
+	"github.com/tamutamu/codeveloce-mcp/internal/workspace"
 )
 
 func assistEngine(t *testing.T, files map[string]string, profile, binary string, args ...string) (*Engine, string) {
 	t.Helper()
-	if os.Getenv("SIMPLE_LSP_REAL_LSP") == "" {
-		t.Skip("set SIMPLE_LSP_REAL_LSP=1")
+	if os.Getenv("CODEVELOCE_REAL_LSP") == "" {
+		t.Skip("set CODEVELOCE_REAL_LSP=1")
 	}
 	if _, err := exec.LookPath(binary); err != nil {
 		t.Fatalf("%s not installed: %v", binary, err)
@@ -36,8 +36,8 @@ func assistEngine(t *testing.T, files map[string]string, profile, binary string,
 		t.Fatal(err)
 	}
 	server := config.Server{Command: binary, Args: args, Directory: "."}
-	if profile == "typescript-javascript" && os.Getenv("SIMPLE_LSP_TSSERVER_PATH") != "" {
-		server.InitializationOptions = map[string]any{"tsserver": map[string]any{"path": os.Getenv("SIMPLE_LSP_TSSERVER_PATH")}}
+	if profile == "typescript-javascript" && os.Getenv("CODEVELOCE_TSSERVER_PATH") != "" {
+		server.InitializationOptions = map[string]any{"tsserver": map[string]any{"path": os.Getenv("CODEVELOCE_TSSERVER_PATH")}}
 	}
 	e := New(ws, config.Runtime{Workspace: root, RequestTimeout: 30 * time.Second, MaxResults: 100, DiagnosticsWait: 2 * time.Second,
 		Servers: map[string][]config.Server{profile: {server}}})
@@ -186,7 +186,7 @@ func TestRealAssistToolsGoAndPython(t *testing.T) {
 		}
 	})
 	t.Run("python", func(t *testing.T) {
-		if os.Getenv("SIMPLE_LSP_REAL_LSP") == "go" {
+		if os.Getenv("CODEVELOCE_REAL_LSP") == "go" {
 			t.Skip("Go only")
 		}
 		e, _ := assistEngine(t, map[string]string{

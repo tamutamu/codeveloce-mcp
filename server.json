@@ -1,12 +1,37 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
-  "name": "io.github.tamutamu/simple-lsp-mcp",
-  "description": "LSP symbol search, definitions, references, callers, implementations, and rename for coding agents.",
-  "title": "simple-lsp-mcp",
+  "name": "io.github.tamutamu/codeveloce-mcp",
+  "description": "Compiler-grade code intelligence for coding agents from local language servers, shared warm.",
+  "title": "codeveloce-mcp",
   "version": "0.12.0",
   "repository": {
-    "url": "https://github.com/tamutamu/simple-lsp-mcp",
+    "url": "https://github.com/tamutamu/codeveloce-mcp",
     "source": "github"
   },
-  "websiteUrl": "https://github.com/tamutamu/simple-lsp-mcp#readme"
+  "websiteUrl": "https://github.com/tamutamu/codeveloce-mcp#readme",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "codeveloce-mcp",
+      "version": "0.12.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "named",
+          "name": "--auto-install-lsp"
+        },
+        {
+          "type": "named",
+          "name": "--result-format",
+          "value": "readable"
+        },
+        {
+          "type": "named",
+          "name": "--shared"
+        }
+      ]
+    }
+  ]
 }

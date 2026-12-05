@@ -5,7 +5,7 @@
 ## Reproducible setup
 
 - Code under analysis: official `fastapi/full-stack-fastapi-template`, pinned checkout `b1125d8` (same revision as the prior agent evaluation).
-- Control: locally compiled 26-tool `simple-lsp-mcp v0.10.2+dirty` binary preserved from the prior evaluation.
+- Control: locally compiled 26-tool `codeveloce-mcp v0.10.2+dirty` binary preserved from the prior evaluation.
 - Treatment: locally compiled lean 18-tool implementation based on GitHub main commit `9f5a3e0`, with the new path/position reference-warm-up fix.
 - Backends: installed Pyright (Python) and TypeScript Language Server (TypeScript); no Claude Code LSP plugin or native LSP.
 - Exactly three fresh independent MCP/LSP processes for each binary; alternated execution order between trial pairs.
@@ -49,12 +49,12 @@ Run on a host permitting outbound authenticated Claude Code requests and writes 
 ```sh
 python3 docs/benchmarks/run_fastapi_agent_ab.py \
   --source /path/to/pinned/full-stack-fastapi-template \
-  --mcp /path/to/simple-lsp-mcp \
+  --mcp /path/to/codeveloce-mcp \
   --python /path/to/full-stack-fastapi-template/.venv/bin/python \
   --node-bin /path/to/node/bin \
   --lsp-bin /path/to/language-servers/bin \
   --postgres-url postgresql+psycopg://postgres:password@127.0.0.1:55439/bench \
-  --output /tmp/simple-lsp-lean-agent-ab
+  --output /tmp/codeveloce-lean-agent-ab
 ```
 
 The runner fails fast when the normal Claude API hostname cannot resolve; `--skip-network-check` is only for hosts intentionally configured with a different working API endpoint. Preserve all 36 trial results and verify treatment MCP calls before reporting any effect.
@@ -65,4 +65,4 @@ The host later recovered API connectivity. A 36-trial run was launched with the 
 
 Crucially, Claude connected to the 18-tool MCP in all ten completed MCP-enabled runs, but made **zero actual MCP calls**. The first attempt therefore measures *optional-tool discovery/non-use*, **not** the impact of using LSP on coding quality, costs or time. It does not vindicate or invalidate the lean bridge. Raw traces and 36 row results stay local.
 
-The next controlled evaluation uses **the same checked-in `CLAUDE.md` in both groups** and requires, when `simple-lsp` is connected, at least one relevant LSP call before source editing; without the MCP Claude follows the ordinary coding workflow. The runner now records whether the required MCP call actually happened, snapshots the shared policy and its SHA-256, preserves successful trial results, and can retry only incomplete runs. This deliberate treatment policy isolates the effect of *mandatory lean LSP use* versus no MCP; it does not estimate what happens if agents are free to ignore optional MCP tools. New treatment results must not be mixed with the earlier optional-policy measurements.
+The next controlled evaluation uses **the same checked-in `CLAUDE.md` in both groups** and requires, when `codeveloce` is connected, at least one relevant LSP call before source editing; without the MCP Claude follows the ordinary coding workflow. The runner now records whether the required MCP call actually happened, snapshots the shared policy and its SHA-256, preserves successful trial results, and can retry only incomplete runs. This deliberate treatment policy isolates the effect of *mandatory lean LSP use* versus no MCP; it does not estimate what happens if agents are free to ignore optional MCP tools. New treatment results must not be mixed with the earlier optional-policy measurements.

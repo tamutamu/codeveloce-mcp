@@ -8,15 +8,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tamutamu/simple-lsp-mcp/internal/config"
-	"github.com/tamutamu/simple-lsp-mcp/internal/workspace"
+	"github.com/tamutamu/codeveloce-mcp/internal/config"
+	"github.com/tamutamu/codeveloce-mcp/internal/workspace"
 )
 
 // TestRealAutoDetectedLanguageServers verifies that zero-config startup
 // genuinely routes Go, Python and TypeScript to their installed LSPs without
 // generating YAML or downloading packages. The real-LSP CI suite runs it.
 func TestRealAutoDetectedLanguageServers(t *testing.T) {
-	if os.Getenv("SIMPLE_LSP_REAL_LSP") != "1" {
+	if os.Getenv("CODEVELOCE_REAL_LSP") != "1" {
 		t.Skip("real LSP integration opt-in")
 	}
 	for _, bin := range []string{"gopls", "pyright-langserver", "typescript-language-server"} {
@@ -53,7 +53,7 @@ func TestRealAutoDetectedLanguageServers(t *testing.T) {
 			t.Fatalf("%s was not correctly autodetected: %#v", profile, entries)
 		}
 	}
-	if tsServer := os.Getenv("SIMPLE_LSP_TSSERVER_PATH"); tsServer != "" {
+	if tsServer := os.Getenv("CODEVELOCE_TSSERVER_PATH"); tsServer != "" {
 		runtime.Servers["typescript-javascript"][0].InitializationOptions = map[string]any{
 			"tsserver": map[string]any{"path": tsServer},
 		}

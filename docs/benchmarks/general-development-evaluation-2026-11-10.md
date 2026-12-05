@@ -84,9 +84,9 @@ actually necessary.
 - `go vet ./...`: PASS.
 - `git diff --check`: PASS.
 - Built and installed the current executable to
-  `/home/tamutamu/.local/share/mise/installs/go/1.26.4/bin/simple-lsp-mcp`.
+  `/home/tamutamu/.local/share/mise/installs/go/1.26.4/bin/codeveloce-mcp`.
   A pre-change copy is retained as
-  `simple-lsp-mcp.backup-20261110-pre-general-development`.
+  `codeveloce-mcp.backup-20261110-pre-general-development`.
 - **After installation**, direct MCP verification passed against the real
   Pyright, gopls and typescript-language-server processes. It includes type
   diagnostics + enclosing source, file/member outline, inferred-type Markdown

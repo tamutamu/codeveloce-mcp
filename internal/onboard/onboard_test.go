@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/tamutamu/simple-lsp-mcp/internal/config"
+	"github.com/tamutamu/codeveloce-mcp/internal/config"
 )
 
 func TestOnboardScansMonorepoStructure(t *testing.T) {

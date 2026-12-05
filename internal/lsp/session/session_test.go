@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tamutamu/simple-lsp-mcp/internal/config"
-	"github.com/tamutamu/simple-lsp-mcp/internal/core"
-	"github.com/tamutamu/simple-lsp-mcp/internal/lsp/transport"
+	"github.com/tamutamu/codeveloce-mcp/internal/config"
+	"github.com/tamutamu/codeveloce-mcp/internal/core"
+	"github.com/tamutamu/codeveloce-mcp/internal/lsp/transport"
 )
 
 func TestDecodeCapsDetectsHoverProvider(t *testing.T) {
@@ -53,7 +53,7 @@ func TestClientCapabilitiesAdvertisePublishDiagnostics(t *testing.T) {
 }
 
 func TestSessionStartsMCPConfiguredCommandAndArgs(t *testing.T) {
-	t.Setenv("SIMPLE_LSP_FAKE_SERVER", "1")
+	t.Setenv("CODEVELOCE_FAKE_SERVER", "1")
 	tempDir := t.TempDir()
 	content := fmt.Sprintf(".:\n  go:\n    command: %q\n    args:\n      - \"-test.run=^TestFakeLanguageServer$\"\n      - \"--\"\n", os.Args[0])
 	if err := os.WriteFile(filepath.Join(tempDir, config.ConfigFile), []byte(content), 0644); err != nil {
@@ -75,13 +75,13 @@ func TestSessionStartsMCPConfiguredCommandAndArgs(t *testing.T) {
 }
 
 func TestSessionPassesConfiguredEnvSettingsAndInitializationOptions(t *testing.T) {
-	t.Setenv("SIMPLE_LSP_FAKE_SERVER", "1")
-	t.Setenv("SIMPLE_LSP_FAKE_SERVER_ASSERT_CONFIG", "1")
+	t.Setenv("CODEVELOCE_FAKE_SERVER", "1")
+	t.Setenv("CODEVELOCE_FAKE_SERVER_ASSERT_CONFIG", "1")
 	tempDir := t.TempDir()
 	s := New("go", tempDir, config.Server{
 		Command: os.Args[0],
 		Args:    []string{"-test.run=^TestFakeLanguageServer$", "--"},
-		Env:     map[string]string{"SIMPLE_LSP_CHILD_OPTION": "configured"},
+		Env:     map[string]string{"CODEVELOCE_CHILD_OPTION": "configured"},
 		Settings: map[string]any{
 			"analysis": map[string]any{"mode": "strict"},
 		},
@@ -108,7 +108,7 @@ func TestManagerRejectsUnconfiguredProfile(t *testing.T) {
 }
 
 func TestFakeLanguageServer(t *testing.T) {
-	if os.Getenv("SIMPLE_LSP_FAKE_SERVER") != "1" {
+	if os.Getenv("CODEVELOCE_FAKE_SERVER") != "1" {
 		return
 	}
 	r := bufio.NewReader(os.Stdin)
@@ -116,8 +116,8 @@ func TestFakeLanguageServer(t *testing.T) {
 	if err != nil || request.Method != "initialize" || request.ID == nil {
 		t.Fatalf("initialize = %#v, %v", request, err)
 	}
-	if os.Getenv("SIMPLE_LSP_FAKE_SERVER_ASSERT_CONFIG") == "1" {
-		if os.Getenv("SIMPLE_LSP_CHILD_OPTION") != "configured" {
+	if os.Getenv("CODEVELOCE_FAKE_SERVER_ASSERT_CONFIG") == "1" {
+		if os.Getenv("CODEVELOCE_CHILD_OPTION") != "configured" {
 			t.Fatalf("configured child environment was not propagated")
 		}
 		var params map[string]any
@@ -133,7 +133,7 @@ func TestFakeLanguageServer(t *testing.T) {
 	if notification, err := readMessage(r); err != nil || notification.Method != "initialized" {
 		t.Fatalf("initialized = %#v, %v", notification, err)
 	}
-	if os.Getenv("SIMPLE_LSP_FAKE_SERVER_ASSERT_CONFIG") == "1" {
+	if os.Getenv("CODEVELOCE_FAKE_SERVER_ASSERT_CONFIG") == "1" {
 		configuration, err := readMessage(r)
 		if err != nil || configuration.Method != "workspace/didChangeConfiguration" {
 			t.Fatalf("configuration = %#v, %v", configuration, err)

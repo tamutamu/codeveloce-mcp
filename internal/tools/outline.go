@@ -1,6 +1,6 @@
 package tools
 
-import "github.com/tamutamu/simple-lsp-mcp/internal/core"
+import "github.com/tamutamu/codeveloce-mcp/internal/core"
 
 // The default document outline is navigation data, not a complete dump of all
 // LSP declarations. Full document symbols remain available with detail=full.

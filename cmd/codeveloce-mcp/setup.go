@@ -24,11 +24,14 @@ func setupCommandOptions(client, binary string, autoInstall bool) (string, []str
 			// a surprising local-only entry tied to the current repository.
 			args = append(args, "--scope", "user")
 		}
-		args = append(args, "simple-lsp", "--", binary)
+		args = append(args, "codeveloce", "--", binary)
 		// Both supported coding agents benefit from unescaped code and
 		// compact, human-readable semantic relationships. Avoid changing
 		// the client-wide defaults for structured MCP integrations.
 		args = append(args, "--result-format", "readable")
+		// Sessions on the same workspace share one warm set of language
+		// servers instead of each paying the cold project load.
+		args = append(args, "--shared")
 		if autoInstall {
 			args = append(args, "--auto-install-lsp")
 		}
@@ -40,13 +43,13 @@ func setupCommandOptions(client, binary string, autoInstall bool) (string, []str
 
 func runSetup(args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: simple-lsp-mcp setup claude|codex [--apply] [--auto-install-lsp] [--no-guidance]")
+		return fmt.Errorf("usage: codeveloce-mcp setup claude|codex [--apply] [--auto-install-lsp] [--no-guidance]")
 	}
 	flags := flag.NewFlagSet("setup", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	apply := flags.Bool("apply", false, "explicitly register the MCP server with the client")
 	autoInstall := flags.Bool("auto-install-lsp", false, "allow pinned language server packages to be downloaded when first needed")
-	noGuidance := flags.Bool("no-guidance", false, "do not add the simple-lsp usage block to the client's global instruction file")
+	noGuidance := flags.Bool("no-guidance", false, "do not add the codeveloce usage block to the client's global instruction file")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -81,7 +84,7 @@ func runSetup(args []string, out io.Writer) error {
 		if guidancePath, err = guidanceFile(args[0]); err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "Guidance: a marked simple-lsp block is added to %s (--no-guidance skips it).\n", guidancePath)
+		fmt.Fprintf(out, "Guidance: a marked codeveloce block is added to %s (--no-guidance skips it).\n", guidancePath)
 	}
 	if !*apply {
 		fmt.Fprintln(out, "Preview only; use --apply to register the server.")
@@ -91,8 +94,8 @@ func runSetup(args []string, out io.Writer) error {
 		return fmt.Errorf("%s is not on PATH: %w", binary, err)
 	}
 	// Never silently overwrite a previous registration.
-	if err := exec.Command(binary, "mcp", "get", "simple-lsp").Run(); err == nil {
-		return fmt.Errorf("simple-lsp is already registered with %s; refusing to overwrite", binary)
+	if err := exec.Command(binary, "mcp", "get", "codeveloce").Run(); err == nil {
+		return fmt.Errorf("codeveloce is already registered with %s; refusing to overwrite", binary)
 	}
 	action := exec.Command(binary, command...)
 	action.Stdin, action.Stdout, action.Stderr = os.Stdin, out, os.Stderr

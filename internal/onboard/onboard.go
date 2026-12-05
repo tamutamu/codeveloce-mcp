@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"sort"
 
-	"github.com/tamutamu/simple-lsp-mcp/internal/config"
+	"github.com/tamutamu/codeveloce-mcp/internal/config"
 	"gopkg.in/yaml.v3"
 )
 
@@ -22,7 +22,7 @@ type Result struct {
 	Detected   map[string][]string // relPath -> list of detected profiles
 }
 
-// Run scans the workspace for project structures and generates .simple-lsp.yaml.
+// Run scans the workspace for project structures and generates .codeveloce.yaml.
 func Run(opts Options) (*Result, error) {
 	wsDir := opts.Workspace
 	if wsDir == "" {
@@ -91,7 +91,7 @@ func Run(opts Options) (*Result, error) {
 
 	if opts.Overwrite {
 		// Rename replaces the config path itself, never a symlink's target.
-		tmp, err := os.CreateTemp(wsDir, ".simple-lsp-*.tmp")
+		tmp, err := os.CreateTemp(wsDir, ".codeveloce-*.tmp")
 		if err != nil {
 			return nil, fmt.Errorf("failed to create temporary config: %w", err)
 		}

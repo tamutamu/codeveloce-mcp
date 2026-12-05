@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tamutamu/simple-lsp-mcp/internal/config"
-	"github.com/tamutamu/simple-lsp-mcp/internal/core"
-	"github.com/tamutamu/simple-lsp-mcp/internal/lsp/protocol"
-	"github.com/tamutamu/simple-lsp-mcp/internal/workspace"
+	"github.com/tamutamu/codeveloce-mcp/internal/config"
+	"github.com/tamutamu/codeveloce-mcp/internal/core"
+	"github.com/tamutamu/codeveloce-mcp/internal/lsp/protocol"
+	"github.com/tamutamu/codeveloce-mcp/internal/workspace"
 )
 
 func TestWorkspaceEditPlanPreviewAndApply(t *testing.T) {

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare Codex alone with Codex plus simple-lsp-mcp.
+"""Compare Codex alone with Codex plus codeveloce-mcp.
 
 One Codex app-server per arm, lap and group. A throwaway first turn starts gopls
 and is not counted. The counted task then runs on a new thread, so the warmup's
@@ -15,7 +15,7 @@ The planted edit is also not its own commit: `git show` of that commit would be
 the bug itself. The warmup task reads a file that no counted task uses.
 
 Tasks and graders come from compare_mcp.py. The same AGENTS.md and model are used
-for both arms; the only difference is the simple-lsp MCP server.
+for both arms; the only difference is the codeveloce MCP server.
 
 Example:
   python3 docs/benchmarks/compare_session.py --laps 1 --tasks impact-absurl
@@ -51,7 +51,7 @@ elif CORPUS == "hono":
 else:
     m = hugo
 
-OUT = Path(os.environ.get("SESSION_OUTPUT", Path.home() / ".local/share/simple-lsp-ab/session-v1")).resolve()
+OUT = Path(os.environ.get("SESSION_OUTPUT", Path.home() / ".local/share/codeveloce-ab/session-v1")).resolve()
 # One group is one conversation. Files listed here are the ones a task must read,
 # so sharing a file between two tasks in a group leaks the later answer.
 TASK_FILES = {
@@ -151,9 +151,9 @@ class Session:
                    "-c", f'model_reasoning_effort="{m.EFFORT}"']
         if arm == "mcp":
             command += [
-                "-c", f'mcp_servers.simple-lsp.command="{m.MCP}"',
-                "-c", 'mcp_servers.simple-lsp.args=["--workspace","' + str(work) + '","--result-format","readable"]',
-                "-c", 'mcp_servers.simple-lsp.default_tools_approval_mode="approve"',
+                "-c", f'mcp_servers.codeveloce.command="{m.MCP}"',
+                "-c", 'mcp_servers.codeveloce.args=["--workspace","' + str(work) + '","--result-format","readable"]',
+                "-c", 'mcp_servers.codeveloce.default_tools_approval_mode="approve"',
             ]
         self.work = work
         self.trace = (log_dir / "trace.jsonl").open("w")
@@ -374,7 +374,7 @@ def make_workspace(name: str, arm: str = "baseline") -> tuple[Path, str]:
             raise RuntimeError(proc.stderr[-400:])
         (dest / "AGENTS.md").write_text(m.AGENTS)
     if arm == "mcp" and GUIDANCE:
-        # What `simple-lsp-mcp setup --apply` writes to ~/.codex/AGENTS.md;
+        # What `codeveloce-mcp setup --apply` writes to ~/.codex/AGENTS.md;
         # Codex reads the global and the project AGENTS.md together.
         block = subprocess.run([m.MCP, "guidance"], capture_output=True, text=True, check=True).stdout
         agents = dest / "AGENTS.md"

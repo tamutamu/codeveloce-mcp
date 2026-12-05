@@ -1,0 +1,237 @@
+#!/usr/bin/env python3
+"""Compare Claude Code alone with Claude Code plus codeveloce-mcp on Hono or Hugo.
+
+Each (task, lap, arm) is one fresh `claude -p` session on a fresh clone with the
+task's planted state. Both arms run with `--setting-sources project
+--strict-mcp-config`, so user CLAUDE.md, hooks, plugins and other MCP servers
+are excluded; the only difference is the codeveloce server and the usage block
+`setup --apply` writes (passed with --append-system-prompt, as it would be read
+from ~/.claude/CLAUDE.md). A wrong answer is sent back on the same session
+(`--resume`) up to three attempts and all attempts are summed.
+
+Tasks and graders come from hono_tasks.py (the hono-plain-* prompts name no
+tool and no answer).
+
+  COMPARE_MCP=/path/to/codeveloce-mcp python3 docs/benchmarks/compare_claude.py \
+      --tasks hono-plain-callers hono-plain-refs --laps 3
+  python3 docs/benchmarks/compare_claude.py --summary
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import os
+import shutil
+import statistics
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+os.environ.setdefault("COMPARE_CORPUS", "hono")
+os.environ.setdefault("CLAUDE_AB_OUTPUT", str(Path.home() / ".local/share/codeveloce-ab/claude-v1"))
+os.environ["SESSION_OUTPUT"] = os.environ["CLAUDE_AB_OUTPUT"]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import compare_session as cs  # noqa: E402
+
+# COMPARE_CORPUS=hono (default) or hugo; compare_session picks the task module.
+m = cs.m
+# One call that makes the shared daemon load the project before an mcp-warm
+# session. It names a file no task uses.
+WARM_CALL = {
+    "hono": ["find_references", "path=src/compose.ts", "symbol_path=compose"],
+    "hugo": ["find_references", "path=markup/rst/convert.go", "symbol_path=Supports"],
+}[cs.CORPUS]
+
+OUT = Path(os.environ["CLAUDE_AB_OUTPUT"]).resolve()
+MCP_BIN = os.environ.get("COMPARE_MCP") or str(Path.home() / "bench/bin/codeveloce-mcp")
+MCP_ARGS = os.environ.get("COMPARE_MCP_ARGS", "--result-format readable").split()
+MAX_ATTEMPTS = 3
+RETRY_PROMPT = "That is not correct yet. Look again and fix it."
+FIELDS = ["lap", "task", "arm", "attempts", "passed", "seconds", "api_seconds", "turns", "input_tokens",
+          "cache_read_tokens", "cache_creation_tokens", "output_tokens", "cost_usd", "mcp_calls", "tools", "error"]
+
+
+def guidance() -> str:
+    return subprocess.run([MCP_BIN, "guidance"], capture_output=True, text=True, check=True).stdout
+
+
+def warm_daemon(work: Path) -> float:
+    """mcp-warm arm: start the shared daemon and load the project first, as a
+    second session in a repository the user already works in would find it."""
+    env = m.go_env(OUT / "cache")
+    start = time.monotonic()
+    subprocess.run([MCP_BIN, "call", "--workspace", str(work), *WARM_CALL], cwd=work, env=env,
+                   capture_output=True, text=True, timeout=300)
+    return time.monotonic() - start
+
+
+def stop_daemons() -> None:
+    subprocess.run([MCP_BIN, "shared", "stop"], capture_output=True, text=True, timeout=60)
+
+
+def run_claude(work: Path, arm: str, prompt: str, model: str, timeout: int, log: Path,
+               resume: str | None) -> dict:
+    env = m.go_env(OUT / "cache")
+    servers = {}
+    if arm == "mcp":
+        servers["codeveloce"] = {"command": MCP_BIN, "args": ["--workspace", str(work), *MCP_ARGS]}
+    elif arm == "mcp-warm":
+        servers["codeveloce"] = {"command": MCP_BIN, "args": ["--workspace", str(work), "--result-format", "readable", "--shared"]}
+    argv = ["claude", "-p", prompt, "--model", model, "--output-format", "stream-json", "--verbose",
+            "--setting-sources", "project", "--strict-mcp-config", "--mcp-config", json.dumps({"mcpServers": servers}),
+            "--dangerously-skip-permissions"]
+    if arm in ("mcp", "mcp-warm"):
+        argv += ["--append-system-prompt", guidance()]
+    if resume:
+        argv += ["--resume", resume]
+    start = time.monotonic()
+    with log.open("a") as trace:
+        try:
+            proc = subprocess.run(argv, cwd=work, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  text=True, timeout=timeout)
+            out, err, timed_out = proc.stdout, proc.stderr, False
+        except subprocess.TimeoutExpired as exc:
+            out = exc.stdout.decode() if isinstance(exc.stdout, bytes) else (exc.stdout or "")
+            err, timed_out = "timeout", True
+        trace.write(out)
+        if err:
+            trace.write(json.dumps({"stderr": err[-2000:]}) + "\n")
+    seconds = time.monotonic() - start
+    tools: list[str] = []
+    result: dict = {}
+    session_id = resume
+    for line in out.splitlines():
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        session_id = event.get("session_id") or session_id
+        if event.get("type") == "assistant":
+            for block in event.get("message", {}).get("content", []):
+                if block.get("type") == "tool_use":
+                    tools.append(block.get("name", ""))
+        elif event.get("type") == "result":
+            result = event
+    usage = result.get("usage", {})
+    return {
+        "seconds": seconds,
+        "api_seconds": (result.get("duration_api_ms") or 0) / 1000,
+        "turns": result.get("num_turns") or 0,
+        "input_tokens": usage.get("input_tokens", 0),
+        "cache_read_tokens": usage.get("cache_read_input_tokens", 0),
+        "cache_creation_tokens": usage.get("cache_creation_input_tokens", 0),
+        "output_tokens": usage.get("output_tokens", 0),
+        "cost_usd": result.get("total_cost_usd") or 0.0,
+        "tools": tools,
+        "answer": result.get("result") or "",
+        "session_id": session_id,
+        "error": "timeout" if timed_out else ("" if result and not result.get("is_error") else (result.get("subtype") or "no result")),
+    }
+
+
+def run_one(task_id: str, lap: int, arm: str, model: str, timeout: int) -> dict:
+    name = f"lap{lap}-{task_id}-{arm}"
+    work, base = cs.make_workspace(name, "baseline")
+    # Claude Code reads CLAUDE.md, not the AGENTS.md the workspace already has.
+    agents = work / "AGENTS.md"
+    (work / "CLAUDE.md").write_text(agents.read_text() if agents.exists() else "")
+    cs.git(work, "add", "-A")
+    cs.git(work, "commit", "-qm", "claude rules")
+    base = cs.git(work, "rev-parse", "HEAD")
+    log_dir = OUT / "logs" / name
+    log_dir.mkdir(parents=True, exist_ok=True)
+    cache = OUT / "cache"
+    total = {k: 0 for k in ("seconds", "api_seconds", "turns", "input_tokens", "cache_read_tokens",
+                            "cache_creation_tokens", "output_tokens", "cost_usd")}
+    tools: list[str] = []
+    attempts, passed, error, session = 0, False, "", None
+    try:
+        # Same build-cache warm-up compare_session does, for both arms, on the
+        # clean tree: a planted compile error must not fail it.
+        m.prebuild(task_id, work, m.go_env(cache))
+        cs.setup_task(task_id, work, base)
+        if arm == "mcp-warm":
+            print(f"  warmed daemon in {warm_daemon(work):.1f}s", flush=True)
+        prompt = m.TASKS[task_id]["prompt"]
+        while attempts < MAX_ATTEMPTS:
+            attempts += 1
+            r = run_claude(work, arm, prompt, model, timeout, log_dir / "trace.jsonl", session)
+            for k in total:
+                total[k] += r[k]
+            tools.extend(r["tools"])
+            session = r["session_id"]
+            if r["error"]:
+                error = r["error"]
+                break
+            graded = m.grade(task_id, work, r["answer"], cache)
+            cs.remove_hidden_tests(task_id, work)
+            (log_dir / f"grade-{attempts}.json").write_text(json.dumps(graded, ensure_ascii=False, indent=2))
+            if graded["passed"]:
+                passed = True
+                break
+            prompt = RETRY_PROMPT
+    finally:
+        if arm == "mcp-warm":
+            stop_daemons()
+        (log_dir / "final.diff").write_text(cs.git(work, "diff", "HEAD", ok=True))
+        shutil.rmtree(work, ignore_errors=True)
+    row = {"lap": lap, "task": task_id, "arm": arm, "attempts": attempts, "passed": passed, "error": error,
+           "mcp_calls": sum(1 for t in tools if t.startswith("mcp__codeveloce__")), "tools": " ".join(tools)}
+    row.update({k: round(v, 4) if isinstance(v, float) else v for k, v in total.items()})
+    return row
+
+
+def summarize() -> None:
+    rows = []
+    for f in sorted((OUT / "results").glob("*.csv")):
+        rows += list(csv.DictReader(f.open()))
+    if not rows:
+        print("no results")
+        return
+    by = {}
+    for r in rows:
+        by.setdefault((r["task"], r["arm"]), []).append(r)
+    print(f"{'task':28} {'arm':8} {'n':>2} {'pass':>5} {'1st':>4} {'sec':>7} {'cost$':>7} {'out_tok':>8} {'turns':>5} {'mcp':>4}")
+    for (task, arm), rs in sorted(by.items()):
+        med = lambda k: statistics.median(float(r[k]) for r in rs)
+        first = sum(1 for r in rs if r["passed"] == "True" and r["attempts"] == "1")
+        print(f"{task:28} {arm:8} {len(rs):>2} {sum(r['passed'] == 'True' for r in rs):>5} {first:>4} "
+              f"{med('seconds'):>7.1f} {med('cost_usd'):>7.3f} {med('output_tokens'):>8.0f} {med('turns'):>5.0f} {med('mcp_calls'):>4.0f}")
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--tasks", nargs="*", default=[])
+    ap.add_argument("--laps", type=int, default=1)
+    ap.add_argument("--first-lap", type=int, default=1)
+    ap.add_argument("--model", default="claude-sonnet-5-5")
+    ap.add_argument("--timeout", type=int, default=600)
+    ap.add_argument("--arms", nargs="*", default=["baseline", "mcp"])
+    ap.add_argument("--summary", action="store_true")
+    args = ap.parse_args()
+    if args.summary:
+        summarize()
+        return
+    for t in args.tasks:
+        if t not in m.TASKS:
+            raise SystemExit(f"unknown task {t}")
+    (OUT / "results").mkdir(parents=True, exist_ok=True)
+    for lap in range(args.first_lap, args.first_lap + args.laps):
+        for task_id in args.tasks:
+            # Alternate which arm goes first so drift does not favor one arm.
+            arms = args.arms if lap % 2 else list(reversed(args.arms))
+            for arm in arms:
+                row = run_one(task_id, lap, arm, args.model, args.timeout)
+                path = OUT / "results" / f"lap{lap}-{task_id}-{arm}.csv"
+                with path.open("w", newline="") as fh:
+                    w = csv.DictWriter(fh, fieldnames=FIELDS)
+                    w.writeheader()
+                    w.writerow({k: row.get(k, "") for k in FIELDS})
+                print(f"lap {lap} {task_id} {arm}: passed={row['passed']} attempts={row['attempts']} "
+                      f"{row['seconds']:.0f}s ${row['cost_usd']:.3f} mcp={row['mcp_calls']} err={row['error']}", flush=True)
+
+
+if __name__ == "__main__":
+    main()

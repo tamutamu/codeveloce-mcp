@@ -13,11 +13,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/tamutamu/simple-lsp-mcp/internal/config"
-	"github.com/tamutamu/simple-lsp-mcp/internal/core"
-	"github.com/tamutamu/simple-lsp-mcp/internal/lsp/protocol"
-	"github.com/tamutamu/simple-lsp-mcp/internal/lsp/transport"
-	"github.com/tamutamu/simple-lsp-mcp/internal/managedlsp"
+	"github.com/tamutamu/codeveloce-mcp/internal/config"
+	"github.com/tamutamu/codeveloce-mcp/internal/core"
+	"github.com/tamutamu/codeveloce-mcp/internal/lsp/protocol"
+	"github.com/tamutamu/codeveloce-mcp/internal/lsp/transport"
+	"github.com/tamutamu/codeveloce-mcp/internal/managedlsp"
 )
 
 type Session struct {
@@ -31,6 +31,7 @@ type Session struct {
 	caps        protocol.Capabilities
 	crashed     error
 	diagnostics map[string]Published
+	lastPublish time.Time
 	capturing   bool
 	captured    []protocol.WorkspaceEdit
 }
@@ -222,7 +223,7 @@ func (s *Session) initializationParams() map[string]any {
 	}
 	params := map[string]any{
 		"processId":        nil,
-		"clientInfo":       map[string]string{"name": "simple-lsp-mcp"},
+		"clientInfo":       map[string]string{"name": "codeveloce-mcp"},
 		"rootUri":          fileURI(sessionRoot),
 		"workspaceFolders": []map[string]string{{"uri": fileURI(sessionRoot), "name": "workspace"}},
 		"capabilities":     clientCapabilities(),
@@ -275,6 +276,16 @@ func (s *Session) PublishedDiagnostics(uri string) (Published, bool) {
 	p, ok := s.diagnostics[uri]
 	p.Diagnostics = append([]protocol.Diagnostic(nil), p.Diagnostics...)
 	return p, ok
+}
+
+// LastPublish is when the server last sent publishDiagnostics for any
+// document. Servers without versioned diagnostics (typescript-language-server)
+// publish only documents whose diagnostics changed, so a finished round for
+// other documents is the only sign that an unchanged one is current.
+func (s *Session) LastPublish() time.Time {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.lastPublish
 }
 
 // BeginEditCapture accepts workspace/applyEdit requests until EndEditCapture.
@@ -354,6 +365,7 @@ func (s *Session) notification(m transport.Message) {
 		}
 		s.mu.Lock()
 		s.diagnostics[p.URI] = Published{Diagnostics: p.Diagnostics, Version: version, At: time.Now()}
+		s.lastPublish = time.Now()
 		s.mu.Unlock()
 	}
 }

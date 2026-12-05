@@ -18,14 +18,14 @@ case "$(uname -m)" in
   *) echo 'unsupported architecture' >&2; exit 1 ;;
 esac
 
-repo='https://github.com/tamutamu/simple-lsp-mcp'
+repo='https://github.com/tamutamu/codeveloce-mcp'
 tag_url=$(curl --fail --silent --show-error --location --output /dev/null --write-out '%{url_effective}' "$repo/releases/latest")
 case "$tag_url" in
   "$repo/releases/tag/"v[0-9]*) tag=${tag_url##*/} ;;
   *) echo "could not resolve an official release tag: $tag_url" >&2; exit 1 ;;
 esac
 version=${tag#v}
-archive="simple-lsp-mcp_${version}_${os}_${arch}.tar.gz"
+archive="codeveloce-mcp_${version}_${os}_${arch}.tar.gz"
 base="$repo/releases/download/$tag"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
@@ -42,14 +42,14 @@ else
 fi
 [ "$actual" = "$expected" ] || { echo "checksum mismatch for $archive" >&2; exit 1; }
 
-tar -xzf "$tmp/$archive" -C "$tmp" simple-lsp-mcp
-if [ -n "${SIMPLE_LSP_INSTALL_DIR:-}" ]; then
-  dest=$SIMPLE_LSP_INSTALL_DIR
+tar -xzf "$tmp/$archive" -C "$tmp" codeveloce-mcp
+if [ -n "${CODEVELOCE_INSTALL_DIR:-}" ]; then
+  dest=$CODEVELOCE_INSTALL_DIR
 else
   dest="$HOME/.local/bin"
 fi
 mkdir -p "$dest"
 # Do not overwrite a target symlink (a user-managed binary or external path).
-[ ! -L "$dest/simple-lsp-mcp" ] || { echo 'refusing to replace symlink' >&2; exit 1; }
-install -m 755 "$tmp/simple-lsp-mcp" "$dest/simple-lsp-mcp"
-printf '%s\n' "$dest/simple-lsp-mcp"
+[ ! -L "$dest/codeveloce-mcp" ] || { echo 'refusing to replace symlink' >&2; exit 1; }
+install -m 755 "$tmp/codeveloce-mcp" "$dest/codeveloce-mcp"
+printf '%s\n' "$dest/codeveloce-mcp"

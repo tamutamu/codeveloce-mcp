@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run three-repeat Claude Code A/B trials against a pinned FastAPI template.
 
-Only the optional simple-lsp MCP registration differs. The grader and task
+Only the optional codeveloce MCP registration differs. The grader and task
 prompts are held out from the agent worktrees. Never publish raw agent traces.
 """
 from __future__ import annotations
@@ -124,12 +124,12 @@ def execute_trial(args, case, mode, rep):
     env["PYTHONPATH"] = str(work / "backend")
     mcp_cfg = directory / "mcp.json"
     if mode == "mcp":
-        mcp_cfg.write_text(json.dumps({"mcpServers": {"simple-lsp": {
+        mcp_cfg.write_text(json.dumps({"mcpServers": {"codeveloce": {
             "command": str(args.mcp),
             "args": ["--workspace", str(work)],
             "env": {"PATH": os.pathsep.join([str(args.node_bin), str(args.lsp_bin),
                                              "/usr/local/bin:/usr/bin:/bin"]),
-                    "SIMPLE_LSP_TSSERVER_PATH": args.tsserver},
+                    "CODEVELOCE_TSSERVER_PATH": args.tsserver},
         }}}))
     argv = [args.claude, "-p", TASKS[case] + " " + SUFFIX,
             "--model", args.model, "--effort", "medium",
@@ -138,7 +138,7 @@ def execute_trial(args, case, mode, rep):
             "--disable-slash-commands", "--output-format", "stream-json",
             "--verbose", "--permission-mode", "dontAsk",
             "--allowedTools", "Read", "Edit", "Write", "Glob", "Grep",
-            "Bash", "ToolSearch", "mcp__simple-lsp__*",
+            "Bash", "ToolSearch", "mcp__codeveloce__*",
             "--disallowedTools", "LSP"]
     if mode == "mcp":
         argv += ["--mcp-config", str(mcp_cfg)]
@@ -171,9 +171,9 @@ def execute_trial(args, case, mode, rep):
         "api_error_status": final.get("api_error_status"),
         "terminal_reason": final.get("terminal_reason"),
         "tool_calls": len(tools),
-        "mcp_calls": sum(str(tool).startswith("mcp__simple-lsp__") for tool in tools),
+        "mcp_calls": sum(str(tool).startswith("mcp__codeveloce__") for tool in tools),
         "mcp_used_as_required": mode != "mcp" or any(
-            str(tool).startswith("mcp__simple-lsp__") for tool in tools),
+            str(tool).startswith("mcp__codeveloce__") for tool in tools),
         "native_lsp_calls": tools.count("LSP"),
         "graded": False, "accepted": False, "grader": None,
         "changed_files": call(["git", "diff", "--name-only"], cwd=work).stdout.splitlines(),

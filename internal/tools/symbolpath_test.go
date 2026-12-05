@@ -3,7 +3,7 @@ package tools
 import (
 	"testing"
 
-	"github.com/tamutamu/simple-lsp-mcp/internal/lsp/protocol"
+	"github.com/tamutamu/codeveloce-mcp/internal/lsp/protocol"
 )
 
 func TestSymbolPathEscapesSeparatorInNames(t *testing.T) {

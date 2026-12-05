@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -13,10 +12,10 @@ import (
 	"sort"
 	"time"
 
-	"github.com/tamutamu/simple-lsp-mcp/internal/config"
-	"github.com/tamutamu/simple-lsp-mcp/internal/managedlsp"
-	"github.com/tamutamu/simple-lsp-mcp/internal/tools"
-	"github.com/tamutamu/simple-lsp-mcp/internal/workspace"
+	"github.com/tamutamu/codeveloce-mcp/internal/config"
+	"github.com/tamutamu/codeveloce-mcp/internal/managedlsp"
+	"github.com/tamutamu/codeveloce-mcp/internal/tools"
+	"github.com/tamutamu/codeveloce-mcp/internal/workspace"
 )
 
 type doctorServer struct {
@@ -70,31 +69,27 @@ func runDoctor(args []string, out io.Writer) error {
 		if resolved, resolveErr := filepath.EvalSymlinks(executable); resolveErr == nil {
 			current = resolved
 		}
-		if pathBinary, lookErr := exec.LookPath("simple-lsp-mcp"); lookErr == nil {
+		if pathBinary, lookErr := exec.LookPath("codeveloce-mcp"); lookErr == nil {
 			report.PATHBinary = pathBinary
 			pathResolved := pathBinary
 			if resolved, resolveErr := filepath.EvalSymlinks(pathBinary); resolveErr == nil {
 				pathResolved = resolved
 			}
 			if pathResolved != current {
-				report.Warnings = append(report.Warnings, fmt.Sprintf("PATH resolves simple-lsp-mcp to %s, not the running binary %s; clients configured by command name may launch a different version", pathBinary, executable))
+				report.Warnings = append(report.Warnings, fmt.Sprintf("PATH resolves codeveloce-mcp to %s, not the running binary %s; clients configured by command name may launch a different version", pathBinary, executable))
 			}
 		}
 	}
-	configPath := filepath.Join(ws.Root(), config.ConfigFile)
-	if _, err := os.Stat(configPath); errors.Is(err, os.ErrNotExist) {
-		configPath = filepath.Join(ws.Root(), config.ConfigFileAlt)
-	}
-	report.Config = configPath
-	if _, err := os.Stat(configPath); errors.Is(err, os.ErrNotExist) {
-		report.Config = "auto-detected (in memory)"
+	report.Config = "auto-detected (in memory)"
+	if configPath, _ := config.FindConfig(ws.Root()); configPath != "" {
+		report.Config = configPath
 	}
 	runtime, err := config.Load(config.Runtime{Workspace: ws.Root(), MaxResults: 100, AutoInstallLSP: *autoInstall})
 	if err != nil {
 		report.Issues = append(report.Issues, "invalid configuration: "+err.Error())
 	} else {
 		if len(runtime.Servers) == 0 {
-			report.Issues = append(report.Issues, "no supported language project detected; add a supported project marker or write .simple-lsp.yaml explicitly")
+			report.Issues = append(report.Issues, "no supported language project detected; add a supported project marker or write .codeveloce.yaml explicitly")
 		}
 		profiles := make([]string, 0, len(runtime.Servers))
 		for profile := range runtime.Servers {

@@ -26,9 +26,9 @@ GROUP_TASK = {g: ids[0] for g, ids in m.GROUPS.items()}
 def first_action(task_id: str, work: Path, mcp: str) -> str:
     command = [m.CODEX, "exec", "--json", "--skip-git-repo-check", "-s", "read-only",
                "-c", f'model_reasoning_effort="{m.EFFORT}"',
-               "-c", f'mcp_servers.simple-lsp.command="{mcp}"',
-               "-c", 'mcp_servers.simple-lsp.args=["--workspace","' + str(work) + '","--result-format","readable"]',
-               "-c", 'mcp_servers.simple-lsp.default_tools_approval_mode="approve"',
+               "-c", f'mcp_servers.codeveloce.command="{mcp}"',
+               "-c", 'mcp_servers.codeveloce.args=["--workspace","' + str(work) + '","--result-format","readable"]',
+               "-c", 'mcp_servers.codeveloce.default_tools_approval_mode="approve"',
                PREFIX + m.TASKS[task_id]["prompt"]]
     proc = subprocess.Popen(command, cwd=work, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                             stderr=subprocess.DEVNULL, text=True)

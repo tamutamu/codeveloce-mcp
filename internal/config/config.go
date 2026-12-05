@@ -13,10 +13,27 @@ import (
 )
 
 // ConfigFile is the primary default configuration filename stored in workspace root.
-const ConfigFile = ".simple-lsp.yaml"
+const ConfigFile = ".codeveloce.yaml"
 
 // ConfigFileAlt is the alternative configuration filename stored in workspace root.
-const ConfigFileAlt = ".simple-lsp.yml"
+const ConfigFileAlt = ".codeveloce.yml"
+
+// configFiles lists the names Load accepts, in order.
+var configFiles = []string{ConfigFile, ConfigFileAlt}
+
+// FindConfig returns the configuration file Load would read, or "" when the
+// workspace has none.
+func FindConfig(workspace string) (string, error) {
+	for _, name := range configFiles {
+		path := filepath.Join(workspace, name)
+		if _, err := os.Stat(path); err == nil {
+			return path, nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return "", fmt.Errorf("could not inspect config %s: %w", path, err)
+		}
+	}
+	return "", nil
+}
 
 // Server describes the command and runtime settings used to start one language server.
 type Server struct {
@@ -100,7 +117,7 @@ var DefaultProfiles = map[string][]Server{
 	},
 }
 
-// Load applies defaults and reads configured language-server profiles from .simple-lsp.yaml (or .simple-lsp.yml).
+// Load applies defaults and reads configured language-server profiles from .codeveloce.yaml (or .codeveloce.yml).
 // If neither configuration exists, auto-discover language roots in memory.
 // The explicit onboard tool is only needed for overriding the defaults.
 // Loading never writes to the workspace or launches a program.
@@ -108,24 +125,18 @@ func Load(base Runtime) (Runtime, error) {
 	explicitTimeout := base.RequestTimeout != 0
 	applyDefaults(&base)
 
-	configPath := filepath.Join(base.Workspace, ConfigFile)
-	altPath := filepath.Join(base.Workspace, ConfigFileAlt)
-
-	targetPath := configPath
-	if _, err := os.Stat(configPath); errors.Is(err, os.ErrNotExist) {
-		if _, errAlt := os.Stat(altPath); errAlt == nil {
-			targetPath = altPath
-		} else if errors.Is(errAlt, os.ErrNotExist) {
-			base.Servers = automaticServers(base.Workspace, base.AutoInstallLSP)
-			// A cold managed package download needs more than a normal LSP request.
-			// Keep the managed default bounded; never override an explicit timeout.
-			if !explicitTimeout && base.AutoInstallLSP && hasManagedServer(base.Servers) {
-				base.RequestTimeout = 180 * time.Second
-			}
-			return base, nil
-		} else {
-			return base, fmt.Errorf("could not inspect config %s: %w", altPath, errAlt)
+	targetPath, err := FindConfig(base.Workspace)
+	if err != nil {
+		return base, err
+	}
+	if targetPath == "" {
+		base.Servers = automaticServers(base.Workspace, base.AutoInstallLSP)
+		// A cold managed package download needs more than a normal LSP request.
+		// Keep the managed default bounded; never override an explicit timeout.
+		if !explicitTimeout && base.AutoInstallLSP && hasManagedServer(base.Servers) {
+			base.RequestTimeout = 180 * time.Second
 		}
+		return base, nil
 	}
 
 	data, err := os.ReadFile(targetPath)

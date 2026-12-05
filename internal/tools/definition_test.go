@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tamutamu/simple-lsp-mcp/internal/core"
+	"github.com/tamutamu/codeveloce-mcp/internal/core"
 )
 
 func TestCalleesOnLine(t *testing.T) {

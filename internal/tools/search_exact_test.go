@@ -3,7 +3,7 @@ package tools
 import (
 	"testing"
 
-	"github.com/tamutamu/simple-lsp-mcp/internal/core"
+	"github.com/tamutamu/codeveloce-mcp/internal/core"
 )
 
 func TestPartitionExactNameKeepsSimilarNamesSeparate(t *testing.T) {

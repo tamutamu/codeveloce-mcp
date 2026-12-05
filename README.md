@@ -1,137 +1,138 @@
-# simple-lsp-mcp
+# codeveloce-mcp
 
-[![CI](https://github.com/tamutamu/simple-lsp-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/tamutamu/simple-lsp-mcp/actions/workflows/ci.yml)
-[![Go Reference](https://pkg.go.dev/badge/github.com/tamutamu/simple-lsp-mcp.svg)](https://pkg.go.dev/github.com/tamutamu/simple-lsp-mcp)
-[![Latest release](https://img.shields.io/github/v/release/tamutamu/simple-lsp-mcp)](https://github.com/tamutamu/simple-lsp-mcp/releases)
+[![CI](https://github.com/tamutamu/codeveloce-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/tamutamu/codeveloce-mcp/actions/workflows/ci.yml)
+[![Go Reference](https://pkg.go.dev/badge/github.com/tamutamu/codeveloce-mcp.svg)](https://pkg.go.dev/github.com/tamutamu/codeveloce-mcp)
+[![Latest release](https://img.shields.io/github/v/release/tamutamu/codeveloce-mcp)](https://github.com/tamutamu/codeveloce-mcp/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**A lightweight bridge between coding agents and real language servers.**
+**Compiler-grade code intelligence for coding agents, warm in milliseconds.**
 
-`simple-lsp-mcp` exposes **six LSP tools** to Claude Code, Codex, and other MCP clients. It supplies declaration search, definitions, references, incoming calls, implementations, and LSP-computed renames. **The agent** decides what to inspect and whether a change is safe; the MCP does not synthesize an impact graph, rerun its own Git analysis, or dictate a development workflow.
+`codeveloce-mcp` is a single Go binary that gives Claude Code, Codex and any MCP client the answers a compiler knows and `grep` does not: which declaration a call really runs, every true caller, every implementer, every use including aliased imports and tests, type errors after an edit, and renames and imports written by the language server. It drives your real local language servers (gopls, tsserver, Pyright, HTML/CSS), keeps no index, and sends nothing off the machine.
 
 ```text
-find a declaration → search_symbols
-follow a link      → get_definition / find_references / find_implementations
-who calls it       → get_incoming_calls
-make a change      → rename_symbol
+who calls it            → get_incoming_calls       what does this call run  → follow_definition / get_definition
+every use, tests too    → find_references          what is this type        → describe_symbol
+every implementer       → find_implementations     did my edit break types  → check_errors
+rename safely           → rename_symbol            add the missing imports  → resolve_imports
 ```
 
-### Why this exists
+## Why it is different
 
-Text search finds spelling matches; LSP resolves **which declaration a usage refers to**, its exact callers, and its implementations, and skips same-named symbols elsewhere. The relation tools return each matching source line (`path:line: preview`), so the agent usually does not need to reopen files to see the use site. `search_symbols(include_source=true)` returns the declaration body when exactly one declaration matches.
+- **One warm set of language servers for every session.** Agents start a fresh MCP process per session, subagent and worktree, and each one normally waits for gopls or tsserver to load the project again. With `--shared` (registered by `setup`) the first session starts a per-workspace daemon and every later session attaches to it. On [Hono](https://github.com/honojs/hono), a new session's first `find_references` dropped from **13.0 s to 0.20 s**. The daemon exits after 15 idle minutes.
+- **The same tools from the shell.** `codeveloce-mcp call get_incoming_calls path=src/url.ts symbol_path=getPath` answers from the same warm daemon in tens of milliseconds, so scripts, git hooks, CI and agents without MCP support get the same answers.
+- **Tools shaped by agent A/B runs, not by the LSP spec.** Each tool answers one question in one call with a complete, sorted, deduplicated list and says explicitly when a list is partial (`Incomplete: …`) or empty (`No callers found…`). That wording was tuned against Codex sessions so the agent stops re-checking with `rg`.
+- **Edits come from the language server, never from guessed text replacement.** Renames, quick fixes and imports are the server's `WorkspaceEdit`, validated (workspace confinement, no symlinks, no overlapping ranges, staleness check) before anything is written.
+- **Zero configuration.** Go, Python, TypeScript/JavaScript, HTML and CSS projects, monorepos included, are detected automatically. `--auto-install-lsp` installs pinned language servers into a private cache once.
 
-### When coding agents should use it
+## Quick start
 
-Use it for true callers, every use of a declaration (including tests and aliased imports), implementations, and cross-file renames. Use `rg` for literal text, and tests to verify behavior. The project instructions do **not** require arbitrary LSP calls before every edit. A tool call that cannot change the next decision is unnecessary.
-
-For example, before changing a function's signature, `get_incoming_calls(path, symbol_path)` lists the call sites, and `find_references(path, symbol_path)` adds tests and non-call uses such as function values. To rename a declaration and not the same-named methods elsewhere, call `rename_symbol(symbol_path, new_name, path, apply=true)`. This is not a claim that every task becomes faster.
-
-See [General-development workflows](docs/general-development.md) for command examples. The installer registers **readable** mode (`--result-format readable`) for both Codex and Claude Code, while structured JSON modes remain available explicitly.
-
-### Codex comparison on Hono, current ten-tool build (27 November 2026)
-
-Codex CLI 0.171.0 (`gpt-6-luna`, effort `max`) ran eight ordinary Japanese requests on [Hono](https://github.com/honojs/hono) `75ff8e3`, with and without simple-lsp. Prompts name no tools. Each task ran 3 laps per arm, each session on a fresh Codex process with no warmup turn, and every run was correct (48/48). List answers are graded by the TypeScript compiler, not by the MCP. Numbers are medians.
-
-| Task | Time | Input tokens | MCP calls per lap |
-| --- | ---: | ---: | --- |
-| Rename a function that has a same-named decoy | 72s → 53s (−26%) | 145k → 113k (−22%) | 2,2,2 |
-| List callers | 48s → 35s (−26%) | 93k → 79k (−16%) | 1,1,1 |
-| List every implementer of an interface (18 classes) | 66s → 60s (−10%) | 184k → 153k (−17%) | 1,0,1 |
-| List every use, including aliased imports | 33s → 30s (−7%) | 68k → 54k (−21%) | 1,1,0 |
-| Find which declaration a re-exported call runs | 26s → 24s (−5%) | 74k → 56k (−24%) | 0,1,1 |
-| Add a method to an interface and every implementer | 184s → 170s (−8%) | 483k → 415k (−14%) | 0,0,0 |
-| Change a return contract and update aliased callers | 58s → 63s (+9%) | 163k → 204k (+25%) | 0,0,0 |
-| Fix a bug from a symptom only | 38s → 37s (−3%) | 161k → 124k (−23%) | 0,0,0 |
-
-Rename and callers are clear wins; references, implementers and definition cost fewer tokens. The definition row is the rerun after the `get_definition` fix described in the report (the first run lost: +24% time, +65% tokens). The last three rows never called the MCP, so their differences are run-to-run noise. Details, failures and an instruction-text regression found during the run are in [the report](docs/benchmarks/hono-official-2026-11-27.md). The previous six-tool run is in [the 22 November report](docs/benchmarks/hono-plain-2026-11-22.md).
-
-### Codex comparison on Hugo (13 November 2026)
-
-Codex `gpt-6-luna` at effort `max` solved the same tasks on [Hugo v0.152.2](https://github.com/gohugoio/hugo/commit/6abdacad3f3fe944ea42177844469139e81feda6) (`6abdaca`) with and without simple-lsp. Each task was run 5 times. The only difference was the MCP server: an earlier five-tool build, not the current six-tool catalog. Numbers are medians. A negative percent means the MCP run used less.
-
-When the prompt already names the function and the test, results are mixed. MCP is not faster or cheaper on every task.
-
-| Task | Pass without / with | Time | Input tokens |
-| --- | ---: | ---: | ---: |
-| Fix word count | 5/5 / 5/5 | 77.6s → 66.5s (−14%) | 142,930 → 161,163 (+13%) |
-| Fix path sanitizing | 5/5 / 5/5 | 82.9s → 89.1s (+8%) | 252,938 → 247,073 (−2%) |
-| Fix exact byte boundaries | 5/5 / 5/5 | 71.2s → 61.4s (−14%) | 170,777 → 160,550 (−6%) |
-| Add DistinctCount | 5/5 / 5/5 | 66.7s → 86.2s (+29%) | 184,879 → 238,326 (+29%) |
-| Rename UniqueStrings | 5/5 / 5/5 | 78.0s → 69.9s (−10%) | 175,294 → 180,985 (+3%) |
-| List AbsURL callers | 4/5 / 5/5 | 47.6s → 39.1s (−18%) | 139,629 → 123,585 (−11%) |
-
-When the work is finding the right declaration among similar names, one result is clear and the others are not. Listing real callers of `paths.Sanitize` (and not methods that only share that name) was correct in 5/5 MCP runs and 0/5 runs without it. Renaming that function, and not the unrelated `Sanitize` methods, was faster and used fewer input tokens. The other search tasks called MCP many times and took longer.
-
-| Task | Pass without / with | Time | Input tokens |
-| --- | ---: | ---: | ---: |
-| Find a wrong word count | 5/5 / 5/5 | 36.7s → 60.1s (+64%) | 158,416 → 278,044 (+76%) |
-| Find gigabyte-sized small values | 5/5 / 5/5 | 36.0s → 86.9s (+142%) | 114,206 → 194,793 (+71%) |
-| Rename paths.Sanitize only | 5/5 / 5/5 | 112.7s → 97.3s (−14%) | 299,705 → 210,127 (−30%) |
-| Add FileWatcher.Name | 5/5 / 5/5 | 37.7s → 97.3s (+158%) | 138,765 → 279,334 (+101%) |
-| List Sanitize function callers | 0/5 / 5/5 | 19.0s → 38.7s (+104%) | 63,410 → 86,020 (+36%) |
-| Add a parameter to FirstUpper | 5/5 / 5/5 | 176.0s → 267.8s (+52%) | 362,634 → 398,331 (+10%) |
-
-The byte-size task was regraded after the run. The first hidden test also required exact powers of two to round up, which the prompt did not ask for. Both arms had already fixed the reported gigabyte bug, and all 10 trials pass the corrected test. Time and token figures are from the original runs.
-
-Reproduce with Codex 0.169, an authenticated `CODEX_HOME`, and the Hugo checkout above:
-
-```bash
-python3 docs/benchmarks/compare_mcp.py
+```sh
+go install github.com/tamutamu/codeveloce-mcp/cmd/codeveloce-mcp@latest   # or download a release binary
+codeveloce-mcp setup claude --apply --auto-install-lsp                       # or: setup codex
 ```
 
-Logs and `results.csv` are written under `~/.local/share/simple-lsp-ab/gpt-6-luna-max-v2/`.
+`setup` registers the server through the client's own CLI (with `--result-format readable --shared`) and adds a short usage block to `~/.claude/CLAUDE.md` or `~/.codex/AGENTS.md`. Restart the agent session. `codeveloce-mcp doctor --workspace .` shows which language servers were detected. Plugin installs for both agents are described [below](#codex-configuration).
 
-### Source-budget measurement (November 2026, older response options)
+Try it without an agent:
 
-This measured response options that agents can no longer select: the six-tool catalog always returns matching lines from the relation tools and does not expose `relation_view` or `source_limit`. The engine logic is still covered by tests.
+```sh
+cd your-project
+codeveloce-mcp call                                        # list the tools and their parameters
+codeveloce-mcp call find_references path=src/app.ts symbol_path=createApp
+codeveloce-mcp call check_errors                           # type errors in changed files and the files that import them
+```
 
-In a real **gopls** fixture, a function has 13 callsites (12 in one caller, one in a different caller). `find_references(relation_view=source, source_limit=3)` returned all 14 semantic locations, including its declaration:
+## Measured with Claude Code on Hono
 
-| Response | Distinct function bodies | Callsite positions | Includes second caller? |
-| --- | ---: | ---: | --- |
-| Previous source-budget logic | 2 | 14 | No |
-| **Current source-budget logic** | **3** | **14** | **Yes** |
+Claude Code (`claude-sonnet-5-5`) ran thirteen ordinary Japanese requests on [Hono](https://github.com/honojs/hono) `75ff8e3`, with and without the MCP, alternating arms, 3 laps each, a fresh clone per session. Prompts name no tool and no answer; list answers are graded against the TypeScript compiler and edits by tests. User settings, hooks and plugins were excluded in both arms. The MCP arm attached to a warm shared daemon, as a session in a repository you already work in does. Medians:
 
-The improvement is *more useful unique code per call*, not a misleading lower byte count: the response is slightly larger because it actually contains the previously missing function. The automated real-gopls regression is `internal/tools/source_unique_budget_real_test.go`.
+| Task | Time | Cost |
+| --- | ---: | ---: |
+| List callers | 20.6s → 8.4s (−59%) | −64% |
+| List every implementer of an interface | 12.3s → 6.7s (−46%) | −31% |
+| Find the declaration a call runs (same-named helpers exist) | 12.9s → 8.4s (−35%) | −14% |
+| File outline | 9.0s → 7.6s (−16%) | ±0 |
+| Change a return contract and its aliased callers | 27.4s → 23.7s (−14%) | ±0 |
+| Rename a function that has a same-named decoy | 14.0s → 13.3s (−5%) | −3% |
+| **All 13 tasks, 39 sessions per arm** | **823s → 589s (−28%)** | **−18%** |
 
-Historical agent A/B results below measured older architectures (the 26-tool v0.10.2 and the 18-tool build that followed); do **not** assume they measure the current six-tool catalog or its response behavior.
+On [Hugo](https://github.com/gohugoio/hugo) (Go, gopls, 11 tasks × 2 laps) the same harness measured 2046s → 1328s (−35%) and −45% cost; listing interface implementers went 73s → 14s and listing callers 92s → 24s.
 
-### Evidence: measured on real coding tasks
+Correct on the first attempt on Hono: 34/39 without the MCP, 38/39 with it (Hugo: 19/22 → 22/22); one baseline run never found the declaration a call runs. Tasks where the agent did not call the MCP (symptom-only bug fixes, a name search) moved within run-to-run noise, and a few cost slightly more; every row is in [the report](docs/benchmarks/claude-hono-2026-12-04.md), with the bugs these runs exposed and fixed. Earlier Codex, Hugo and FastAPI measurements are in [the benchmark history](docs/benchmarks/history.md).
 
-We compared **Claude Code with and without the previous 26-tool simple-lsp-mcp v0.10.2** on the official [FastAPI full-stack template](https://github.com/fastapi/full-stack-fastapi-template) (pinned commit `b1125d8`): **six tasks × three runs × two conditions = 36 independent coding sessions**. Both conditions used the same model, prompts, project instructions and file tools. **Claude's own LSP was disabled**; the only intended difference was whether simple-lsp-mcp was connected.
+## MCP tools
 
-| Task | Verified solutions without / with MCP | Average time without / with MCP | Average estimated API cost without / with MCP |
-| --- | --- | ---: | ---: |
-| Item search feature | 3/3 / 3/3 | 23.37s / 23.03s | $0.0802 / $0.0992 |
-| Pagination bug fix | 3/3 / 3/3 | 14.23s / 22.23s | $0.0495 / $0.0921 |
-| Item authorization refactor | 3/3 / 3/3 | 15.93s / 19.57s | $0.0559 / $0.0790 |
-| Owner-scoped item summary feature | 3/3 / 3/3 | 25.10s / 34.10s | $0.0755 / $0.1252 |
-| Cross-file user lookup rename | 3/3 / 3/3 | 17.03s / 19.53s | $0.0396 / $0.0919 |
-| Cross-file password helper rename | 3/3 / 3/3 | 11.73s / 17.90s | $0.0351 / $0.0793 |
-| **All tasks, equal task weight** | **18/18 / 18/18** | **17.90s / 22.73s** | **$0.0560 / $0.0945** |
+Positions are **one-based** and paths workspace-relative (absolute paths inside the workspace are normalized). `symbol_path` is a name inside the file given by `path` (Go methods as `Type.Method`). Tools take no `language` argument; it is inferred from `path`.
 
-**What the evidence says:** in this compact real project, MCP made **no measurable difference in acceptance-test success** and increased average time (27%) and reported cost (69%). All 18 MCP-enabled sessions actually used the tools (47 MCP calls total); neither condition used Claude's LSP. This is **not** evidence of a universal coding productivity boost, and we won't advertise one. The exact task prompts, independent HTTP/AST graders, PostgreSQL cross-check, methodology and **all 36 raw outcome rows** are published in the [FastAPI A/B report](docs/benchmarks/fastapi-template-2026-10-24.md).
+| Tool | Required | Optional | Returns |
+| --- | --- | --- | --- |
+| `search_symbols` | `query` | `include_source`, `limit` | Declarations with that exact name across every project language, monorepo subprojects included. The body only when exactly one matches. |
+| `get_definition` | `path`, `name` | `line`, `column` | The declaration a call runs; a missing or wrong `line` falls back to the declaration of `name` in that file. |
+| `follow_definition` | `path`, `name` | `line` | Follows a call through getters, wrappers, aliases and re-exports, one line per hop, then the body of the real implementation. |
+| `find_references` | `path`, `symbol_path` | — | One sorted `path:line: preview` list, tests and aliased imports included, same-named symbols omitted. |
+| `get_incoming_calls` | `path`, `symbol_path` | — | Functions and methods that call the declaration, with the call site line. |
+| `find_implementations` | `path`, `symbol_path` | — | Classes implementing an interface, including aliases and extended interfaces (Go: embedding). |
+| `describe_symbol` | `path`, `name` | `line` | Signature, type and docs (library types too) plus the members of its type with their lines. |
+| `file_outline` | `path` | — | The declarations of one file as a tree with line ranges. |
+| `check_errors` | — | `paths` | Errors and warnings for `paths`, or for the files git reports as changed plus every file that imports them (tests included), computed for their current content. An interface change reports its broken implementers, not just the edited file. |
+| `rename_symbol` | `symbol_path`, `new_name` | `path`, `apply` | Renames one declaration everywhere, tests included; same-named declarations stay. `apply=false` previews. |
+| `refactor` | `path` | `line`, `name`, `end_line`, `action` | Lists the server's code actions for a line, range or file; with `action`, applies one. |
+| `resolve_imports` | `path`, `names` | `apply` | Finds the project module exporting each name and writes the import lines in the file's style; lists every candidate when a name is ambiguous. |
 
-**What we changed afterward:** the benchmark tested the old composite-tool architecture, **not** the 18-tool version that followed it or the current six-tool catalog. We removed the composite analysis/guard tools and eliminated the mandatory tool workflow. The previous [three-pair Go rename pilot](docs/evidence.md#coding-agent-outcome-ab-pilot-2026-10-24) did show savings on that one task; the FastAPI results show why one workload cannot justify blanket productivity claims. The lean bridge still requires its own A/B study. A [36-run reproducible evaluation harness](docs/benchmarks/run_fastapi_agent_ab.py) is available. The first 2026-10-25 authenticated run revealed that optional MCP was never invoked; the controlled rerun explicitly mandates relevant LSP calls whenever MCP is connected. Interpret the two configurations separately.
+`rename_symbol`, `refactor` and `resolve_imports` are annotated destructive; the rest are read-only. Ambiguous names return `AMBIGUOUS_SYMBOL` instead of guessing. `rg` remains the right tool for literal text.
 
-**2026-10-25: real Codex A/B on the lean 18-tool build.** Six pinned FastAPI tasks × three runs × two conditions (**36 accepted solutions / 36 attempts**) with Codex CLI 0.147.0, gpt-5.6-sol, and a shared conditional mandatory-MCP `AGENTS.md`: adding Simple LSP did **not** improve focused grader acceptance (**18/18 in both arms**). Mean duration was **66.08 s without MCP vs 70.01 s with MCP (+5.95%)**; average reported input tokens were **307,843 vs 477,106 (+55.0%)**. The agent made 48 MCP calls, of which **11 `rename_symbol` calls were cancelled by Codex** (including read-only previews), and one run did not connect to MCP. This is not evidence of a general benefit or a significant slowdown beyond these tasks. The [complete measured report](docs/benchmarks/fastapi-codex-lean-2026-10-25.md), [36-row data](docs/benchmarks/fastapi-codex-lean-2026-10-25.csv) and [reproducible runner](docs/benchmarks/run_fastapi_codex_ab.py) are published; the rename approval issue is the first remediation priority.
+### Readable output
 
-**MCP payload audit (18-tool build; `get_document_symbols` has since been removed):** In the real Codex traces, `get_document_symbols` accounted for **87% of successful MCP response bytes**. That build then switched to a compact outline by default, keeping `detail="full"` for the complete tree. On representative FastAPI files, direct Pyright/TypeScript payloads decreased by **84–94%** with semantic symbol handles still usable. This is **not** an agent-task speedup claim; details and limits are in the [payload audit](docs/benchmarks/fastapi-codex-mcp-payload-audit-2026-10-25.md).
+`setup` and the plugin `.mcp.json` register `--result-format readable`: empty results say what to check, partial results carry an `Incomplete: …` line, errors are `Error (CODE): message` plus `Next: <what to do>` with stack traces stripped, and an applied rename reports changed files and edit counts. `--result-format both` (the default) returns JSON text plus structured content; `call --json` prints the structured result.
 
-**Lean bridge follow-up (18-tool build, direct LSP only):** A [three-pair test on the same FastAPI checkout](docs/benchmarks/fastapi-template-lean-direct-2026-10-24.md) confirmed that the 18-tool catalog is 29.6% smaller and that position-based Python reference searches now return **13** actual references at first request rather than **1** (a previously hidden incomplete result). This improvement needs about 163 ms for that initial reference request versus about 5 ms before the fix; the entire direct-tool sequence was about 6.6% slower. **It is a direct-tool test, not an agent A/B result.** The independent Codex coding-agent A/B result is reported immediately above.
+## Shared daemon
 
-### Design boundaries
+With `--shared`, the stdio process the agent starts is a thin pipe to a background daemon keyed by workspace, binary and server flags. The first session spawns it; later sessions, subagents and `codeveloce-mcp call` attach to it and find the language servers already warm.
 
-- **Five read-only tools, one write.** Only `rename_symbol(apply=true)` writes, and it applies the validated LSP edit; `apply=false` returns a preview.
-- **No hidden index or embeddings.** Results come live from configured local language servers.
-- **Bounded project warm-up, partial results marked.** For project-wide relations, files that mention the target are opened in tsserver/Pyright/gopls under limits (40000 files, 512 MiB, 512 matching files). The opened set is cached per query and invalidated when any source file changes. If a limit is hit, read tools return what they found with an `Incomplete: …` line; `rename_symbol` fails instead. Semantic answers still come from the LSP.
-- **No external indexing service.** Workspace code stays local to the MCP/LSP processes.
-- **Bounded results.** Searches enforce result budgets and surface incomplete operations.
-- **Cross-language API.** The same operations work across supported LSP profiles; the language is inferred from `path`, and `search_symbols` searches every configured project language.
-- **Direct LSP operations.** The agent—not the MCP—decides whether and how to combine the results.
-- **Background prewarm.** With `--prewarm` (default on), startup launches, in the background, one installed language server per language (TypeScript, Go, Python): the one owning the most source files, plus the tsconfig project for TypeScript. It never blocks the MCP handshake and never downloads; servers that would need `--auto-install-lsp` provisioning are skipped and still start on first use. Other servers start when a request needs them. Disable with `--prewarm=false`.
+```sh
+codeveloce-mcp shared status    # running daemons, their workspace and log file
+codeveloce-mcp shared stop      # stop them all
+```
 
-See [SECURITY.md](SECURITY.md) for the write/confinement model and [docs/evidence.md](docs/evidence.md) for what is proven by real-language-server tests.
+- Sockets, locks and logs live in a private per-user directory (`$XDG_RUNTIME_DIR/codeveloce-mcp`, else `$TMPDIR/codeveloce-mcp-<uid>`, mode 0700; override with `CODEVELOCE_RUNTIME_DIR`).
+- A rebuilt binary or different flags get a separate daemon; old ones exit after `--shared-idle` (default 15m) without clients.
+- The daemon keeps the environment (for example `PATH`) of the session that started it.
+- Shared mode needs unix sockets (Linux, macOS). Elsewhere, or if the daemon cannot start, the server runs in-process as before.
+
+## Command line
+
+| Command | Purpose |
+| --- | --- |
+| `codeveloce-mcp [flags]` | Run the MCP server on stdio. |
+| `codeveloce-mcp call [--workspace DIR] [--json] <tool> key=value…` | Run one tool through the shared daemon. Values are typed by the tool schema; repeat a key for arrays. Exit status 1 on a tool error. |
+| `codeveloce-mcp shared status\|stop` | Inspect or stop shared daemons. |
+| `codeveloce-mcp setup claude\|codex [--apply] [--auto-install-lsp] [--no-guidance]` | Register with the client (preview without `--apply`). |
+| `codeveloce-mcp doctor --workspace . [--probe FILE]` | Show detected language servers; `--probe` really starts one. |
+| `codeveloce-mcp guidance` | Print the agent usage block `setup` writes. |
+
+### Server options
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--workspace` | current directory | Workspace root |
+| `--result-format` | `both` | `both`, `text` or `readable` (agent-oriented text; registered by `setup`) |
+| `--shared` | `false` | Share warm language servers through the per-workspace daemon (registered by `setup`) |
+| `--shared-idle` | `15m` | Stop the daemon after this long without clients |
+| `--prewarm` | `true` | Start one installed server per language and load the TypeScript project in the background; never downloads |
+| `--auto-install-lsp` | `false` | Install pinned language servers into a private cache on first use (needs Node.js/npm or Go) |
+| `--request-timeout` | `15s` (`180s` managed) | Timeout per LSP request |
+| `--diagnostics-wait` | `2s` | Wait for push diagnostics |
+| `--max-results` | `500` | Maximum results per tool |
+| `--log-level` | `info` | `debug`, `info`, `warn`, `error` |
+| `--version` | | Print the version |
+
+## Design boundaries
+
+- **No index, no embeddings, no network service.** Answers come live from local language servers; code never leaves the machine.
+- **Bounded project warm-up.** tsserver and Pyright only see opened files, so files that mention the target are opened under limits (40000 files, 512 MiB, 512 matching files), cached per query and invalidated on change. Past a limit, read tools return what they found marked `Incomplete`; `rename_symbol` fails instead.
+- **The agent decides.** Tools return facts for one question; they do not impose a workflow or synthesize opinions.
+
+See [SECURITY.md](SECURITY.md) for the write and confinement model and [docs/evidence.md](docs/evidence.md) for what the real-language-server tests prove.
 
 ## Supported languages
 
@@ -148,19 +149,19 @@ The language name and the LSP configuration profile are different. For example, 
 
 ## Setup from inside the coding agent
 
-Once the **simple-lsp-mcp plugin** is installed, run the bundled setup skill directly in the agent. It checks the host, installs an official checksummed binary if needed, inspects existing MCP registrations before changing anything, auto-detects the workspace, and probes real language servers. No manual setup commands or per-language Claude Code plugins are required.
+Once the **codeveloce-mcp plugin** is installed, run the bundled setup skill directly in the agent. It checks the host, installs an official checksummed binary if needed, inspects existing MCP registrations before changing anything, auto-detects the workspace, and probes real language servers. No manual setup commands or per-language Claude Code plugins are required.
 
-- **Claude Code:** `/simple-lsp-mcp-setup` (full name `/simple-lsp-mcp:simple-lsp-mcp-setup`).
-- **Codex:** `$simple-lsp-mcp-setup` (Codex's skill invocation syntax, not a custom `/` command).
+- **Claude Code:** `/codeveloce-mcp-setup` (full name `/codeveloce-mcp:codeveloce-mcp-setup`).
+- **Codex:** `$codeveloce-mcp-setup` (Codex's skill invocation syntax, not a custom `/` command).
 
-**The skill must be installed before it can be invoked.** The plugin includes it via `skills/simple-lsp-mcp-setup/SKILL.md`; installing only the standalone MCP binary does not add an agent slash command. The skill's release installer uses official SHA-256-verified GitHub assets and never needs administrator rights. If you are developing from an unpublished local checkout, the skill can build the local binary with Go instead. Client registration or plugin startup may require restarting the agent session; the skill will report that status rather than falsely claiming connection.
+**The skill must be installed before it can be invoked.** The plugin includes it via `skills/codeveloce-mcp-setup/SKILL.md`; installing only the standalone MCP binary does not add an agent slash command. The skill's release installer uses official SHA-256-verified GitHub assets and never needs administrator rights. If you are developing from an unpublished local checkout, the skill can build the local binary with Go instead. Client registration or plugin startup may require restarting the agent session; the skill will report that status rather than falsely claiming connection.
 
 The packaged `.mcp.json` already enables managed LSP provisioning for plugin users. Every detected language server is installed under the private versioned cache and launched by an absolute path, without requiring an LSP executable on PATH. Third-party packages are fetched only when that language is first used. See [Security](SECURITY.md) for this behavior. CLI-only users can still choose the explicit `--auto-install-lsp` flag shown below.
 
 ## Automatic LSP setup (no per-language plugins)
 
-**Register `simple-lsp-mcp` once with Claude Code or Codex.** You do not need
-separate LSP plugins for each language. Without any `.simple-lsp.yaml`, the MCP
+**Register `codeveloce-mcp` once with Claude Code or Codex.** You do not need
+separate LSP plugins for each language. Without any `.codeveloce.yaml`, the MCP
 automatically discovers Go, Python, TypeScript/JavaScript, HTML and CSS projects
 (including monorepos). With `--prewarm` (default) it starts one installed
 server per language in the background at startup; others start when an MCP
@@ -171,20 +172,20 @@ install any packages.
 For a **single opt-in that also downloads missing language servers**, run:
 
 ```sh
-simple-lsp-mcp setup claude --apply --auto-install-lsp
+codeveloce-mcp setup claude --apply --auto-install-lsp
 # or
-simple-lsp-mcp setup codex --apply --auto-install-lsp
+codeveloce-mcp setup codex --apply --auto-install-lsp
 ```
 
 Managed mode uses **pinned packages** and installs them exactly once into the
-user cache (`~/.cache/simple-lsp-mcp/servers/` on Linux, or the platform's user
+user cache (`~/.cache/codeveloce-mcp/servers/` on Linux, or the platform's user
 cache directory). The package installer uses `npm install` (Pyright,
 TypeScript Language Server, HTML/CSS) or `go install` (gopls), but the actual
 language server is subsequently started **directly by absolute path**, never
 by searching PATH or invoking `npx` / `go run` again. No LSP global install and
 no PATH modifications are necessary. Versions are isolated and shared across
 workspaces. Override the cache location with the absolute-path environment
-variable `SIMPLE_LSP_CACHE_DIR`.
+variable `CODEVELOCE_CACHE_DIR`.
 
 The host needs Node.js and npm to install Node-based servers (and Node.js to
 run them), or Go for the first gopls installation. The MCP does not install
@@ -193,23 +194,23 @@ managed cache, even when offline. No package installation occurs on startup or
 when running `doctor` without `--probe`. Without `--auto-install-lsp`, missing
 LSP executables are reported rather than downloaded.
 
-An existing `.simple-lsp.yaml` (or `.simple-lsp.yml`) always wins over discovery
+An existing `.codeveloce.yaml` (or `.codeveloce.yml`) always wins over discovery
 and the managed defaults. For custom language servers, project-specific settings
-or unusual layouts, create `.simple-lsp.yaml` yourself; CLI `setup` and `doctor` handle client registration and diagnostics. **Ordinary projects need
+or unusual layouts, create `.codeveloce.yaml` yourself; CLI `setup` and `doctor` handle client registration and diagnostics. **Ordinary projects need
 no YAML and no restart after detection.**
 
 ### Inspect without installing
 
 ```sh
-simple-lsp-mcp doctor --workspace .
-simple-lsp-mcp doctor --workspace . --auto-install-lsp
+codeveloce-mcp doctor --workspace .
+codeveloce-mcp doctor --workspace . --auto-install-lsp
 # --probe is optional: it really starts the LSP (and may download in managed mode).
-simple-lsp-mcp doctor --workspace . --auto-install-lsp --probe frontend/src/main.ts
+codeveloce-mcp doctor --workspace . --auto-install-lsp --probe frontend/src/main.ts
 ```
 
 ### Configuration Format
 
-`.simple-lsp.yaml` maps workspace relative paths (e.g. `.` for root, `apps/frontend`, `apps/backend`) to language server profiles and custom options:
+`.codeveloce.yaml` maps workspace relative paths (e.g. `.` for root, `apps/frontend`, `apps/backend`) to language server profiles and custom options:
 
 ```yaml
 .:
@@ -264,53 +265,53 @@ To avoid global installation, configure a launcher such as `npx` as shown for HT
 ## Installation
 
 Prebuilt binaries for Linux, macOS, and Windows (amd64 and arm64) are attached
-to every [release](https://github.com/tamutamu/simple-lsp-mcp/releases).
-Download the archive for your platform, extract it, and place `simple-lsp-mcp`
+to every [release](https://github.com/tamutamu/codeveloce-mcp/releases).
+Download the archive for your platform, extract it, and place `codeveloce-mcp`
 on your `PATH`.
 
 With Go 1.26 or later installed:
 
 ```sh
-go install github.com/tamutamu/simple-lsp-mcp/cmd/simple-lsp-mcp@latest
+go install github.com/tamutamu/codeveloce-mcp/cmd/codeveloce-mcp@latest
 ```
 
 To build from a checkout of this repository:
 
 ```sh
-go build -o simple-lsp-mcp ./cmd/simple-lsp-mcp
+go build -o codeveloce-mcp ./cmd/codeveloce-mcp
 ```
 
 Place the resulting executable on the MCP client's `PATH`, or specify its absolute path as the configured `command`.
 
-**Verify the binary your client will launch:** run `command -v simple-lsp-mcp` (Windows: `where.exe simple-lsp-mcp`), then `simple-lsp-mcp --version`. If a version is older than the release you installed, update `PATH` or register the new binary by absolute path with `simple-lsp-mcp setup claude|codex --apply` (remove any existing registration first; setup refuses to overwrite it). Restart the client after replacing a running binary. A fresh Git checkout does not upgrade a previously installed executable automatically.
+**Verify the binary your client will launch:** run `command -v codeveloce-mcp` (Windows: `where.exe codeveloce-mcp`), then `codeveloce-mcp --version`. If a version is older than the release you installed, update `PATH` or register the new binary by absolute path with `codeveloce-mcp setup claude|codex --apply` (remove any existing registration first; setup refuses to overwrite it). Restart the client after replacing a running binary. A fresh Git checkout does not upgrade a previously installed executable automatically.
 
 ## One-command setup and diagnostics
 
 Install the binary and use the clients' own MCP registration commands without manually editing JSON or TOML:
 
 ```sh
-simple-lsp-mcp doctor --workspace .
-simple-lsp-mcp doctor --workspace . --probe internal/tools/engine.go
-simple-lsp-mcp setup claude           # preview only
-simple-lsp-mcp setup claude --apply    # explicitly register; no downloads
-simple-lsp-mcp setup codex --apply
-simple-lsp-mcp setup claude --apply --auto-install-lsp  # permit first-use downloads
-simple-lsp-mcp setup codex --apply --auto-install-lsp
+codeveloce-mcp doctor --workspace .
+codeveloce-mcp doctor --workspace . --probe internal/tools/engine.go
+codeveloce-mcp setup claude           # preview only
+codeveloce-mcp setup claude --apply    # explicitly register; no downloads
+codeveloce-mcp setup codex --apply
+codeveloce-mcp setup claude --apply --auto-install-lsp  # permit first-use downloads
+codeveloce-mcp setup codex --apply --auto-install-lsp
 ```
 
 `doctor` reports auto-discovered or explicitly configured LSPs, the running binary/version, and missing executables. It never writes configuration and only attempts a first-use package download if **both** `--auto-install-lsp` and `--probe` are supplied. `setup` defaults to preview, does not download software, and refuses to overwrite existing registrations. `--apply` registers the MCP using the selected client's CLI. To change an existing MCP registration to managed mode, remove it using that client's CLI before registering again.
 
-`--apply` also adds a short usage block, between `<!-- simple-lsp:begin -->` and `<!-- simple-lsp:end -->` markers, to the client's global instruction file: `~/.codex/AGENTS.md` (or `$CODEX_HOME/AGENTS.md`) for Codex and `~/.claude/CLAUDE.md` for Claude Code. It maps each kind of question to its tool. Codex shows the model only the first ~247 characters of the MCP's own instructions, and in the A/B below the agent skipped the MCP in most sessions without this block. Rerunning setup replaces the block in place; `--no-guidance` skips it, and `simple-lsp-mcp guidance` prints it for a manual install.
+`--apply` also adds a short usage block, between `<!-- codeveloce:begin -->` and `<!-- codeveloce:end -->` markers, to the client's global instruction file: `~/.codex/AGENTS.md` (or `$CODEX_HOME/AGENTS.md`) for Codex and `~/.claude/CLAUDE.md` for Claude Code. It maps each kind of question to its tool. Codex shows the model only the first ~247 characters of the MCP's own instructions, and in the A/B below the agent skipped the MCP in most sessions without this block. Rerunning setup replaces the block in place; `--no-guidance` skips it, and `codeveloce-mcp guidance` prints it for a manual install.
 
 ## Codex configuration
 
 ### Codex plugin package
 
-The repository is directly installable as a Codex local plugin marketplace. Install the `simple-lsp-mcp` binary on `PATH`, then:
+The repository is directly installable as a Codex local plugin marketplace. Install the `codeveloce-mcp` binary on `PATH`, then:
 
 ```sh
-codex plugin marketplace add tamutamu/simple-lsp-mcp
-codex plugin add simple-lsp-mcp@simple-lsp-mcp
+codex plugin marketplace add tamutamu/codeveloce-mcp
+codex plugin add codeveloce-mcp@codeveloce-mcp
 ```
 
 The package uses `.codex-plugin/plugin.json` plus the root `.mcp.json`; the existing `.claude-plugin/marketplace.json` is also recognized by current Codex plugin tooling as a compatible repository marketplace. Start a new Codex session after installing or updating the plugin so the MCP tool list and server instructions are reloaded.
@@ -318,8 +319,8 @@ The package uses `.codex-plugin/plugin.json` plus the root `.mcp.json`; the exis
 For direct MCP registration instead of the plugin package, add the following to `~/.codex/config.toml`. `command` may be a name on `PATH` or an absolute path to the built executable. `--workspace` is optional and defaults to the process current working directory.
 
 ```toml
-[mcp_servers.simple-lsp]
-command = "simple-lsp-mcp"
+[mcp_servers.codeveloce]
+command = "codeveloce-mcp"
 ```
 
 In Codex, call the particular LSP tool that answers your question: `search_symbols` to find the file declaring a name, `get_definition` for the declaration a call runs, `find_references` for every use, `get_incoming_calls` for callers, and `rename_symbol` for an LSP-calculated rename. The MCP infers the language from the file path. `setup codex` also adds `--result-format readable`; add `args = ["--result-format", "readable"]` to get the same output with a manual registration.
@@ -329,7 +330,7 @@ In Codex, call the particular LSP tool that answers your question: `search_symbo
 With the binary on your `PATH`, add it as a project or user MCP server:
 
 ```sh
-claude mcp add simple-lsp -- simple-lsp-mcp
+claude mcp add codeveloce -- codeveloce-mcp
 ```
 
 Or add this configuration directly:
@@ -337,87 +338,37 @@ Or add this configuration directly:
 ```json
 {
   "mcpServers": {
-    "simple-lsp": {
-      "command": "simple-lsp-mcp"
+    "codeveloce": {
+      "command": "codeveloce-mcp"
     }
   }
 }
 ```
 
-`simple-lsp-mcp setup claude --apply` registers the same command with `--result-format readable`.
+`codeveloce-mcp setup claude --apply` registers the same command with `--result-format readable`.
 
 This repository is also a Claude Code plugin (`.claude-plugin/plugin.json`), so
 it can be installed from a marketplace pointing at this repository instead of
 hand-editing MCP config:
 
 ```sh
-claude plugin marketplace add tamutamu/simple-lsp-mcp
-claude plugin install simple-lsp-mcp@simple-lsp-mcp
+claude plugin marketplace add tamutamu/codeveloce-mcp
+claude plugin install codeveloce-mcp@codeveloce-mcp
 ```
 
-The plugin includes the `/simple-lsp-mcp-setup` skill. Run it from Claude Code to install the binary and verify LSPs from inside the agent. Codex includes the same skill as `$simple-lsp-mcp-setup`. If you install the binary separately, it still needs to be resolvable by the MCP client or registered by absolute path; a session restart may be necessary.
+The plugin includes the `/codeveloce-mcp-setup` skill. Run it from Claude Code to install the binary and verify LSPs from inside the agent. Codex includes the same skill as `$codeveloce-mcp-setup`. If you install the binary separately, it still needs to be resolvable by the MCP client or registered by absolute path; a session restart may be necessary.
 
 **Design reference:** [39 coding-agent actions mapped to required information and appropriate providers](docs/agent-coding-information-needs.md). The [action-first MCP tool and small Codex A/B report (older architecture)](docs/benchmarks/fastapi-codex-action-first-2026-10-25.md) includes direct wire-size checks and an independently graded two-task sample (4/4 passes); this preliminary sample is **not** evidence of universal productivity improvement. This is the source of truth for selecting LSP-derived information; file reading, Git, tests and judgment remain outside the MCP.
 
-## MCP tools
+## LSP-backed editing
 
-The server exposes ten tools. Positions are **one-based** and paths workspace-relative; absolute paths inside the workspace are accepted and normalized. `symbol_path` is a symbol name inside the file given by `path` (Go methods as `Type.Method`), never a file name. Tool calls are not mandatory.
-
-| Tool | Required inputs | Optional | What it returns |
-| --- | --- | --- | --- |
-| `search_symbols` | `query` | `include_source`, `limit` | Declarations with that exact name across every configured project language (Go, Python, TypeScript), including monorepo subprojects. Readable lines are `path:line — symbol_path (kind)`. `include_source=true` adds the body only when exactly one declaration matches. |
-| `get_definition` | `path`, `name` | `line`, `column` | The declaration a call runs. If `line` is missing or wrong, the declaration line of `name` in that file is used (comment lines are ignored). `column` is needed only if `name` repeats on the line. |
-| `find_references` | `path`, `symbol_path` | — | One sorted `path:line: preview` list: numeric line order, one entry per line, tests and aliased imports included, same-named symbols omitted. |
-| `get_incoming_calls` | `path`, `symbol_path` | — | Functions and methods that call the declaration. Each heading is the call site, `path:line:col — Caller (kind)`, with `+N more calls in this caller` when there are several. A nested TypeScript/Python helper is reported as its enclosing method, `via nested <name>`. |
-| `find_implementations` | `path`, `symbol_path` | — | Classes implementing the interface, including aliases and extended interfaces (Go: embedding). |
-| `rename_symbol` | `symbol_path`, `new_name` | `path`, `apply` | Renames one declaration everywhere, including tests; same-named declarations stay. The tool description tells agents to call it with `apply=true` directly; `apply=false` returns a preview. |
-| `describe_symbol` | `path`, `name` | `line` | Hover signature, type and docs for a name (library types included), plus the members of its type (fields and methods with their lines). |
-| `file_outline` | `path` | — | The declarations of one file as a tree with line ranges; locals are skipped. |
-| `check_errors` | — | `paths` | Errors and warnings from the language server for `paths`, or for the files `git` reports as changed (up to 50). Each file is re-sent to the server and only diagnostics computed for its current content are returned. |
-| `refactor` | `path` | `line`, `name`, `end_line`, `action` | Without `action`: the language server's code actions for a line or range (no `line`: file-level source actions such as organize imports and add missing imports). With `action` (number or title): applies that one, including actions that run as server commands. |
-
-`rename_symbol` and `refactor` are annotated destructive; the other eight are read-only. The relation tools always return the matching source line for each location; there is no option to request enclosing bodies. `rg` remains the right tool for literal text search.
-
-### Readable output (`--result-format readable`)
-
-`setup` and the packaged `.mcp.json` register readable mode. In it:
-
-- An empty result says what to check (for example `No declaration found…` or `No callers found…`) instead of presenting the empty list as a final answer.
-- If a warm-up limit was hit, the result carries an `Incomplete: …` line instead of failing.
-- Errors are one or two lines, `Error (CODE): message` and `Next: <what to do>`, with language-server stack traces stripped.
-- An applied rename returns changed files and edit counts rather than every edit.
-
-`--result-format text` returns the JSON result as text; `both` (the CLI default) also includes structured content.
-
-Ambiguous names return `AMBIGUOUS_SYMBOL` instead of guessing; pass `path` as the declaring file to choose one.
-
-### LSP-backed editing
-
-`simple-lsp-mcp` never guesses text replacements for semantic edits. `rename_symbol` asks the configured language server for a cross-file `WorkspaceEdit` and, with `apply=true`, writes it. `refactor` applies the `WorkspaceEdit` of the chosen code action; when the action is a server command, the edits the server sends back through `workspace/applyEdit` during that command are collected and written the same way.
+`codeveloce-mcp` never guesses text replacements for semantic edits. `rename_symbol` asks the configured language server for a cross-file `WorkspaceEdit` and, with `apply=true`, writes it. `refactor` applies the `WorkspaceEdit` of the chosen code action; when the action is a server command, the edits the server sends back through `workspace/applyEdit` during that command are collected and written the same way.
 
 Before any write, every edit is validated: paths must stay inside the running workspace, targets must be regular non-symlink files, ranges must be valid and non-overlapping, and LSP resource operations such as create/delete/rename-file are rejected. All target files are rechecked for staleness before the first write.
 
 ## Verification
 
-Run `go test ./...` and `go test -race ./...` before contributing. CI also runs integration tests against actual Go, TypeScript, and Python language servers.
-
-For a concrete mixed-language proof, see [`examples/react-fastapi-monorepo`](examples/react-fastapi-monorepo/). One `simple-lsp-mcp` engine opens a React/TypeScript + FastAPI/Python monorepo, routes files to separate real LSP servers, lists symbols from both languages in one workspace traversal, and allows separate reference and call-hierarchy lookups. The fixture also exercises per-LSP `env`, `settings`, and `initialization_options`. CI runs this example so the claim cannot silently drift away from the implementation.
-
-See [`docs/evidence.md`](docs/evidence.md) for exactly what is proven today and what still needs agent-level benchmarking. These tests verify semantic navigation and LSP-computed edits; they do **not** yet prove that an AI agent completes tasks faster or more accurately. No such claim is made without real agent-task results.
-
-## Server options
-
-| Option | Default | Description |
-| --- | --- | --- |
-| `--workspace` | Current working directory | Workspace root to inspect (defaults to process current working directory) |
-| `--log-level` | `info` | `debug`, `info`, `warn`, or `error` |
-| `--result-format` | `both` | `both` (JSON text + structured content), `text` (JSON text only), or `readable` (agent-oriented text; registered by `setup` and `.mcp.json`) |
-| `--prewarm` | `true` | Start one installed language server per language (and the TypeScript project) in the background at startup; never downloads. `--prewarm=false` disables it |
-| `--auto-install-lsp` | `false` | Install and use isolated pinned LSP packages on first use (requires Node.js/npm or Go; no LSP PATH) |
-| `--request-timeout` | `15s` (`180s` with managed LSP) | Timeout for each LSP request; explicitly supplied value takes priority |
-| `--diagnostics-wait` | `2s` | Time to wait for push diagnostics |
-| `--max-results` | `500` | Maximum result count per tool |
-| `--version` | `false` | Print version information and exit |
+`go test ./... && go test -race ./... && go vet ./...` must pass; CI also runs integration tests against real gopls, typescript-language-server and Pyright, and the mixed-language [`examples/react-fastapi-monorepo`](examples/react-fastapi-monorepo/) fixture.
 
 ## Contributing
 
@@ -437,4 +388,4 @@ See [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 
-[MIT](LICENSE)
+MIT. See [LICENSE](LICENSE).

@@ -11,10 +11,10 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/tamutamu/simple-lsp-mcp/internal/core"
-	"github.com/tamutamu/simple-lsp-mcp/internal/language"
-	"github.com/tamutamu/simple-lsp-mcp/internal/lsp/protocol"
-	"github.com/tamutamu/simple-lsp-mcp/internal/normalize"
+	"github.com/tamutamu/codeveloce-mcp/internal/core"
+	"github.com/tamutamu/codeveloce-mcp/internal/language"
+	"github.com/tamutamu/codeveloce-mcp/internal/lsp/protocol"
+	"github.com/tamutamu/codeveloce-mcp/internal/normalize"
 )
 
 type editPreview struct {

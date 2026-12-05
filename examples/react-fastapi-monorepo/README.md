@@ -1,10 +1,10 @@
 # React + FastAPI monorepo proof
 
-This directory is a reproducible proof fixture for `simple-lsp-mcp`. It is intentionally small enough to inspect, but it exercises the parts that matter in a real mixed-language monorepo.
+This directory is a reproducible proof fixture for `codeveloce-mcp`. It is intentionally small enough to inspect, but it exercises the parts that matter in a real mixed-language monorepo.
 
 ## What this proves
 
-One `simple-lsp-mcp` process opens the repository root, then routes each file to the LSP configured for its project:
+One `codeveloce-mcp` process opens the repository root, then routes each file to the LSP configured for its project:
 
 - `apps/web/**` -> TypeScript Language Server (`.ts` and `.tsx`)
 - `apps/api/**` -> Pyright (`.py`)
@@ -18,17 +18,17 @@ The configuration also demonstrates that LSPs are not hard-coded presets. Each p
 - `settings` via `workspace/didChangeConfiguration`
 - `initialization_options` via LSP `initialize`
 
-See [`.simple-lsp.yaml`](.simple-lsp.yaml).
+See [`.codeveloce.yaml`](.codeveloce.yaml).
 
 ## Reproduce it
 
 Install `typescript@6`, `typescript-language-server`, and `pyright`, then from the repository root run:
 
 ```sh
-simple-lsp-mcp doctor --workspace examples/react-fastapi-monorepo \
+codeveloce-mcp doctor --workspace examples/react-fastapi-monorepo \
   --probe apps/web/src/components/UserList.tsx
 
-SIMPLE_LSP_REAL_LSP=1 go test ./internal/tools \
+CODEVELOCE_REAL_LSP=1 go test ./internal/tools \
   -run '^TestRealReactFastAPIMonorepoExample$' -count=1 -v
 ```
 
@@ -45,15 +45,15 @@ The integration test uses the actual TypeScript Language Server and Pyright. It 
 After connecting this directory as the MCP workspace, these are useful manual checks:
 
 ```text
-Use simple-lsp only. Show me the implementation context for loadUsers.
+Use codeveloce only. Show me the implementation context for loadUsers.
 ```
 
 ```text
-Use simple-lsp only. Find list_users and tell me which function provides its data.
+Use codeveloce only. Find list_users and tell me which function provides its data.
 ```
 
 ```text
-Use simple-lsp only. Enumerate the workspace symbols and show examples from both frontend and backend.
+Use codeveloce only. Enumerate the workspace symbols and show examples from both frontend and backend.
 ```
 
 The point is not that LSP can parse TypeScript and Python. The point is that one small MCP surface gives an agent consistent, bounded semantic navigation across both projects while keeping each language server independently configurable.

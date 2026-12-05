@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify simple-lsp advertisement and invocation through Codex app-server.
+"""Verify codeveloce advertisement and invocation through Codex app-server.
 
 This is deliberately not an agent evaluation: it checks the connector boundary
 without asking a model to select a tool. The task is still realistic code
@@ -25,7 +25,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("--workspace", type=Path, default=Path.cwd())
     parser.add_argument("--codex", default=shutil.which("codex"))
-    parser.add_argument("--mcp", default=shutil.which("simple-lsp-mcp"))
+    parser.add_argument("--mcp", default=shutil.which("codeveloce-mcp"))
     parser.add_argument("--timeout", type=float, default=60.0)
     return parser.parse_args()
 
@@ -108,23 +108,23 @@ def main() -> int:
     if not args.codex:
         raise SystemExit("codex executable not found; pass --codex")
     if not args.mcp:
-        raise SystemExit("simple-lsp-mcp executable not found; pass --mcp")
+        raise SystemExit("codeveloce-mcp executable not found; pass --mcp")
 
     command = [
         args.codex,
         "app-server",
         "--stdio",
         "-c",
-        f'mcp_servers.simple-lsp.command="{Path(args.mcp).resolve()}"',
+        f'mcp_servers.codeveloce.command="{Path(args.mcp).resolve()}"',
         "-c",
         (
-            "mcp_servers.simple-lsp.args="
+            "mcp_servers.codeveloce.args="
             f'["--workspace","{workspace}",'
             '"--result-format","readable"]'
         ),
     ]
     started = time.monotonic()
-    with tempfile.TemporaryDirectory(prefix="simple-lsp-codex-home-") as codex_home:
+    with tempfile.TemporaryDirectory(prefix="codeveloce-codex-home-") as codex_home:
         env = os.environ.copy()
         env["CODEX_HOME"] = codex_home
         app = AppServer(command, workspace, args.timeout, env)
@@ -133,8 +133,8 @@ def main() -> int:
                 "initialize",
                 {
                     "clientInfo": {
-                        "name": "simple-lsp-discovery-smoke",
-                        "title": "simple-lsp discovery smoke",
+                        "name": "codeveloce-discovery-smoke",
+                        "title": "codeveloce discovery smoke",
                         "version": "1.0",
                     }
                 },
@@ -158,15 +158,15 @@ def main() -> int:
                 (
                     item
                     for item in inventory["data"]
-                    if item["name"] == "simple-lsp"
+                    if item["name"] == "codeveloce"
                 ),
                 None,
             )
             if server is None:
-                raise AssertionError("simple-lsp missing from app-server inventory")
+                raise AssertionError("codeveloce missing from app-server inventory")
             server_info = server.get("serverInfo") or {}
             if not (server_info.get("title") or "").strip():
-                raise AssertionError("simple-lsp server has no human-readable title")
+                raise AssertionError("codeveloce server has no human-readable title")
             tools = server["tools"]
             if "get_document_symbols" not in tools:
                 raise AssertionError(
@@ -183,7 +183,7 @@ def main() -> int:
                 "mcpServer/tool/call",
                 {
                     "threadId": thread,
-                    "server": "simple-lsp",
+                    "server": "codeveloce",
                     "tool": "get_document_symbols",
                     "arguments": {
                         "path": "internal/mcpserver/server.go",

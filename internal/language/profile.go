@@ -4,7 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/tamutamu/simple-lsp-mcp/internal/core"
+	"github.com/tamutamu/codeveloce-mcp/internal/core"
 )
 
 // Profile maps an MCP language name to an LSP session and language identifier.

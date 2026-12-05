@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/tamutamu/simple-lsp-mcp/internal/tools"
+	"github.com/tamutamu/codeveloce-mcp/internal/tools"
 )
 
 func TestServerAdvertisesDiscoverableMetadata(t *testing.T) {
@@ -46,6 +46,7 @@ var expectedTools = []string{
 	"search_symbols", "get_definition", "find_references",
 	"get_incoming_calls", "find_implementations", "rename_symbol",
 	"describe_symbol", "file_outline", "check_errors", "refactor",
+	"follow_definition", "resolve_imports",
 }
 
 func TestMinimalLSPToolSurface(t *testing.T) {
@@ -145,11 +146,14 @@ func schemaRequired(schema map[string]any) []string {
 func TestSimpleServerInstructions(t *testing.T) {
 	// Codex shows only the first ~247 characters before the MCP is opened. That
 	// preview must be the measured v3 text, which drives the six relation tools.
-	const preview = "Rename: rename_symbol first, not rg or sed. Who calls it: get_incoming_calls. Every use, tests included: find_references. Implementers: find_implementations. Declaration a call runs: get_definition. Missing imports: refactor, not hand edits."
+	// The import phrase pointed at refactor until 2026-11-29: the agent then
+	// applied one quick fix per name (12 refactor calls, +188% time on the
+	// Hono imports task) even after resolve_imports had returned every line.
+	const preview = "Rename: rename_symbol first, not rg or sed. Who calls it: get_incoming_calls. Every use, tests included: find_references. Implementers: find_implementations. Declaration a call runs: get_definition. Missing imports: resolve_imports(apply=true)."
 	if !strings.HasPrefix(serverInstructions, preview) || len(preview) > 247 {
 		t.Fatalf("instructions must start with the measured preview text: %q", serverInstructions)
 	}
-	if len(serverInstructions) > 400 {
+	if len(serverInstructions) > 450 {
 		t.Fatalf("instructions too long: %d", len(serverInstructions))
 	}
 	for _, d := range definitions() {
@@ -163,7 +167,7 @@ func TestSimpleServerInstructions(t *testing.T) {
 		}
 	}
 	for _, wanted := range []string{
-		"Missing imports: refactor",
+		"Missing imports: resolve_imports",
 		"Type errors: check_errors",
 		"Members: describe_symbol",
 	} {
@@ -180,7 +184,7 @@ func TestSimpleServerInstructions(t *testing.T) {
 }
 
 func TestWritesAreExplicitAndReadsStayReadOnly(t *testing.T) {
-	writes := map[string]bool{"rename_symbol": true, "refactor": true}
+	writes := map[string]bool{"rename_symbol": true, "refactor": true, "resolve_imports": true}
 	for _, d := range definitions() {
 		a := toolAnnotations(d.name)
 		if a.OpenWorldHint == nil || *a.OpenWorldHint {
@@ -214,9 +218,9 @@ func TestCatalogHasTheTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Resent on every model turn: about 1.3k tokens for ten tools.
-	if len(data) > 5200 {
-		t.Fatalf("catalog is %d bytes, want <= 5200", len(data))
+	// Resent on every model turn, but a stable prefix the prompt cache serves.
+	if len(data) > 6800 {
+		t.Fatalf("catalog is %d bytes, want <= 6800", len(data))
 	}
 }
 
@@ -282,7 +286,7 @@ func TestTextOnlyModeDoesNotDuplicateStructuredPayload(t *testing.T) {
 func TestRequiredFieldsIdentifyATarget(t *testing.T) {
 	for _, d := range definitions() {
 		switch d.name {
-		case "search_symbols", "file_outline", "check_errors", "refactor":
+		case "search_symbols", "file_outline", "check_errors", "refactor", "resolve_imports":
 			continue // file-level or workspace-level, not a symbol target
 		}
 		required := map[string]bool{}
@@ -292,5 +296,19 @@ func TestRequiredFieldsIdentifyATarget(t *testing.T) {
 		if !required["symbol_path"] && !(required["path"] && required["name"]) {
 			t.Errorf("%s requires %v, which does not name a symbol", d.name, schemaRequired(d.schema))
 		}
+	}
+}
+
+func TestMissingRequiredArgumentNamesParametersAndExample(t *testing.T) {
+	err := requireArguments("find_references", []string{"path", "symbol_path"}, map[string]any{"path": "src/a.ts"})
+	if err == nil {
+		t.Fatal("missing symbol_path accepted")
+	}
+	want := `find_references needs symbol_path, e.g. find_references(path="src/utils/url.ts", symbol_path="mergePath")`
+	if !strings.Contains(err.Error(), want) {
+		t.Fatalf("error = %q", err)
+	}
+	if requireArguments("find_references", []string{"path", "symbol_path"}, map[string]any{"path": "a", "symbol_path": "b"}) != nil {
+		t.Fatal("complete arguments rejected")
 	}
 }

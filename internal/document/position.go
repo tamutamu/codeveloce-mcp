@@ -1,8 +1,8 @@
 package document
 
 import (
-	"github.com/tamutamu/simple-lsp-mcp/internal/core"
-	"github.com/tamutamu/simple-lsp-mcp/internal/lsp/protocol"
+	"github.com/tamutamu/codeveloce-mcp/internal/core"
+	"github.com/tamutamu/codeveloce-mcp/internal/lsp/protocol"
 	"strings"
 	"unicode/utf8"
 )

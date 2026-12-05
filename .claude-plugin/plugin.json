@@ -1,14 +1,14 @@
 {
-  "name": "simple-lsp-mcp",
-  "displayName": "simple-lsp-mcp",
+  "name": "codeveloce-mcp",
+  "displayName": "codeveloce-mcp",
   "version": "0.12.0",
-  "description": "Precise, bounded semantic code context for Claude Code, Codex, and other MCP clients via local LSP servers.",
+  "description": "Compiler-grade code intelligence for coding agents from local language servers, shared warm.",
   "author": {
     "name": "tamutamu",
     "url": "https://github.com/tamutamu"
   },
-  "homepage": "https://github.com/tamutamu/simple-lsp-mcp#readme",
-  "repository": "https://github.com/tamutamu/simple-lsp-mcp",
+  "homepage": "https://github.com/tamutamu/codeveloce-mcp#readme",
+  "repository": "https://github.com/tamutamu/codeveloce-mcp",
   "license": "MIT",
   "keywords": [
     "lsp",

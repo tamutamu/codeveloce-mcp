@@ -1,6 +1,6 @@
-# Using simple-lsp for everyday software development
+# Using codeveloce for everyday software development
 
-simple-lsp is a thin MCP adapter to real language servers. It exposes six
+codeveloce is a thin MCP adapter to real language servers. It exposes six
 tools. It does not decide what code to change or substitute for
 application tests. The coding agent decides what evidence it needs and asks for
 that scope.

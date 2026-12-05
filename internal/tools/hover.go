@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/tamutamu/simple-lsp-mcp/internal/lsp/protocol"
+	"github.com/tamutamu/codeveloce-mcp/internal/lsp/protocol"
 )
 
 const hoverMaxBytes = 64 << 10

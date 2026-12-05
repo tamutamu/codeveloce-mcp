@@ -1,8 +1,8 @@
 package tools
 
 import (
-	"github.com/tamutamu/simple-lsp-mcp/internal/core"
-	"github.com/tamutamu/simple-lsp-mcp/internal/lsp/protocol"
+	"github.com/tamutamu/codeveloce-mcp/internal/core"
+	"github.com/tamutamu/codeveloce-mcp/internal/lsp/protocol"
 )
 
 func (e *Engine) diagnostics(path string, xs []protocol.Diagnostic, encoding string) []core.Diagnostic {

@@ -10,13 +10,13 @@ import (
 	"strconv"
 	"unicode/utf8"
 
-	"github.com/tamutamu/simple-lsp-mcp/internal/core"
-	"github.com/tamutamu/simple-lsp-mcp/internal/document"
-	"github.com/tamutamu/simple-lsp-mcp/internal/language"
-	"github.com/tamutamu/simple-lsp-mcp/internal/lsp/protocol"
-	"github.com/tamutamu/simple-lsp-mcp/internal/lsp/session"
-	"github.com/tamutamu/simple-lsp-mcp/internal/normalize"
-	"github.com/tamutamu/simple-lsp-mcp/internal/symbol"
+	"github.com/tamutamu/codeveloce-mcp/internal/core"
+	"github.com/tamutamu/codeveloce-mcp/internal/document"
+	"github.com/tamutamu/codeveloce-mcp/internal/language"
+	"github.com/tamutamu/codeveloce-mcp/internal/lsp/protocol"
+	"github.com/tamutamu/codeveloce-mcp/internal/lsp/session"
+	"github.com/tamutamu/codeveloce-mcp/internal/normalize"
+	"github.com/tamutamu/codeveloce-mcp/internal/symbol"
 )
 
 // profileForInput resolves language explicitly when supplied, otherwise from
@@ -302,17 +302,83 @@ func columnOfName(text []byte, line int, name string) (int, error) {
 		return 0, core.NewError(core.InvalidArgument, "line out of range")
 	}
 	src, needle := lines[line-1], []byte(name)
+	inString := stringMask(src)
+	first := -1
 	for offset := 0; ; {
 		i := bytes.Index(src[offset:], needle)
 		if i < 0 {
-			return 0, core.NewError(core.SymbolNotFound, "name "+name+" is not on line "+strconv.Itoa(line))
+			break
 		}
 		start, end := offset+i, offset+i+len(needle)
 		if (start == 0 || !identifierByte(src[start-1])) && (end == len(src) || !identifierByte(src[end])) {
-			return utf8.RuneCount(src[:start]) + 1, nil
+			// `by c.req.param: ${c.req.param('path')}`: the code, not the text.
+			if !inString[start] {
+				return utf8.RuneCount(src[:start]) + 1, nil
+			}
+			if first < 0 {
+				first = start
+			}
 		}
 		offset = end
 	}
+	if first >= 0 {
+		return utf8.RuneCount(src[:first]) + 1, nil
+	}
+	return 0, core.NewError(core.SymbolNotFound, "name "+name+" is not on line "+strconv.Itoa(line))
+}
+
+// stringMask marks the bytes of one line inside string literals (single, double quotes and
+// template text; `${...}` inside a template is code). A string that starts on
+// an earlier line is not seen.
+func stringMask(src []byte) []bool {
+	mask := make([]bool, len(src))
+	var quote byte
+	var templates []int // brace depth at each `${`
+	depth := 0
+	for i := 0; i < len(src); i++ {
+		c := src[i]
+		switch {
+		case quote == '`':
+			mask[i] = true
+			if c == '\\' {
+				if i+1 < len(src) {
+					mask[i+1] = true
+				}
+				i++
+			} else if c == '`' {
+				quote = 0
+			} else if c == '$' && i+1 < len(src) && src[i+1] == '{' {
+				mask[i+1] = true
+				i++
+				templates = append(templates, depth)
+				quote = 0
+			}
+		case quote != 0:
+			mask[i] = true
+			if c == '\\' {
+				if i+1 < len(src) {
+					mask[i+1] = true
+				}
+				i++
+			} else if c == quote {
+				quote = 0
+			}
+		case c == '\'' || c == '"' || c == '`':
+			mask[i] = true
+			quote = c
+		case c == '{':
+			depth++
+		case c == '}':
+			if n := len(templates); n > 0 && templates[n-1] == depth {
+				templates = templates[:n-1]
+				mask[i] = true
+				quote = '`'
+			} else {
+				depth--
+			}
+		}
+	}
+	return mask
 }
 
 // lineAndColumnOfName finds a whole identifier in the file. A declaration line

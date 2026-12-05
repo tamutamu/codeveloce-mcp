@@ -8,8 +8,8 @@ import (
 )
 
 const (
-	guidanceBegin = "<!-- simple-lsp:begin -->"
-	guidanceEnd   = "<!-- simple-lsp:end -->"
+	guidanceBegin = "<!-- codeveloce:begin -->"
+	guidanceEnd   = "<!-- codeveloce:end -->"
 )
 
 // agentGuidance is written to the client's global instruction file by
@@ -20,7 +20,7 @@ const (
 // edit tasks, doubling their time, so the block names the questions the tools
 // answer and the work they do not help with (2026-11-28).
 const agentGuidance = guidanceBegin + `
-## simple-lsp (MCP): semantic code questions
+## codeveloce (MCP): semantic code questions
 
 For TypeScript, JavaScript, Go and Python, the questions below have a one-call answer from the language server. When a task asks one of them, call the tool instead of searching with rg or reading files, and treat a complete result as final:
 
@@ -32,10 +32,12 @@ For TypeScript, JavaScript, Go and Python, the questions below have a one-call a
 - Members and signatures of a type: describe_symbol(path, name, line).
 - The declarations of a file with their lines: file_outline(path).
 - Where a name is declared when the file is unknown: search_symbols(query).
+- The code a call really runs, through getters, wrappers and aliases: follow_definition(path, name, line) returns the chain and the implementation body in one call.
+- Missing imports: resolve_imports(path, names, apply=true) finds the project module exporting each name and writes all the import lines in one call.
 
-Also available: check_errors() type-checks edited files in seconds; refactor(path) lists compiler quick fixes such as missing imports (check which module each added import comes from).
+Also available: check_errors() lists the language server's type errors in edited files; refactor(path) lists compiler quick fixes such as implementing an interface.
 
-Do not use these tools to explore code, to debug from a symptom, or file by file during an edit you can make by reading: rg and reading the files are faster there.
+Do not use these tools to explore code broadly or file by file during an edit you can make by reading: rg and reading the files are faster there. When debugging, follow_definition is the one to use once you know which call misbehaves.
 ` + guidanceEnd + "\n"
 
 // guidanceFile is the global instruction file each client reads.

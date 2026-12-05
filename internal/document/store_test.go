@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tamutamu/simple-lsp-mcp/internal/lsp/protocol"
+	"github.com/tamutamu/codeveloce-mcp/internal/lsp/protocol"
 )
 
 type recorder struct{ methods, uris []string }

@@ -9,7 +9,7 @@ A discipline for hard bugs. Skip phases only when explicitly justified.
 
 When exploring the codebase, read `CONTEXT.md` (if it exists) to get a clear mental model of the relevant modules, and check ADRs in the area you're touching.
 
-## LSP evidence for Go bugs (when simple-lsp is connected)
+## LSP evidence for Go bugs (when codeveloce is connected)
 
 After a failing compiler/test command gives you a concrete file or symbol, use the smallest semantic query that answers the next question, **before a broad source search**:
 

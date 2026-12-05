@@ -2,7 +2,7 @@
 
 ## Finding
 
-The zero-call A/B result was real, but it was **not an MCP initialization failure**. In both resumed MCP traces, Codex app-server emitted `simple-lsp: starting` followed by `simple-lsp: ready`. An independent app-server probe then returned all 20 tools from `mcpServerStatus/list` and successfully called `get_document_symbols` through `mcpServer/tool/call` for a realistic navigation task (`internal/mcpserver/server.go` → `NewWithOptions`).
+The zero-call A/B result was real, but it was **not an MCP initialization failure**. In both resumed MCP traces, Codex app-server emitted `codeveloce: starting` followed by `codeveloce: ready`. An independent app-server probe then returned all 20 tools from `mcpServerStatus/list` and successfully called `get_document_symbols` through `mcpServer/tool/call` for a realistic navigation task (`internal/mcpserver/server.go` → `NewWithOptions`).
 
 The agents naturally chose shell/compiler evidence because the resumed cases made it cheaper and sufficient:
 
@@ -18,7 +18,7 @@ The app-server inventory did reveal a genuine runtime metadata defect. Before th
 
 The product now advertises:
 
-- server title `Simple LSP semantic code navigation` and the project website;
+- server title `Codeveloce semantic code navigation` and the project website;
 - a human-readable title for every tool (for example, `Get document symbols`);
 - the existing use-case descriptions, schemas, safety annotations, and concise server instructions unchanged.
 
@@ -29,16 +29,16 @@ This follows OpenAI's guidance that names, titles, descriptions, schemas, and an
 The smoke is [run_codex_mcp_discovery_smoke.py](run_codex_mcp_discovery_smoke.py). It uses a fresh temporary `CODEX_HOME`, starts Codex app-server with only the explicit local connector, inspects the initialized inventory, and directly invokes the advertised tool. It does not ask a model to select MCP and therefore does not contaminate the A/B evaluation.
 
 ```sh
-GOCACHE=/tmp/simple-lsp-discovery-gocache \
-  go build -o /tmp/simple-lsp-mcp-discovery-smoke ./cmd/simple-lsp-mcp
+GOCACHE=/tmp/codeveloce-discovery-gocache \
+  go build -o /tmp/codeveloce-mcp-discovery-smoke ./cmd/codeveloce-mcp
 
 python3 docs/benchmarks/run_codex_mcp_discovery_smoke.py \
   --codex "$(command -v codex)" \
-  --mcp /tmp/simple-lsp-mcp-discovery-smoke \
+  --mcp /tmp/codeveloce-mcp-discovery-smoke \
   --workspace .
 ```
 
-Observed before the metadata fix: exit 1, `simple-lsp server has no human-readable title`.
+Observed before the metadata fix: exit 1, `codeveloce server has no human-readable title`.
 
 Observed after the fix: exit 0 in 0.885 s; 20 tools advertised; `get_document_symbols` had title and description; its result contained both `NewWithOptions` and `internal/mcpserver/server.go`.
 

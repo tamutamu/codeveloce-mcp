@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tamutamu/simple-lsp-mcp/internal/config"
+	"github.com/tamutamu/codeveloce-mcp/internal/config"
 )
 
 func TestDoctorDoesNotCreateConfiguration(t *testing.T) {

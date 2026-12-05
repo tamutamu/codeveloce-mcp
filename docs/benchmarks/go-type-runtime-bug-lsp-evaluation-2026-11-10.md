@@ -54,7 +54,7 @@ CodexがGoの型エラーと動作上の不具合の修正にLSPを**実際に�
 - `go test -race ./internal/tools ./internal/mcpserver` — 合格
 - `go vet ./...` — 合格
 - `git diff --check` — 合格
-- mise実行バイナリを更新。更新前の実行ファイルを`simple-lsp-mcp.backup-20261110-pre-go-bugfix-guidance`としてバックアップ。
+- mise実行バイナリを更新。更新前の実行ファイルを`codeveloce-mcp.backup-20261110-pre-go-bugfix-guidance`としてバックアップ。
 - **インストール済みの実行ファイル**に対してTypeScriptの実LSPで、エラー・構造・推論型＋宣言本体・修正後の診断更新まで再確認して合格。
 - 既存変更を破棄せず、コミット・pushはしていない。起動済みのMCPプロセスには再接続が必要。
 

@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/tamutamu/simple-lsp-mcp/internal/core"
-	"github.com/tamutamu/simple-lsp-mcp/internal/language"
+	"github.com/tamutamu/codeveloce-mcp/internal/core"
+	"github.com/tamutamu/codeveloce-mcp/internal/language"
 )
 
 // source is opt-in. Default location responses do no file reads. For source,

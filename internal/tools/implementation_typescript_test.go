@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tamutamu/simple-lsp-mcp/internal/config"
-	"github.com/tamutamu/simple-lsp-mcp/internal/core"
-	"github.com/tamutamu/simple-lsp-mcp/internal/workspace"
+	"github.com/tamutamu/codeveloce-mcp/internal/config"
+	"github.com/tamutamu/codeveloce-mcp/internal/core"
+	"github.com/tamutamu/codeveloce-mcp/internal/workspace"
 )
 
 // tsserver's implementation request also returns type positions, such as
@@ -39,7 +39,7 @@ func TestImplementationOmitsTypePositions(t *testing.T) {
 		}
 	}
 	server := config.Server{Command: "typescript-language-server", Args: []string{"--stdio"}, Directory: "."}
-	if path := os.Getenv("SIMPLE_LSP_TSSERVER_PATH"); path != "" {
+	if path := os.Getenv("CODEVELOCE_TSSERVER_PATH"); path != "" {
 		server.InitializationOptions = map[string]any{"tsserver": map[string]any{"path": path}}
 	}
 	ws, err := workspace.Open(root)
@@ -164,13 +164,13 @@ func TestReferenceInAnotherFileSurvivesWithoutOpeningEveryFile(t *testing.T) {
 }
 
 func TestTypeORMRelationsWithoutFileWalk(t *testing.T) {
-	if os.Getenv("SIMPLE_LSP_TYPEORM") == "" {
-		t.Skip("SIMPLE_LSP_TYPEORM is not set")
+	if os.Getenv("CODEVELOCE_TYPEORM") == "" {
+		t.Skip("CODEVELOCE_TYPEORM is not set")
 	}
 	if _, err := exec.LookPath("typescript-language-server"); err != nil {
 		t.Skip("typescript-language-server is not installed")
 	}
-	root := os.Getenv("SIMPLE_LSP_TYPEORM")
+	root := os.Getenv("CODEVELOCE_TYPEORM")
 	server := config.Server{Command: "typescript-language-server", Args: []string{"--stdio"}, Directory: "."}
 	ws, err := workspace.Open(root)
 	if err != nil {
@@ -252,17 +252,17 @@ func TestTypeORMRelationsWithoutFileWalk(t *testing.T) {
 }
 
 // TypeORM's QueryRunner is the corpus case: tsserver also returns array-typed
-// fields and test locals. Set SIMPLE_LSP_TYPEORM to the repository root.
+// fields and test locals. Set CODEVELOCE_TYPEORM to the repository root.
 func TestTypeORMQueryRunnerImplementationsAreClassesOnly(t *testing.T) {
-	root := os.Getenv("SIMPLE_LSP_TYPEORM")
+	root := os.Getenv("CODEVELOCE_TYPEORM")
 	if root == "" {
-		t.Skip("SIMPLE_LSP_TYPEORM is not set")
+		t.Skip("CODEVELOCE_TYPEORM is not set")
 	}
 	if _, err := exec.LookPath("typescript-language-server"); err != nil {
 		t.Skip("typescript-language-server is not installed")
 	}
 	server := config.Server{Command: "typescript-language-server", Args: []string{"--stdio"}, Directory: "."}
-	if path := os.Getenv("SIMPLE_LSP_TSSERVER_PATH"); path != "" {
+	if path := os.Getenv("CODEVELOCE_TSSERVER_PATH"); path != "" {
 		server.InitializationOptions = map[string]any{"tsserver": map[string]any{"path": path}}
 	}
 	ws, err := workspace.Open(root)

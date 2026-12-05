@@ -8,8 +8,8 @@ import (
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/tamutamu/simple-lsp-mcp/internal/core"
-	"github.com/tamutamu/simple-lsp-mcp/internal/tools"
+	"github.com/tamutamu/codeveloce-mcp/internal/core"
+	"github.com/tamutamu/codeveloce-mcp/internal/tools"
 )
 
 // New exposes precise LSP navigation and edits to coding agents.
@@ -24,7 +24,7 @@ import (
 // (2026-11-27). Keep them verbatim. The refactor phrase must stay inside the
 // preview: placed after it, refactor was never chosen for a missing-import fix
 // (2026-11-28).
-const serverInstructions = "Rename: rename_symbol first, not rg or sed. Who calls it: get_incoming_calls. Every use, tests included: find_references. Implementers: find_implementations. Declaration a call runs: get_definition. Missing imports: refactor, not hand edits. Type errors: check_errors. Members: describe_symbol. Outline: file_outline. Unknown file: search_symbols."
+const serverInstructions = "Rename: rename_symbol first, not rg or sed. Who calls it: get_incoming_calls. Every use, tests included: find_references. Implementers: find_implementations. Declaration a call runs: get_definition. Missing imports: resolve_imports(apply=true). Type errors: check_errors. Members: describe_symbol. Outline: file_outline. Unknown file: search_symbols. Code a call really runs: follow_definition. Compiler quick fixes: refactor."
 
 func New(engine *tools.Engine, version string) *mcp.Server {
 	return NewWithOptions(engine, version, "both")
@@ -34,10 +34,10 @@ func New(engine *tools.Engine, version string) *mcp.Server {
 // The original dual response remains the compatible default.
 func NewWithOptions(engine *tools.Engine, version, resultFormat string) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{
-		Name:       "simple-lsp-mcp",
-		Title:      "Simple LSP semantic code navigation",
+		Name:       "codeveloce-mcp",
+		Title:      "Codeveloce semantic code navigation",
 		Version:    version,
-		WebsiteURL: "https://github.com/tamutamu/simple-lsp-mcp",
+		WebsiteURL: "https://github.com/tamutamu/codeveloce-mcp",
 	}, &mcp.ServerOptions{Instructions: serverInstructions})
 	for _, d := range definitions() {
 		def := d
@@ -114,6 +114,10 @@ func toolTitle(name string) string {
 		return "Errors after editing"
 	case "refactor":
 		return "Fixes and refactors"
+	case "follow_definition":
+		return "Where the work is actually done"
+	case "resolve_imports":
+		return "Import lines for these names"
 	default:
 		words := strings.Split(name, "_")
 		if len(words) == 0 || words[0] == "" {
@@ -136,7 +140,7 @@ func prepareRelationInput(name string, in map[string]any) {
 
 func toolAnnotations(name string) *mcp.ToolAnnotations {
 	closedWorld := false
-	if name == "rename_symbol" || name == "refactor" {
+	if name == "rename_symbol" || name == "refactor" || name == "resolve_imports" {
 		destructive := true
 		return &mcp.ToolAnnotations{DestructiveHint: &destructive, OpenWorldHint: &closedWorld}
 	}
@@ -150,6 +154,9 @@ func definitions() []definition {
 	wrap := func(name, description string, schema map[string]any, required ...string) definition {
 		base := definition{name: name, call: calls[name]}
 		return definition{name: name, description: description, schema: leanSchema(schema, required...), call: func(c context.Context, e *tools.Engine, in map[string]any) (map[string]any, error) {
+			if err := requireArguments(name, required, in); err != nil {
+				return nil, err
+			}
 			if path, ok := in["path"].(string); ok && e != nil && e.WS != nil {
 				in["path"] = e.WS.Normalize(path)
 			}
@@ -214,16 +221,26 @@ func definitions() []definition {
 		wrap("file_outline", "Declarations of one file with line ranges.", map[string]any{
 			"path": leanString("File."),
 		}, "path"),
-		wrap("check_errors", "Type errors in changed files (git) or paths, from the language server. Run after edits.", map[string]any{
+		wrap("check_errors", "Type errors after an edit: the changed files (git) and every file that imports them, tests included, from the language server, so a broken implementer or caller is not missed. Or pass paths.", map[string]any{
 			"paths": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Default: changed files."},
 		}),
-		wrap("refactor", "Language-server fixes: missing imports, implement interface, extract, organize imports. No action: list for a line (no line: file). action: apply one.", map[string]any{
+		wrap("refactor", "Language-server fixes: implement interface, extract, organize imports (missing imports: resolve_imports). No action: list for a line (no line: file). action: apply one.", map[string]any{
 			"path":     leanString("File."),
 			"line":     leanInt("Line."),
 			"name":     leanString("Identifier on the line."),
 			"end_line": leanInt("Range end."),
 			"action":   leanString("Number or title."),
 		}, "path"),
+		wrap("follow_definition", "Follow a call down to the code that does the work: through getters, wrappers, aliases and re-exports, one line per hop, then the body of the real implementation. One call instead of chained definitions and file reads.", map[string]any{
+			"path": leanString("File with the call."),
+			"name": leanString("Called name, e.g. query in c.req.query('q')."),
+			"line": leanInt("Line of the call."),
+		}, "path", "name"),
+		wrap("resolve_imports", "Adds the imports a file needs in one call: finds the project module exporting each name and writes the import lines in the file's style (apply=true). Lists every module when several export a name. Not rg, not one quick fix per name.", map[string]any{
+			"path":  leanString("File that needs the imports."),
+			"names": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Names to import."},
+			"apply": leanBool("Write the lines into the file. False only lists them."),
+		}, "path", "names"),
 	}
 }
 
@@ -234,6 +251,38 @@ func referenceLines(c context.Context, e *tools.Engine, base definition, in map[
 	delete(in, "reference_view")
 	in["relation_view"] = "lines"
 	return base.call(c, e, in)
+}
+
+// argumentExamples fill the example call of a missing-argument error.
+var argumentExamples = map[string]string{
+	"path": `"src/utils/url.ts"`, "symbol_path": `"mergePath"`, "name": `"mergePath"`, "query": `"mergePath"`,
+	"new_name": `"joinPath"`, "names": `["Context"]`,
+}
+
+// requireArguments rejects a call that lacks a required argument with the
+// list and an example call. Claude Code can call a deferred MCP tool before
+// its schema is loaded; the engine's own message named internal parameters
+// (symbol_id) and the agent fell back to rg.
+func requireArguments(tool string, required []string, in map[string]any) error {
+	var missing []string
+	for _, name := range required {
+		v, ok := in[name]
+		if s, isString := v.(string); !ok || v == nil || isString && strings.TrimSpace(s) == "" {
+			missing = append(missing, name)
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	example := make([]string, 0, len(required))
+	for _, name := range required {
+		value := argumentExamples[name]
+		if value == "" {
+			value = `"..."`
+		}
+		example = append(example, name+"="+value)
+	}
+	return core.NewError(core.InvalidArgument, fmt.Sprintf("%s needs %s, e.g. %s(%s)", tool, strings.Join(missing, " and "), tool, strings.Join(example, ", ")))
 }
 
 func leanSchema(properties map[string]any, required ...string) map[string]any {
@@ -287,6 +336,12 @@ func engineCalls() map[string]func(context.Context, *tools.Engine, map[string]an
 		},
 		"check_errors": func(c context.Context, e *tools.Engine, i map[string]any) (map[string]any, error) {
 			return e.CheckErrors(c, i)
+		},
+		"follow_definition": func(c context.Context, e *tools.Engine, i map[string]any) (map[string]any, error) {
+			return e.FollowDefinition(c, i)
+		},
+		"resolve_imports": func(c context.Context, e *tools.Engine, i map[string]any) (map[string]any, error) {
+			return e.ResolveImports(c, i)
 		},
 		"refactor": func(c context.Context, e *tools.Engine, i map[string]any) (map[string]any, error) {
 			return e.Refactor(c, i)
@@ -355,7 +410,7 @@ func errorNextStep(tool string, code core.ErrorCode) string {
 	case core.AmbiguousSymbol:
 		return "pass path as the declaring file to choose one."
 	case core.LanguageServerNotFound:
-		return "install the language server, or register simple-lsp-mcp with --auto-install-lsp. Use rg for this question meanwhile."
+		return "install the language server, or register codeveloce-mcp with --auto-install-lsp. Use rg for this question meanwhile."
 	case core.LanguageServerStartFailed, core.LSPServerCrashed:
 		return "the language server is unavailable; use rg and tests for this question."
 	case core.RequestTimeout:

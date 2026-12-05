@@ -8,11 +8,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.12.0] - 2026-11-28
+## [0.12.0] - 2026-12-05
 
 ### Added
 
-- `setup claude|codex --apply` writes a marked usage block to the client's global instruction file (`~/.codex/AGENTS.md` or `$CODEX_HOME/AGENTS.md`, `~/.claude/CLAUDE.md`); `--no-guidance` skips it and `simple-lsp-mcp guidance` prints it.
+- `--shared`: sessions on the same workspace share one warm set of language servers through a per-workspace background daemon (unix sockets; falls back to in-process elsewhere). On Hono a new session's first `find_references` went from 13.0 s to 0.20 s. The daemon exits after `--shared-idle` (default 15m) without clients. `setup` and the plugin `.mcp.json` register `--shared`.
+- `codeveloce-mcp call <tool> key=value…` runs one tool through the shared daemon from a shell, script or git hook; `call` alone lists the tools, `--json` prints structured content, exit status 1 on a tool error.
+- `codeveloce-mcp shared status|stop` lists and stops shared daemons.
+- npm packaging (`npm/`): per-platform binary packages plus a launcher package, built from the goreleaser binaries; the release workflow publishes them when an `NPM_TOKEN` secret is set. Not published yet.
+- `follow_definition` follows a call through getters, wrappers, aliases and re-exports to the implementation body; `resolve_imports` writes the imports a file needs in one call.
+- `rename_symbol` also rewrites the old name where it appears in comments and string literals of the files the language server edited (doc examples, test titles such as `describe('mergePath')`), and reports them as `mentions`. Files the server did not edit, such as a same-named decoy, are left alone. On Hono with Claude Code the MCP rename went from 41 s to 20 s median because the agent no longer grepped and sed-edited the leftovers.
+- `check_errors` without `paths` also checks every file that imports a changed file (TypeScript/JavaScript relative imports, Go packages, Python modules), tests included, so an interface change reports its broken implementers instead of "No errors" for the edited file alone.
+- A call that lacks a required argument returns which ones and an example call instead of an engine message naming internal parameters.
+- `describe_symbol` labels each member `method`, `getter`, `setter`, `field`, `field (function)` or `constructor`; fields listed like methods were answered as methods in two of three Claude Code runs.
+- `docs/benchmarks/compare_claude.py`: Claude Code A/B harness on the Hono or Hugo tasks (`COMPARE_CORPUS`) (user settings, hooks, plugins and other MCP servers excluded), with an `mcp-warm` arm that attaches to an already-warm shared daemon.
+
+### Fixed
+
+- `search_symbols` (and `resolve_imports`, which uses it) could miss a TypeScript declaration and still report a complete, empty result: typescript-language-server runs navto with the most recently used open file, so after files of another tsconfig project were opened the declaring project was not searched. Each candidate file that declares the name is now made the most recently used one before its query, and the answers are merged. On Hono, `resolve_imports` with seven names missed a name in 3 of 4 calls before and 0 of 4 after.
+
+### Changed
+
+- **Renamed to codeveloce-mcp.** Module `github.com/tamutamu/codeveloce-mcp`, binary and npm package `codeveloce-mcp`, MCP server key `codeveloce`, workspace config `.codeveloce.yaml` (or `.yml`), environment variables `CODEVELOCE_*`, managed-server cache `~/.cache/codeveloce-mcp`. Rename an existing config file and re-run `setup --apply`; the old names are not read.
+- README rewritten around the current twelve tools, shared daemon, CLI and the Claude Code measurement (`docs/benchmarks/claude-hono-2026-12-04.md`); older benchmark sections moved to `docs/benchmarks/history.md`.
+
+
+### Added
+
+- `setup claude|codex --apply` writes a marked usage block to the client's global instruction file (`~/.codex/AGENTS.md` or `$CODEX_HOME/AGENTS.md`, `~/.claude/CLAUDE.md`); `--no-guidance` skips it and `codeveloce-mcp guidance` prints it.
 - `get_definition` also resolves the calls on the line when the passed name is not called there (`calls_on_line`).
 - `describe_symbol` lists members in source order with their declaration line; overloads are collapsed.
 
@@ -118,9 +141,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Extend existing `impact_analysis` with a bounded cross-file usage graph: combine LSP references with enclosing `documentSymbol`s to identify functions/tests using data symbols, then follow those functions' Call Hierarchy for indirect impact (Go, Python, TypeScript real-LSP tests); do not add public MCP tools or falsely mark partial searches as complete.
 - Make `impact_analysis` handle LSP non-callable symbols (constants, variables, fields and types) by combining references and implementations without requiring Call Hierarchy; expose explicit `references_only`/`call_hierarchy` analysis mode and incomplete metadata where transitive callers are unavailable.
 - Manage pinned language-server binaries in an isolated per-user versioned cache, with first-use installation, concurrent-install protection and absolute-path execution; no global LSP PATH registration, `npx` spawning or repeated `go run` on every request.
-- Bundle a user-invoked `simple-lsp-mcp-setup` skill in the Claude and Codex plugin packages, with checksummed release installers for Linux/macOS and Windows, MCP registration checks, and real LSP probes.
+- Bundle a user-invoked `codeveloce-mcp-setup` skill in the Claude and Codex plugin packages, with checksummed release installers for Linux/macOS and Windows, MCP registration checks, and real LSP probes.
 - Register Claude MCP instances at user scope when using `setup claude --apply`, so setup is not tied to one directory.
-- Auto-detect supported language projects (including monorepos) and reuse installed LSPs without generating `.simple-lsp.yaml` or installing per-language Claude Code plugins.
+- Auto-detect supported language projects (including monorepos) and reuse installed LSPs without generating `.codeveloce.yaml` or installing per-language Claude Code plugins.
 - Allow explicit `--auto-install-lsp` opt-in at MCP registration for pinned on-demand LSP packages via `npx`/`go run`; keep YAML overrides authoritative and startup download-free.
 - Add an executable React/TypeScript + FastAPI/Python monorepo proof under `examples/react-fastapi-monorepo`, backed by real TypeScript Language Server and Pyright integration tests.
 - Add evidence documentation that separates verified semantic capabilities from the still-unproven agent-level speed/accuracy hypothesis.
@@ -154,11 +177,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Add Codex plugin packaging metadata and MCP server-level usage instructions so compatible agents receive concise guidance toward `get_semantic_slice`, outlines, impact analysis, pagination, and incomplete-search handling.
 - Advertise MCP tool safety annotations: navigation/analysis tools are read-only and closed-world, while `onboard` is explicitly marked as a configuration write.
-- `doctor` now reports the exact running binary/version and warns when the `simple-lsp-mcp` found on `PATH` is a different executable, making stale installations visible.
+- `doctor` now reports the exact running binary/version and warns when the `codeveloce-mcp` found on `PATH` is a different executable, making stale installations visible.
 
 ### Fixed
 
-- Loading a workspace without configuration no longer creates `.simple-lsp.yaml` implicitly or enables language servers; the `onboard` tool is the explicit way to configure them.
+- Loading a workspace without configuration no longer creates `.codeveloce.yaml` implicitly or enables language servers; the `onboard` tool is the explicit way to configure them.
 - Restrict onboarding to the running workspace root, reject escaping paths and symlinks, and protect configuration writes against accidental or symlink-target overwrites.
 - Report `restart_required: true` after onboarding because a running server does not hot-reload its configuration.
 - Document how to detect stale binaries on the MCP client's `PATH`.
@@ -173,7 +196,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Restore `list_workspace_symbols` as a real, paginated, query-free enumeration of configured source files via per-document LSP symbols (including nested symbols).
-- `simple-lsp-mcp doctor` for configuration/executable checks and opt-in real-LSP probing; `setup claude|codex` for preview-first MCP registration.
+- `codeveloce-mcp doctor` for configuration/executable checks and opt-in real-LSP probing; `setup claude|codex` for preview-first MCP registration.
 - Real `gopls`, TypeScript Language Server, and Pyright integration tests in CI.
 - Type-definition locations and reference-backed test-file candidates in `get_semantic_slice`.
 - A real-`gopls` semantic-content integration test.
@@ -187,7 +210,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
-- Remove `simple-lsp-bench` and the unvalidated agent-evaluation harness; neither established real coding-task benefits. Keep focused real-LSP integration tests instead.
+- Remove `codeveloce-bench` and the unvalidated agent-evaluation harness; neither established real coding-task benefits. Keep focused real-LSP integration tests instead.
 - Remove the obsolete Codex smoke-test script and its unused fixtures.
 
 
@@ -202,7 +225,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `get_semantic_slice`: a token-budgeted semantic context tool that returns root source, bounded callee source, compact callers, and implementations in one call.
-- `cmd/simple-lsp-bench`: a reproducible context-efficiency benchmark comparing separate navigation calls with the aggregate context tools.
+- `cmd/codeveloce-bench`: a reproducible context-efficiency benchmark comparing separate navigation calls with the aggregate context tools.
 - Automatic language inference for target-based tools from `symbol_id`, source-file extension, or configured LSP profiles for bare `symbol_path` lookups.
 
 ### Changed
@@ -265,7 +288,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Simplified the `.simple-lsp.yaml` schema: mapping keys are now the base
+- Simplified the `.codeveloce.yaml` schema: mapping keys are now the base
   directory, removing a level of nesting.
 
 ### Added
@@ -294,14 +317,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   exposing symbol search, definitions, references, implementations, type
   definitions, declarations, call hierarchy, type hierarchy, and diagnostics.
 
-[Unreleased]: https://github.com/tamutamu/simple-lsp-mcp/compare/v0.8.0...HEAD
-[0.8.0]: https://github.com/tamutamu/simple-lsp-mcp/compare/v0.7.1...v0.8.0
-[0.7.1]: https://github.com/tamutamu/simple-lsp-mcp/compare/v0.7.0...v0.7.1
-[0.7.0]: https://github.com/tamutamu/simple-lsp-mcp/compare/v0.6.0...v0.7.0
-[0.6.0]: https://github.com/tamutamu/simple-lsp-mcp/compare/v0.5.3...v0.6.0
-[0.5.3]: https://github.com/tamutamu/simple-lsp-mcp/compare/v0.5.2...v0.5.3
-[0.5.2]: https://github.com/tamutamu/simple-lsp-mcp/compare/v0.5.1...v0.5.2
-[0.5.1]: https://github.com/tamutamu/simple-lsp-mcp/compare/v0.2.0...v0.5.1
-[0.2.0]: https://github.com/tamutamu/simple-lsp-mcp/compare/v0.1.0...v0.2.0
-[0.1.0]: https://github.com/tamutamu/simple-lsp-mcp/compare/v0.0.3...v0.1.0
-[0.0.1]: https://github.com/tamutamu/simple-lsp-mcp/releases/tag/v0.0.1
+[Unreleased]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.10.2...v0.12.0
+[0.8.0]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.7.1...v0.8.0
+[0.7.1]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.7.0...v0.7.1
+[0.7.0]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.6.0...v0.7.0
+[0.6.0]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.5.3...v0.6.0
+[0.5.3]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.5.2...v0.5.3
+[0.5.2]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.5.1...v0.5.2
+[0.5.1]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.2.0...v0.5.1
+[0.2.0]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.0.3...v0.1.0
+[0.0.1]: https://github.com/tamutamu/codeveloce-mcp/releases/tag/v0.0.1

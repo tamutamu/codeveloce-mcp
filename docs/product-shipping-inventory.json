@@ -48,19 +48,19 @@
     },
     {
       "status": "M",
-      "path": "cmd/simple-lsp-mcp/doctor.go"
+      "path": "cmd/codeveloce-mcp/doctor.go"
     },
     {
       "status": "M",
-      "path": "cmd/simple-lsp-mcp/main.go"
+      "path": "cmd/codeveloce-mcp/main.go"
     },
     {
       "status": "M",
-      "path": "cmd/simple-lsp-mcp/setup.go"
+      "path": "cmd/codeveloce-mcp/setup.go"
     },
     {
       "status": "M",
-      "path": "cmd/simple-lsp-mcp/setup_test.go"
+      "path": "cmd/codeveloce-mcp/setup_test.go"
     },
     {
       "status": "M",
@@ -180,7 +180,7 @@
     },
     {
       "status": "M",
-      "path": "skills/simple-lsp-mcp-setup/SKILL.md"
+      "path": "skills/codeveloce-mcp-setup/SKILL.md"
     }
   ],
   "new_source_files": [
@@ -263,10 +263,10 @@
     "CLAUDE.md": "c677d034f0906f13b9f2874f1393df4a69784ed1e427fbd01ce68641a9e26e02",
     "README.md": "4d1822a52e514bbfaa0e9bc6cb6def00c6b5e0849bf32b715000cffc3b359d9c",
     "SECURITY.md": "b4e92d173107559bfd2a23adbaf885586af1e4d1043758dac1ec7f3017899a3d",
-    "cmd/simple-lsp-mcp/doctor.go": "b2442bf084f4c9640f842ce54d0d4b469697c5a8289dc90ab15f379bbafa715f",
-    "cmd/simple-lsp-mcp/main.go": "f611b580d141ceace04199cf70ad1c940a1da9dd247fb0499bdbd56f59c041dc",
-    "cmd/simple-lsp-mcp/setup.go": "e235cdb9f663254a6ef593bea161be00ae488c1ceddbe793e39712e72988412f",
-    "cmd/simple-lsp-mcp/setup_test.go": "a5fcf56c141d742808a2c3f298cc98debcf52832f2f3dd29293bc6459843fd64",
+    "cmd/codeveloce-mcp/doctor.go": "b2442bf084f4c9640f842ce54d0d4b469697c5a8289dc90ab15f379bbafa715f",
+    "cmd/codeveloce-mcp/main.go": "f611b580d141ceace04199cf70ad1c940a1da9dd247fb0499bdbd56f59c041dc",
+    "cmd/codeveloce-mcp/setup.go": "e235cdb9f663254a6ef593bea161be00ae488c1ceddbe793e39712e72988412f",
+    "cmd/codeveloce-mcp/setup_test.go": "a5fcf56c141d742808a2c3f298cc98debcf52832f2f3dd29293bc6459843fd64",
     "docs/agent-coding-information-needs.md": "b8d68f0f16adf2561de148684113a4aa561bb8ce30adc46bcfcc44a7ba083c55",
     "docs/benchmarks/__pycache__/run_fastapi_agent_ab.cpython-310.pyc": "ba2d1325445fa4f3630d9c461199fb31d3ac4f040e9780ca0271eb5259b5a85a",
     "docs/benchmarks/__pycache__/run_fastapi_codex_ab.cpython-314.pyc": "3db891c3cf49cde0c03f240f9ba8c06ab4669e9fd0e48bd6826c73134137ceae",
@@ -347,7 +347,7 @@
     "internal/tools/warm.go": "8660f886f099d23377e2a6dec8112a3a41f39fd1ec740709fe0e7c82a12d5b9a",
     "internal/tools/workspace_list.go": "a0f6f40362d74475330fa46126d1230648f92c1e40edd48fb8316e5cc5fdb2ac",
     "server.json": "6c3afbfd85320c9261989cb3b564525b3d96f0d44513d451a11cb4255cf68675",
-    "skills/simple-lsp-mcp-setup/SKILL.md": "8bf0a7781d1244b428126f2cf36f6b7ea5e872cac705e73f2447bd2e79044ec2"
+    "skills/codeveloce-mcp-setup/SKILL.md": "8bf0a7781d1244b428126f2cf36f6b7ea5e872cac705e73f2447bd2e79044ec2"
   },
   "protected_ci_path": ".github/workflows/ci.yml",
   "ci_file_sha256": "6137c00a37c98fe081db075621b030b32ad9f94b981ef80a8e87b145dcd22138"

@@ -37,7 +37,7 @@ func TestWriteGuidanceCreatesFile(t *testing.T) {
 }
 
 func TestGuidanceNamesEveryPublicTool(t *testing.T) {
-	for _, tool := range []string{"rename_symbol", "get_incoming_calls", "find_references", "find_implementations", "get_definition", "describe_symbol", "file_outline", "refactor", "check_errors", "search_symbols"} {
+	for _, tool := range []string{"rename_symbol", "get_incoming_calls", "find_references", "find_implementations", "get_definition", "describe_symbol", "file_outline", "refactor", "check_errors", "search_symbols", "follow_definition", "resolve_imports"} {
 		if !strings.Contains(agentGuidance, tool) {
 			t.Fatalf("guidance misses %s", tool)
 		}

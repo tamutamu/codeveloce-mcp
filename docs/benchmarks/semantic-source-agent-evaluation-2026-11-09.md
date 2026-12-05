@@ -1,8 +1,8 @@
-# simple-lsp — LSP情報をAIエージェントが1回で使える形にする評価（2026-11-09）
+# codeveloce — LSP情報をAIエージェントが1回で使える形にする評価（2026-11-09）
 
 ## 結論
 
-- **同じ実コードの安全なリネームを、Codex + simple-lsp MCPが2回連続でCodex単独より短時間で完了。平均18.4%短縮。** いずれも独立したGo全テスト・vet・gofmt・差分検査に合格。
+- **同じ実コードの安全なリネームを、Codex + codeveloce MCPが2回連続でCodex単独より短時間で完了。平均18.4%短縮。** いずれも独立したGo全テスト・vet・gofmt・差分検査に合格。
 - ツールは削らず fullプロファイルの20個を維持。エージェントが必要とする情報量を`relation_view` / `include_source` / `source_limit` / `max_lines` / `limit`で選べるようにした。
 - 参照位置の件数とコード本体の件数を分離。MCPレスポンスの参照漏れと巨大化を同時に避ける。
 - 所要時間に関するこの小規模な結果は普遍的な速度保証ではない。出力トークン/非キャッシュ入力トークンでは一様な優位性は確認していない。
@@ -22,7 +22,7 @@
 
 課題：`internal/tools/engine.go`の`tools.New`を`tools.NewEngine`に変更し、別パッケージの`New`を残す。関連Goソースとテストを変更し、`go test ./...`・`go vet ./...`で検証。
 
-| 試行 | Codex単独 | Codex + simple-lsp | 短縮 |
+| 試行 | Codex単独 | Codex + codeveloce | 短縮 |
 | --- | ---: | ---: | ---: |
 | 1（MCPから先に実行） | 126.06秒 | 97.91秒 | 28.15秒（22.3%） |
 | 2（単独から先に実行） | 106.85秒 | 92.09秒 | 14.76秒（13.8%） |
@@ -48,7 +48,7 @@
 - `source_limit=100`：14件の位置と本文14件を一度に取得、応答13536バイト。
 - 実ファイル変更後の2回目の`get_definition(source)`は新しい関数本体を返す回帰テストが合格。
 
-**Go / gopls（simple-lsp実コード）**
+**Go / gopls（codeveloce実コード）**
 - `tools.New`の正確な意味解析参照を取得。`rg \bNew\(`は別パッケージの同名Newも含む。
 - LSP位置一覧とコード本体の取得数は独立。実MCPで40件以上の参照、本文5件、残りは`source_omitted`を確認。`source_limit=100`では全参照本体を返せる。
 - `get_incoming_calls`で41件の呼び出し元位置＋3件のソース、残り38件省略を確認。`get_outgoing_calls`で4件の呼び出し先位置＋3件のソース、残り1件省略を確認。
@@ -59,7 +59,7 @@
 - `go test -race ./internal/tools ./internal/mcpserver`：合格
 - `go vet ./...`：合格
 - `git diff --check`：合格
-- mise実行バイナリへ差し替え、旧版を`simple-lsp-mcp.backup-20261109-pre-source-budget`として保持。
+- mise実行バイナリへ差し替え、旧版を`codeveloce-mcp.backup-20261109-pre-source-budget`として保持。
 - **インストール後の実MCP JSON-RPC**で20ツール公開、検索・定義・参照の最新情報、`source_limit`による本文予算分離、旧API互換を確認。
 - 既存作業ツリーの未コミット変更は破棄・コミット・pushしていない。MCPの既存長寿命接続では新バイナリを使うため再接続が必要。
 

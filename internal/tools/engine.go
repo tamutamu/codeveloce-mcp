@@ -15,16 +15,16 @@ import (
 	"sync"
 	"time"
 
-	"github.com/tamutamu/simple-lsp-mcp/internal/config"
-	"github.com/tamutamu/simple-lsp-mcp/internal/core"
-	"github.com/tamutamu/simple-lsp-mcp/internal/document"
-	"github.com/tamutamu/simple-lsp-mcp/internal/language"
-	"github.com/tamutamu/simple-lsp-mcp/internal/lsp/protocol"
-	"github.com/tamutamu/simple-lsp-mcp/internal/lsp/session"
-	"github.com/tamutamu/simple-lsp-mcp/internal/lsp/transport"
-	"github.com/tamutamu/simple-lsp-mcp/internal/normalize"
-	"github.com/tamutamu/simple-lsp-mcp/internal/symbol"
-	"github.com/tamutamu/simple-lsp-mcp/internal/workspace"
+	"github.com/tamutamu/codeveloce-mcp/internal/config"
+	"github.com/tamutamu/codeveloce-mcp/internal/core"
+	"github.com/tamutamu/codeveloce-mcp/internal/document"
+	"github.com/tamutamu/codeveloce-mcp/internal/language"
+	"github.com/tamutamu/codeveloce-mcp/internal/lsp/protocol"
+	"github.com/tamutamu/codeveloce-mcp/internal/lsp/session"
+	"github.com/tamutamu/codeveloce-mcp/internal/lsp/transport"
+	"github.com/tamutamu/codeveloce-mcp/internal/normalize"
+	"github.com/tamutamu/codeveloce-mcp/internal/symbol"
+	"github.com/tamutamu/codeveloce-mcp/internal/workspace"
 )
 
 // Engine coordinates MCP tool requests with workspace, document, and LSP state.
@@ -225,16 +225,18 @@ func (e *Engine) searchProfile(ctx context.Context, p language.Profile, query st
 		servers = outermostServers(servers)
 	}
 	for _, server := range servers {
+		var candidates []projectCandidate
 		// Pyright and tsserver answer only for files they have open or a
 		// loaded project, so candidate files are opened before the query.
 		// A monorepo subproject with no file mentioning the query cannot
 		// declare it: skipping it avoids starting its server, and a cold
 		// tsserver there answers "No Project" instead of an empty list.
 		if projectWarmSupported(p) {
-			candidates, err := e.projectCandidates(ctx, p, server.Root(), query, true, false)
+			found, err := e.projectCandidates(ctx, p, server.Root(), query, true, false)
 			if err != nil {
 				return nil, nil, core.WithCause(core.IncompleteSearch, "could not prepare workspace symbol index", err)
 			}
+			candidates = found
 			if len(candidates) == 0 {
 				continue
 			}
@@ -245,10 +247,7 @@ func (e *Engine) searchProfile(ctx context.Context, p language.Profile, query st
 				return nil, nil, core.WithCause(core.IncompleteSearch, "could not prepare workspace symbol index", err)
 			}
 		}
-		callCtx, cancel := e.callContext(ctx)
-		var raw []protocol.WorkspaceSymbol
-		err := server.Request(callCtx, "workspace/symbol", map[string]string{"query": query}, &raw)
-		cancel()
+		raw, err := e.workspaceSymbols(ctx, p, server, query, candidates)
 		if err != nil {
 			// One monorepo subproject failing must not hide the others.
 			failure := core.WithCause(core.IncompleteSearch, "workspace symbol query failed in "+e.serverLabel(p, server), err)

@@ -1,4 +1,4 @@
-module github.com/tamutamu/simple-lsp-mcp
+module github.com/tamutamu/codeveloce-mcp
 
 go 1.26.0
 

@@ -14,12 +14,12 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/tamutamu/simple-lsp-mcp/internal/core"
-	"github.com/tamutamu/simple-lsp-mcp/internal/document"
-	"github.com/tamutamu/simple-lsp-mcp/internal/language"
-	"github.com/tamutamu/simple-lsp-mcp/internal/lsp/protocol"
-	"github.com/tamutamu/simple-lsp-mcp/internal/lsp/session"
-	"github.com/tamutamu/simple-lsp-mcp/internal/normalize"
+	"github.com/tamutamu/codeveloce-mcp/internal/core"
+	"github.com/tamutamu/codeveloce-mcp/internal/document"
+	"github.com/tamutamu/codeveloce-mcp/internal/language"
+	"github.com/tamutamu/codeveloce-mcp/internal/lsp/protocol"
+	"github.com/tamutamu/codeveloce-mcp/internal/lsp/session"
+	"github.com/tamutamu/codeveloce-mcp/internal/normalize"
 )
 
 const (
@@ -29,8 +29,11 @@ const (
 	diagnosticsSettle  = 400 * time.Millisecond
 	diagnosticsTimeout = 20 * time.Second
 	diagnosticsQuiet   = 1500 * time.Millisecond
-	outlineMaxSymbols  = 400
-	membersMax         = 60
+	// diagnosticsUnchanged: no publish at all after a change means the server
+	// found nothing new (typescript-language-server skips unchanged results).
+	diagnosticsUnchanged = 5 * time.Second
+	outlineMaxSymbols    = 400
+	membersMax           = 60
 )
 
 // CheckErrors reports the language server's errors and warnings for the given
@@ -53,6 +56,17 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 			checkable = append(checkable, path)
 		} else {
 			skipped = append(skipped, path)
+		}
+	}
+	// With no paths, also check the files that import the changed ones:
+	// that is where an interface or signature change breaks the build.
+	var dependents []string
+	if fromGit && len(checkable) > 0 {
+		dependents = e.dependentFiles(checkable)
+		for _, dep := range dependents {
+			if p, err := language.FromPath(dep); err == nil && e.Sessions.Configured(p.SessionKey) {
+				checkable = append(checkable, dep)
+			}
 		}
 	}
 	truncated := len(checkable) > checkErrorsMaxFiles
@@ -151,6 +165,7 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 		"files":         checkable,
 		"skipped":       skipped,
 		"from_git":      fromGit,
+		"dependents":    len(dependents),
 		"diagnostics":   kept,
 		"meta":          core.Meta{Complete: len(warnings) == 0, Truncated: truncated, Warnings: warnings},
 		"files_checked": len(checkable),
@@ -171,7 +186,21 @@ func diagnosticsReady(s *session.Session, d document.Document, sent time.Time) (
 	if fresh {
 		return pub, time.Since(pub.At) >= diagnosticsSettle
 	}
-	return pub, pub.Version < 0 && time.Since(sent) >= diagnosticsQuiet && pub.At.After(d.ContentAt)
+	if pub.Version >= 0 {
+		return pub, false
+	}
+	if time.Since(sent) >= diagnosticsQuiet && pub.At.After(d.ContentAt) {
+		return pub, true
+	}
+	// An unversioned server republishes only documents whose diagnostics
+	// changed. Once it has published for other documents after this change
+	// and gone quiet, or stayed silent for diagnosticsUnchanged, the last
+	// published diagnostics still hold.
+	last := s.LastPublish()
+	if last.After(sent) && time.Since(last) >= diagnosticsQuiet {
+		return pub, true
+	}
+	return pub, time.Since(sent) >= diagnosticsUnchanged && !last.After(sent)
 }
 
 // freshDiagnostics re-sends one document and waits for its diagnostics, so a

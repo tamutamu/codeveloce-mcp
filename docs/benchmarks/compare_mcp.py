@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Compare Codex alone with Codex plus simple-lsp-mcp on Hugo tasks.
+"""Compare Codex alone with Codex plus codeveloce-mcp on Hugo tasks.
 
-The only difference between arms is the simple-lsp MCP server. Both arms get
+The only difference between arms is the codeveloce MCP server. Both arms get
 the same prompt, model, effort, and AGENTS.md. Logs stay outside the git repo.
 
 Example:
@@ -24,10 +24,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 HUGO = Path(os.environ.get("COMPARE_HUGO", Path.home() / "bench/hugo")).resolve()
 HUGO_COMMIT = "6abdacad3f3fe944ea42177844469139e81feda6"
-OUT = Path(os.environ.get("COMPARE_OUTPUT", Path.home() / ".local/share/simple-lsp-ab/gpt-6-luna-max-v2")).resolve()
+OUT = Path(os.environ.get("COMPARE_OUTPUT", Path.home() / ".local/share/codeveloce-ab/gpt-6-luna-max-v2")).resolve()
 # Codex 0.144 rejects gpt-6-luna on this ChatGPT account. 0.169 advertises it.
 CODEX = os.environ.get("COMPARE_CODEX") or str(Path.home() / ".codex/packages/app-server-daemon/releases/0.169.0-x86_64-unknown-linux-musl/bin/codex")
-MCP = os.environ.get("COMPARE_MCP") or str(Path.home() / "bench/bin/simple-lsp-mcp")
+MCP = os.environ.get("COMPARE_MCP") or str(Path.home() / "bench/bin/codeveloce-mcp")
 GO = os.environ.get("COMPARE_GO") or shutil.which("go") or "go"
 MODEL = os.environ.get("COMPARE_MODEL", "gpt-6-luna")
 EFFORT = os.environ.get("COMPARE_EFFORT", "max")
@@ -954,11 +954,11 @@ def execute(task_id: str, work: Path, arm: str, log_dir: Path, timeout: int, env
                "-c", f'model_reasoning_effort="{EFFORT}"']
     if arm == "mcp":
         command += [
-            "-c", f'mcp_servers.simple-lsp.command="{MCP}"',
-            "-c", 'mcp_servers.simple-lsp.args=["--workspace","' + str(work) + '","--result-format","readable"]',
+            "-c", f'mcp_servers.codeveloce.command="{MCP}"',
+            "-c", 'mcp_servers.codeveloce.args=["--workspace","' + str(work) + '","--result-format","readable"]',
             # Shell edits are already allowed. Approve the rename tool the same way,
             # otherwise apply=true is rejected and the agent edits by hand.
-            "-c", 'mcp_servers.simple-lsp.default_tools_approval_mode="approve"',
+            "-c", 'mcp_servers.codeveloce.default_tools_approval_mode="approve"',
         ]
     started = time.monotonic()
     status = "error"

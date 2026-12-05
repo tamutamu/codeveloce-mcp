@@ -3,7 +3,7 @@ package mcpserver
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/tamutamu/simple-lsp-mcp/internal/core"
+	"github.com/tamutamu/codeveloce-mcp/internal/core"
 	"sort"
 	"strings"
 )
@@ -25,11 +25,18 @@ func renderAppliedRename(data map[string]any) (string, bool) {
 			"paths": notRenamedPaths(data["not_renamed"]),
 		},
 	}
+	head := "Edits are already written."
+	if n := notRenamedCount(data["mentions"]); n > 0 {
+		// Doc comments and test titles that spell the old name were left
+		// behind by the LSP rename; agents grepped and sed-edited them.
+		compact["mentions"] = map[string]any{"count": n, "paths": notRenamedPaths(data["mentions"])}
+		head += fmt.Sprintf(" Comments and strings naming it in the edited files were updated too (%d lines).", n)
+	}
 	raw, err := json.Marshal(compact)
 	if err != nil {
 		return "", false
 	}
-	return "Edits are already written. Same-named declarations in not_renamed stay. Run the test command named in the task. Do not open, sed, or search the edited files.\n" + string(raw), true
+	return head + " Same-named declarations in not_renamed stay. Run the test command named in the task. Do not open, sed, or search the edited files.\n" + string(raw), true
 }
 
 // renderRenamePreview withholds the edit list. Showing sample edits made the
@@ -39,7 +46,11 @@ func renderRenamePreview(data map[string]any) (string, bool) {
 	if !ok || applied {
 		return "", false
 	}
-	return fmt.Sprintf("Preview only: %v edits in %v files. Call again with apply=true to write them. Do not open or edit the files yourself.\n", data["edit_count"], data["file_count"]), true
+	mentions := ""
+	if n := notRenamedCount(data["mentions"]); n > 0 {
+		mentions = fmt.Sprintf(", plus %d comment/string lines naming it in those files", n)
+	}
+	return fmt.Sprintf("Preview only: %v edits in %v files%s. Call again with apply=true to write them. Do not open or edit the files yourself.\n", data["edit_count"], data["file_count"], mentions), true
 }
 
 func notRenamedCount(raw any) int {

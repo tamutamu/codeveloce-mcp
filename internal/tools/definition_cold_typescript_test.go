@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tamutamu/simple-lsp-mcp/internal/config"
-	"github.com/tamutamu/simple-lsp-mcp/internal/core"
-	"github.com/tamutamu/simple-lsp-mcp/internal/workspace"
+	"github.com/tamutamu/codeveloce-mcp/internal/config"
+	"github.com/tamutamu/codeveloce-mcp/internal/core"
+	"github.com/tamutamu/codeveloce-mcp/internal/workspace"
 )
 
 // The first request to a fresh tsserver can arrive before the tsconfig project
@@ -37,7 +37,7 @@ func TestFirstDefinitionAfterStartResolvesThroughTheProject(t *testing.T) {
 		}
 	}
 	server := config.Server{Command: "typescript-language-server", Args: []string{"--stdio"}, Directory: "."}
-	if path := os.Getenv("SIMPLE_LSP_TSSERVER_PATH"); path != "" {
+	if path := os.Getenv("CODEVELOCE_TSSERVER_PATH"); path != "" {
 		server.InitializationOptions = map[string]any{"tsserver": map[string]any{"path": path}}
 	}
 	ws, err := workspace.Open(root)

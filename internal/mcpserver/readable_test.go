@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tamutamu/simple-lsp-mcp/internal/core"
+	"github.com/tamutamu/codeveloce-mcp/internal/core"
 )
 
 func TestImplementationReadableCoversInheritedImplementers(t *testing.T) {
@@ -132,6 +132,16 @@ func TestAppliedRenameSaysTheEditsAreWritten(t *testing.T) {
 	}
 	if strings.Contains(text, "export const mergePath") {
 		t.Fatalf("kept lines were sent back to the model:\n%s", text)
+	}
+	withMentions, _ := renderAppliedRename(map[string]any{
+		"applied": true, "new_name": "joinRoutePath", "edit_count": 28, "file_count": 3,
+		"mentions": map[string]any{"count": 2, "lines": []map[string]any{
+			{"path": "src/utils/url.ts", "line": 182, "text": "* joinRoutePath('/api', '/users')"},
+			{"path": "src/utils/url.test.ts", "line": 250, "text": "describe('joinRoutePath', () => {"},
+		}},
+	})
+	if !strings.Contains(withMentions, "Comments and strings naming it in the edited files were updated too (2 lines).") || !strings.Contains(withMentions, `"mentions":{"count":2,"paths":["src/utils/url.test.ts","src/utils/url.ts"]}`) {
+		t.Fatalf("mentions not reported:\n%s", withMentions)
 	}
 	if _, ok := renderAppliedRename(map[string]any{"applied": false}); ok {
 		t.Fatal("a preview is not an applied rename")
@@ -308,5 +318,22 @@ func TestReferenceHeaderCountsDistinctLines(t *testing.T) {
 	})
 	if !strings.HasPrefix(text, "## find_references — 2 line(s)\n") {
 		t.Fatalf("header does not count distinct lines:\n%s", text)
+	}
+}
+
+func TestMemberKindLabels(t *testing.T) {
+	cases := map[[2]string]string{
+		{"property", "raw: Request"}:                       "field",
+		{"property", "get url(): string"}:                  "getter",
+		{"method", "async parseBody(): Promise<T>"}:        "method",
+		{"property", "#cachedBody = (key: string) =>"}:     "field (function)",
+		{"constructor", "constructor("}:                    "constructor",
+		{"property", "public static set value(v: number)"}: "setter",
+		{"property", "get = (k: string) => 1"}:             "field (function)",
+	}
+	for in, want := range cases {
+		if got := memberKind(in[0], in[1]); got != want {
+			t.Errorf("memberKind(%q, %q) = %q, want %q", in[0], in[1], got, want)
+		}
 	}
 }

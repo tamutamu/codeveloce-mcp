@@ -3,7 +3,7 @@
 Codex CLI 0.171.0, model `gpt-6-luna`, reasoning effort `max`, Hono at `75ff8e3`.
 Eight ordinary Japanese requests (`docs/benchmarks/hono_tasks.py`, `_PLAIN`),
 3 laps × 2 arms, 48 sessions. The only difference between the arms is whether
-simple-lsp is registered (`--result-format readable`, default `--prewarm`).
+codeveloce is registered (`--result-format readable`, default `--prewarm`).
 Numbers are medians over 3 laps.
 
 ## Method
@@ -52,7 +52,7 @@ MCP def ×1 in the first run, none after the fix (below).
   line (`calls_on_line`, at most three) and lists them first ("_basePath is not
   called on this line. The calls on this line run these declarations…").
   The MCP arm of plain-def was rerun with that build (3 laps,
-  `~/.local/share/simple-lsp-ab/def-fix/`): all correct on the first attempt;
+  `~/.local/share/codeveloce-ab/def-fix/`): all correct on the first attempt;
   in lap 2 and 3 the agent again passed `_basePath` and answered from the
   listed `joinBase()` declaration with one call. The table shows the rerun.
 - iface, contract and symptom never called the MCP, including the new
@@ -92,5 +92,5 @@ are kept in `sessions-mcp-rejected/`.
   `final.diff`): every workspace hard-links the corpus `node_modules`, and
   ext4's 65000-link limit stopped the TypeORM corpus. TypeORM was not rerun.
 
-Raw output: `~/.local/share/simple-lsp-ab/official-2026-11-27b/` (`hono.log`,
+Raw output: `~/.local/share/codeveloce-ab/official-2026-11-27b/` (`hono.log`,
 `hono-mcp-rerun.log`, `hono/sessions`, `hono/logs`).

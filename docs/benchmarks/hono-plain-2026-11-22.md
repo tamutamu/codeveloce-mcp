@@ -2,7 +2,7 @@
 
 Codex CLI 0.171.0, model `gpt-6-luna`, reasoning effort `max`, Hono at `75ff8e3`.
 Each task ran 3 laps × 2 arms. The only difference between the arms is whether
-simple-lsp is registered (`--result-format readable`, default `--prewarm`).
+codeveloce is registered (`--result-format readable`, default `--prewarm`).
 Prompts are ordinary Japanese developer requests with no tool names
 (`docs/benchmarks/hono_tasks.py`, `_PLAIN`). Numbers are medians over 3 laps.
 Raw output (`session-hono-plain-v3/`) was deleted on 27 November 2026; the numbers below are the record.
@@ -12,7 +12,7 @@ Raw output (`session-hono-plain-v3/`) was deleted on 27 November 2026; the numbe
 - List answers (callers, implementers, references) are graded against
   `docs/benchmarks/hono_oracle.py`, which builds the answer from the TypeScript
   compiler API over `tsconfig.spec.json`. Earlier Hono runs built the expected
-  answer from simple-lsp's own output; that answer key failed baseline answers
+  answer from codeveloce's own output; that answer key failed baseline answers
   for qualified-vs-unqualified names, test references and a class expression.
   It is no longer used. Unqualified and qualified method names both pass when
   the short name is unique.

@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tamutamu/simple-lsp-mcp/internal/language"
+	"github.com/tamutamu/codeveloce-mcp/internal/language"
 )
 
 const (
@@ -24,11 +24,14 @@ const (
 // search over the whole project after every rename. For Go, an unedited line in
 // a file gopls loaded is another declaration sharing the name, so it is only
 // counted: listing every same-named method call buries the skipped files.
-func (e *Engine) renameLeftovers(ctx context.Context, p language.Profile, root, name string, files []fileEditPreview) (map[string]any, bool) {
+func (e *Engine) renameLeftovers(ctx context.Context, p language.Profile, root, name string, files []fileEditPreview, extra map[string]int) (map[string]any, bool) {
 	if name == "" {
 		return nil, false
 	}
 	renamed := map[string]int{}
+	for key, n := range extra {
+		renamed[key] += n
+	}
 	for _, file := range files {
 		for _, edit := range file.Edits {
 			renamed[renameLineKey(file.Path, edit.Range.Start.Line)]++

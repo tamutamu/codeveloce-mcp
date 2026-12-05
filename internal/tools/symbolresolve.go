@@ -11,12 +11,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tamutamu/simple-lsp-mcp/internal/core"
-	"github.com/tamutamu/simple-lsp-mcp/internal/document"
-	"github.com/tamutamu/simple-lsp-mcp/internal/language"
-	"github.com/tamutamu/simple-lsp-mcp/internal/lsp/protocol"
-	"github.com/tamutamu/simple-lsp-mcp/internal/lsp/session"
-	"github.com/tamutamu/simple-lsp-mcp/internal/normalize"
+	"github.com/tamutamu/codeveloce-mcp/internal/core"
+	"github.com/tamutamu/codeveloce-mcp/internal/document"
+	"github.com/tamutamu/codeveloce-mcp/internal/language"
+	"github.com/tamutamu/codeveloce-mcp/internal/lsp/protocol"
+	"github.com/tamutamu/codeveloce-mcp/internal/lsp/session"
+	"github.com/tamutamu/codeveloce-mcp/internal/normalize"
 )
 
 // maxProbeFiles prevents unbounded LSP fan-out. Searches exceeding it fail

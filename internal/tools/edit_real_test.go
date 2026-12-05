@@ -9,13 +9,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tamutamu/simple-lsp-mcp/internal/config"
-	"github.com/tamutamu/simple-lsp-mcp/internal/core"
-	"github.com/tamutamu/simple-lsp-mcp/internal/workspace"
+	"github.com/tamutamu/codeveloce-mcp/internal/config"
+	"github.com/tamutamu/codeveloce-mcp/internal/core"
+	"github.com/tamutamu/codeveloce-mcp/internal/workspace"
 )
 
 func TestRealSemanticRenameAcrossLanguages(t *testing.T) {
-	if os.Getenv("SIMPLE_LSP_REAL_LSP") != "1" {
+	if os.Getenv("CODEVELOCE_REAL_LSP") != "1" {
 		t.Skip("requires full real-LSP environment")
 	}
 	cases := []struct {
@@ -54,7 +54,7 @@ func TestRealSemanticRenameAcrossLanguages(t *testing.T) {
 			}
 			server := config.Server{Command: tc.binary, Args: tc.args, Directory: "."}
 			if tc.name == "typescript" {
-				if path := os.Getenv("SIMPLE_LSP_TSSERVER_PATH"); path != "" {
+				if path := os.Getenv("CODEVELOCE_TSSERVER_PATH"); path != "" {
 					server.InitializationOptions = map[string]any{"tsserver": map[string]any{"path": path}}
 				}
 			}
@@ -158,7 +158,7 @@ func TestRealSemanticRenameAcrossLanguages(t *testing.T) {
 			}
 		}
 		server := config.Server{Command: "typescript-language-server", Args: []string{"--stdio"}, Directory: "."}
-		if path := os.Getenv("SIMPLE_LSP_TSSERVER_PATH"); path != "" {
+		if path := os.Getenv("CODEVELOCE_TSSERVER_PATH"); path != "" {
 			server.InitializationOptions = map[string]any{"tsserver": map[string]any{"path": path}}
 		}
 		ws, err := workspace.Open(root)

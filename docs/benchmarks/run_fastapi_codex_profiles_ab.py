@@ -9,7 +9,7 @@ TASKS=json.loads((BASE/"docs/benchmarks/fastapi-template-tasks.json").read_text(
 GRADER=BASE/"docs/benchmarks/fastapi-template-grader.py"
 SHA="b1125d8839482cb7bbae603ddc6d0081bf87532e"
 POLICY="""# Matched task A/B: same instructions for both arms
-Perform the requested source edit, and keep scope minimal. When Simple LSP MCP
+Perform the requested source edit, and keep scope minimal. When Codeveloce MCP
 is connected, BEFORE changing code you must obtain relevant real source with
 inspect_symbol(view="edit"). For search use path=backend/app/api/routes/items.py
 symbol_path=read_items. For paging use one inspect_symbol request with targets
@@ -71,14 +71,14 @@ def evaluate(o,case,mode,rep):
     if mode in ("coding","full"):
         bins=os.pathsep.join([str(o.node.parent),str(o.lsp_bin),
                               os.environ.get("PATH", "/usr/bin:/bin")])
-        cmd+=["-c",'mcp_servers.simple-lsp.command="'+str(o.mcp)+'"',
-              "-c",'mcp_servers.simple-lsp.args=["--workspace","'+str(work)+'"]',
-              "-c",'mcp_servers.simple-lsp.env.PATH="'+bins+'"']
+        cmd+=["-c",'mcp_servers.codeveloce.command="'+str(o.mcp)+'"',
+              "-c",'mcp_servers.codeveloce.args=["--workspace","'+str(work)+'"]',
+              "-c",'mcp_servers.codeveloce.env.PATH="'+bins+'"']
         if o.tsserver:
-            cmd+=["-c",'mcp_servers.simple-lsp.env.SIMPLE_LSP_TSSERVER_PATH="'+o.tsserver+'"']
+            cmd+=["-c",'mcp_servers.codeveloce.env.CODEVELOCE_TSSERVER_PATH="'+o.tsserver+'"']
     if mode in ("coding","full"):
         # Explicit opt-in. The default public 19-tool profile stays unchanged.
-        cmd += ["-c", 'mcp_servers.simple-lsp.args=["--workspace","'+str(work)+'","--tool-profile","'+mode+'"]']
+        cmd += ["-c", 'mcp_servers.codeveloce.args=["--workspace","'+str(work)+'","--tool-profile","'+mode+'"]']
     cmd.append(TASKS[case]+" "+SUFFIX)
     env=os.environ.copy()
     env["PATH"]=os.pathsep.join([str(o.node.parent),str(o.lsp_bin),env.get("PATH","")])
@@ -102,7 +102,7 @@ def evaluate(o,case,mode,rep):
     finished=[e for e in events if e.get("type")=="turn.completed"]
     bad=any(e.get("type")=="turn.failed" for e in events)
     items=[e["item"] for e in events if e.get("type")=="item.completed" and isinstance(e.get("item"),dict)]
-    mcp=[i for i in items if i.get("type")=="mcp_tool_call" and i.get("server")=="simple-lsp"]
+    mcp=[i for i in items if i.get("type")=="mcp_tool_call" and i.get("server")=="codeveloce"]
     mcpok=[i for i in mcp if i.get("status") == "completed" and not i.get("error") and not (i.get("result") or {}).get("structured_content",{}).get("error")]
     use=finished[-1].get("usage",{}) if finished else {}
     row=dict(case=case,mode=mode,repeat=rep,seconds=elapsed,exitcode=exitcode,

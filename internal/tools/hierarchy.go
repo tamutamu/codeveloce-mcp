@@ -8,12 +8,12 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/tamutamu/simple-lsp-mcp/internal/core"
-	"github.com/tamutamu/simple-lsp-mcp/internal/language"
-	"github.com/tamutamu/simple-lsp-mcp/internal/lsp/protocol"
-	"github.com/tamutamu/simple-lsp-mcp/internal/lsp/session"
-	"github.com/tamutamu/simple-lsp-mcp/internal/normalize"
-	"github.com/tamutamu/simple-lsp-mcp/internal/symbol"
+	"github.com/tamutamu/codeveloce-mcp/internal/core"
+	"github.com/tamutamu/codeveloce-mcp/internal/language"
+	"github.com/tamutamu/codeveloce-mcp/internal/lsp/protocol"
+	"github.com/tamutamu/codeveloce-mcp/internal/lsp/session"
+	"github.com/tamutamu/codeveloce-mcp/internal/normalize"
+	"github.com/tamutamu/codeveloce-mcp/internal/symbol"
 )
 
 func (e *Engine) callHierarchy(ctx context.Context, name string, p language.Profile, s *session.Session, raw json.RawMessage, in map[string]any) (map[string]any, error) {

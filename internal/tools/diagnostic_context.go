@@ -3,7 +3,7 @@ package tools
 import (
 	"context"
 
-	"github.com/tamutamu/simple-lsp-mcp/internal/core"
+	"github.com/tamutamu/codeveloce-mcp/internal/core"
 )
 
 // populateDiagnosticSources attaches current code to an LSP diagnostic's

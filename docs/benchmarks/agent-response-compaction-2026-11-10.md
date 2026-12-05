@@ -1,4 +1,4 @@
-# simple-lsp：エージェント応答の再検証・最適化（2026-11-10）
+# codeveloce：エージェント応答の再検証・最適化（2026-11-10）
 
 ## 判断
 
@@ -83,7 +83,7 @@ FastAPIの`GET /api/v1/items/summary`追加では、CodexはLSP MCPを呼ばず�
 - `go test -race ./internal/tools ./internal/mcpserver`：合格
 - `go vet ./...`：合格
 - `git diff --check`：合格
-- mise実行ファイル`/home/tamutamu/.local/share/mise/installs/go/1.26.4/bin/simple-lsp-mcp`に反映済み。更新前バイナリは同じ場所に`simple-lsp-mcp.backup-20261110-pre-agent-response`として保管。
+- mise実行ファイル`/home/tamutamu/.local/share/mise/installs/go/1.26.4/bin/codeveloce-mcp`に反映済み。更新前バイナリは同じ場所に`codeveloce-mcp.backup-20261110-pre-agent-response`として保管。
 - **インストール済み実行ファイル**を使って、独立した3つのGoリポジトリで13ファイル51編集のリネーム結果を再確認。既定`readable`応答891 B、明示`full`と互換`text`は各5,793 B。適用対象のファイル・編集件数は一致。
 - **インストール済み実行ファイル**で、同一関数12回参照の合計13参照をすべて返し、関数本体の重複を12回から1回に削減したことを再確認（4,071→1,706 B）。
 - インストール後の検証記録：`.scratch/rename-response-installed-eval-20261110/summary.json`、`.scratch/readable-dedupe-installed-20261110/metrics.json`。

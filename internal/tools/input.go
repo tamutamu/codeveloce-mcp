@@ -3,7 +3,7 @@ package tools
 import (
 	"encoding/json"
 
-	"github.com/tamutamu/simple-lsp-mcp/internal/core"
+	"github.com/tamutamu/codeveloce-mcp/internal/core"
 )
 
 func targetOf(in map[string]any) core.Target {

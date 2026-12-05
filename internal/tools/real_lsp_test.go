@@ -9,13 +9,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tamutamu/simple-lsp-mcp/internal/config"
-	"github.com/tamutamu/simple-lsp-mcp/internal/core"
-	"github.com/tamutamu/simple-lsp-mcp/internal/workspace"
+	"github.com/tamutamu/codeveloce-mcp/internal/config"
+	"github.com/tamutamu/codeveloce-mcp/internal/core"
+	"github.com/tamutamu/codeveloce-mcp/internal/workspace"
 )
 
 func TestRealGoMonorepoSearchesEveryServer(t *testing.T) {
-	if os.Getenv("SIMPLE_LSP_REAL_LSP") != "1" && os.Getenv("SIMPLE_LSP_REAL_LSP") != "go" {
+	if os.Getenv("CODEVELOCE_REAL_LSP") != "1" && os.Getenv("CODEVELOCE_REAL_LSP") != "go" {
 		t.Skip("requires real gopls")
 	}
 	if _, err := exec.LookPath("gopls"); err != nil {
@@ -79,8 +79,8 @@ func TestRealGoMonorepoSearchesEveryServer(t *testing.T) {
 // rename preview. Every fixture declares Add in one file and calls it from
 // another, so a server that answers only for open files fails.
 func TestRealLanguageServers(t *testing.T) {
-	if os.Getenv("SIMPLE_LSP_REAL_LSP") == "" {
-		t.Skip("set SIMPLE_LSP_REAL_LSP=1 (all) or go (Go only)")
+	if os.Getenv("CODEVELOCE_REAL_LSP") == "" {
+		t.Skip("set CODEVELOCE_REAL_LSP=1 (all) or go (Go only)")
 	}
 	cases := []struct {
 		name, language, profile, binary string
@@ -105,7 +105,7 @@ func TestRealLanguageServers(t *testing.T) {
 		}, "add.py", "use.py", "Twice"},
 	}
 	for _, tc := range cases {
-		if os.Getenv("SIMPLE_LSP_REAL_LSP") == "go" && tc.name != "go" {
+		if os.Getenv("CODEVELOCE_REAL_LSP") == "go" && tc.name != "go" {
 			continue
 		}
 		t.Run(tc.name, func(t *testing.T) {
@@ -123,8 +123,8 @@ func TestRealLanguageServers(t *testing.T) {
 				t.Fatal(err)
 			}
 			server := config.Server{Command: tc.binary, Args: tc.args, Directory: "."}
-			if tc.name == "typescript" && os.Getenv("SIMPLE_LSP_TSSERVER_PATH") != "" {
-				server.InitializationOptions = map[string]any{"tsserver": map[string]any{"path": os.Getenv("SIMPLE_LSP_TSSERVER_PATH")}}
+			if tc.name == "typescript" && os.Getenv("CODEVELOCE_TSSERVER_PATH") != "" {
+				server.InitializationOptions = map[string]any{"tsserver": map[string]any{"path": os.Getenv("CODEVELOCE_TSSERVER_PATH")}}
 			}
 			engine := New(ws, config.Runtime{Workspace: root, RequestTimeout: 30 * time.Second, MaxResults: 100,
 				Servers: map[string][]config.Server{tc.profile: {server}}})

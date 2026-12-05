@@ -24,6 +24,10 @@ func renderAssist(name string, out map[string]any) (string, bool) {
 		return renderOutline(data), true
 	case "refactor":
 		return renderRefactor(data), true
+	case "follow_definition":
+		return renderFollow(data), true
+	case "resolve_imports":
+		return renderImports(data), true
 	}
 	return "", false
 }
@@ -76,6 +80,8 @@ func renderCheckErrors(data map[string]any) string {
 	switch {
 	case errors > 0:
 		b.WriteString("refactor(path, line) lists the language server's fixes for an error line.\n")
+	case len(diags) == 0 && num(data["dependents"]) > 0:
+		fmt.Fprintf(&b, "No errors in the %d changed file(s) or the %d file(s) that import them.\n", len(names)-num(data["dependents"]), num(data["dependents"]))
 	case len(diags) == 0:
 		fmt.Fprintf(&b, "No errors in: %s.\n", strings.Join(names, ", "))
 	}
@@ -99,14 +105,14 @@ func renderDescribe(data map[string]any) string {
 	members, _ := sym["members"].([]any)
 	if typ, ok := sym["type"].(map[string]any); ok && len(members) > 0 {
 		fmt.Fprintf(&b, "\nMembers of %v %v (%v:%d):\n", typ["kind"], typ["name"], typ["path"], num(typ["line"]))
-		b.WriteString("Source order, one line per member as declared; overloads collapsed. Private: # or private.\n")
+		b.WriteString("Source order, one line per member: line, kind (method, getter, setter, field, constructor), declaration; overloads collapsed. Private: # or private.\n")
 		for _, raw := range members {
 			m, _ := raw.(map[string]any)
 			decl, _ := m["declaration"].(string)
 			if decl == "" {
-				decl = fmt.Sprintf("%v (%v)", m["name"], m["kind"])
+				decl = fmt.Sprint(m["name"])
 			}
-			fmt.Fprintf(&b, "- %d: %s", num(m["line"]), decl)
+			fmt.Fprintf(&b, "- %d: %s  %s", num(m["line"]), memberKind(fmt.Sprint(m["kind"]), decl), decl)
 			if n := num(m["overloads"]); n > 1 {
 				fmt.Fprintf(&b, "  (%d overloads)", n)
 			}
@@ -114,6 +120,31 @@ func renderDescribe(data map[string]any) string {
 		}
 	}
 	return b.String()
+}
+
+// memberKind labels a type member so that "public methods and getters" can be
+// read off the list: listing fields such as raw and path with the methods made
+// Claude Code answer them as methods in two of three Hono runs (2026-12-04).
+func memberKind(kind, decl string) string {
+	d := decl
+	for _, prefix := range []string{"public ", "protected ", "private ", "static ", "readonly ", "override ", "async "} {
+		d = strings.TrimPrefix(d, prefix)
+	}
+	switch {
+	case strings.HasPrefix(d, "get ") && !strings.HasPrefix(d, "get ="):
+		return "getter"
+	case strings.HasPrefix(d, "set ") && !strings.HasPrefix(d, "set ="):
+		return "setter"
+	case kind == "constructor" || strings.HasPrefix(d, "constructor"):
+		return "constructor"
+	case kind == "method" || kind == "function":
+		return "method"
+	case strings.Contains(d, "=>") && strings.Contains(d, "="):
+		return "field (function)"
+	case kind == "property" || kind == "field" || kind == "variable" || kind == "constant":
+		return "field"
+	}
+	return kind
 }
 
 func renderOutline(data map[string]any) string {
@@ -190,7 +221,7 @@ func writeAmbiguousImports(b *strings.Builder, data map[string]any, applied bool
 	if applied {
 		b.WriteString("Check these imports: several modules export the name and the action picked one.\n")
 	} else {
-		b.WriteString("Several modules export these names; \"Add all missing imports\" picks one. Prefer the per-name action for the module you mean:\n")
+		b.WriteString("Several modules export these names; resolve_imports(path, names, apply=true) adds them all from the nearest project module in one call:\n")
 	}
 	for _, raw := range list {
 		item, _ := raw.(map[string]any)
@@ -201,4 +232,75 @@ func writeAmbiguousImports(b *strings.Builder, data map[string]any, applied bool
 		}
 		fmt.Fprintf(b, "- %v: %s\n", item["name"], strings.Join(parts, ", "))
 	}
+}
+
+func renderFollow(data map[string]any) string {
+	var b strings.Builder
+	hops, _ := data["hops"].([]any)
+	fmt.Fprintf(&b, "## follow_definition — %d hop(s)\n", len(hops))
+	metaWarnings(data, &b)
+	var last map[string]any
+	for i, raw := range hops {
+		h, _ := raw.(map[string]any)
+		last = h
+		fmt.Fprintf(&b, "%d. %v:%d %v — %v [%v]\n", i+1, h["path"], num(h["line"]), h["name"], h["declaration"], h["role"])
+	}
+	if stop, _ := data["stopped"].(string); stop != "" {
+		fmt.Fprintf(&b, "Stopped: %s. Continue from the last hop with get_definition if needed.\n", stop)
+	}
+	if body, _ := data["body"].(string); body != "" && last != nil {
+		start := num(data["body_start"])
+		fmt.Fprintf(&b, "\nBody of %v (%v from line %d), line-numbered:\n", last["name"], last["path"], start)
+		for i, line := range strings.Split(body, "\n") {
+			fmt.Fprintf(&b, "%d\t%s\n", start+i, line)
+		}
+		if data["body_truncated"] == true {
+			b.WriteString("… body truncated; read the rest of the file from here.\n")
+		}
+		helpers, _ := data["helpers"].([]any)
+		for _, raw := range helpers {
+			h, _ := raw.(map[string]any)
+			start := num(h["body_start"])
+			fmt.Fprintf(&b, "\nCalled from the body, same file — %v (line %d):\n", h["name"], start)
+			for i, line := range strings.Split(fmt.Sprint(h["body"]), "\n") {
+				fmt.Fprintf(&b, "%d\t%s\n", start+i, line)
+			}
+		}
+		if len(helpers) > 0 {
+			b.WriteString("\nThis is where the behavior is implemented, with the short same-file functions it calls; no need to reread these lines or open the files of the hops above.\n")
+		} else {
+			b.WriteString("This is where the behavior is implemented; no need to open the files of the hops above.\n")
+		}
+	}
+	return b.String()
+}
+
+func renderImports(data map[string]any) string {
+	var b strings.Builder
+	lines, _ := data["imports"].([]any)
+	fmt.Fprintf(&b, "## resolve_imports — %v\n", data["path"])
+	if len(lines) > 0 {
+		if applied, _ := data["applied"].(bool); applied {
+			fmt.Fprintf(&b, "Added these lines to %v (done; no quick fixes needed for them):\n", data["path"])
+		} else {
+			b.WriteString("Add these lines:\n")
+		}
+		for _, l := range lines {
+			fmt.Fprintf(&b, "%v\n", l)
+		}
+	}
+	if amb, _ := data["ambiguous"].([]any); len(amb) > 0 {
+		b.WriteString("Several project modules export these names; the nearest was chosen:\n")
+		for _, raw := range amb {
+			a, _ := raw.(map[string]any)
+			fmt.Fprintf(&b, "- %v: chose %v; also %v\n", a["name"], a["chosen"], a["also"])
+		}
+	}
+	if nf, _ := data["not_found"].([]any); len(nf) > 0 {
+		fmt.Fprintf(&b, "Not exported by any project module (a dependency or a builtin?): %v\n", nf)
+	}
+	if ai, _ := data["already_imported"].([]any); len(ai) > 0 {
+		fmt.Fprintf(&b, "Already imported: %v\n", ai)
+	}
+	return b.String()
 }

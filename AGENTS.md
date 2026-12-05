@@ -16,9 +16,9 @@ Uses a single-context layout. See `docs/agents/domain.md`.
 
 **When debugging, use LSP to narrow evidence, not just for renames.** Establish a failing test or compiler error first. Then use `get_definition` for the resolved declaration, `find_references` or `get_incoming_calls` for impact and callers, and `find_implementations` for interface implementers including embedding. The LSP does not infer business expectations; tests remain the oracle. See `.agents/skills/diagnosing-bugs/SKILL.md` for the diagnosis workflow.
 
-Use `simple-lsp` for semantic questions where text matching is insufficient: exact definitions, references, callers, implementations and rename. Use `rg` for literal strings. **Do not invoke an LSP tool merely to meet a usage quota.** When the user already named the file/function, start with that exact target rather than a repository-wide `rg`; a broad search is justified only when the location is unknown.
+Use `codeveloce` for semantic questions where text matching is insufficient: exact definitions, references, callers, implementations and rename. Use `rg` for literal strings. **Do not invoke an LSP tool merely to meet a usage quota.** When the user already named the file/function, start with that exact target rather than a repository-wide `rg`; a broad search is justified only when the location is unknown.
 
-The MCP exposes ten tools: `search_symbols`, `get_definition`, `find_references`, `get_incoming_calls`, `find_implementations`, `rename_symbol`, `describe_symbol`, `file_outline`, `check_errors`, `refactor`.
+The MCP exposes twelve tools: `search_symbols`, `get_definition`, `find_references`, `get_incoming_calls`, `find_implementations`, `rename_symbol`, `describe_symbol`, `file_outline`, `check_errors`, `refactor`, `follow_definition`, `resolve_imports`.
 
 - Find the file declaring an exact identifier: `search_symbols(query=...)`. It searches every configured project language. `include_source=true` returns the body only when exactly one declaration matches.
 - Resolve what a call runs: `get_definition(path, name)`. `line` is optional; if it is missing or wrong, the declaration line of `name` in that file is used.

@@ -1,7 +1,7 @@
-# 引継ぎ資料: 一般開発向け simple-lsp MCP（Hono / Codex 評価）
+# 引継ぎ資料: 一般開発向け codeveloce MCP（Hono / Codex 評価）
 
 作成日: 2026-11-22  
-対象リポジトリ: `simple-lsp`（モジュール名 `github.com/tamutamu/simple-lsp-mcp`）  
+対象リポジトリ: `codeveloce`（モジュール名 `github.com/tamutamu/codeveloce-mcp`）  
 関連会話トランスクリプト: `.cursor/projects/.../agent-transcripts/e2aaa022-cf10-403d-b766-fc4f7fc600f0/e2aaa022-cf10-403d-b766-fc4f7fc600f0.jsonl`
 
 ---
@@ -18,7 +18,7 @@
 - TypeScript（Hono のように `tsconfig.build` がテストを除外する構成）でも **`find_references` にテスト参照を含める**
 - 変更範囲は **MCP の案内（serverInstructions・ツール説明・readable 応答）と実装** に限定（ベンチ用スクリプト追加は評価用）
 
-ユーザーは **`cd ~/bench/hono && codex`** で体感検証している。MCP 設定は `~/bench/hono` 側の Codex 用設定ファイルに simple-lsp を登録済み。
+ユーザーは **`cd ~/bench/hono && codex`** で体感検証している。MCP 設定は `~/bench/hono` 側の Codex 用設定ファイルに codeveloce を登録済み。
 
 ---
 
@@ -97,14 +97,14 @@ Rename: rename_symbol first, not rg or sed. Who calls it: get_incoming_calls. Ev
 - 計測: MCP **63.9s / 95k tokens** vs baseline **30.1s / 72k**
 
 トレース:  
-`~/.local/share/simple-lsp-ab/session-hono-plain-refs2/logs/lap1-plain-refs-mcp/trace.jsonl`
+`~/.local/share/codeveloce-ab/session-hono-plain-refs2/logs/lap1-plain-refs-mcp/trace.jsonl`
 
 ### 修正後（session-hono-plain-refs3）
 
 ```bash
-go build -o /tmp/simple-lsp-mcp ./cmd/simple-lsp-mcp/
-COMPARE_CORPUS=hono COMPARE_MCP=/tmp/simple-lsp-mcp \
-  SESSION_OUTPUT=~/.local/share/simple-lsp-ab/session-hono-plain-refs3 \
+go build -o /tmp/codeveloce-mcp ./cmd/codeveloce-mcp/
+COMPARE_CORPUS=hono COMPARE_MCP=/tmp/codeveloce-mcp \
+  SESSION_OUTPUT=~/.local/share/codeveloce-ab/session-hono-plain-refs3 \
   python3 docs/benchmarks/compare_session.py --tasks hono-plain-refs --laps 1
 ```
 
@@ -114,12 +114,12 @@ COMPARE_CORPUS=hono COMPARE_MCP=/tmp/simple-lsp-mcp \
 | mcp | 28 | ~54k | 1 | find_references |
 
 CSV:  
-`~/.local/share/simple-lsp-ab/session-hono-plain-refs3/sessions/lap1-tasks-{baseline,mcp}.csv`
+`~/.local/share/codeveloce-ab/session-hono-plain-refs3/sessions/lap1-tasks-{baseline,mcp}.csv`
 
 ユーザー向けバイナリ更新（実施済み）:
 
 ```bash
-cp /tmp/simple-lsp-mcp ~/bench/bin/simple-lsp-mcp
+cp /tmp/codeveloce-mcp ~/bench/bin/codeveloce-mcp
 # Codex 再起動で反映
 ```
 
@@ -128,7 +128,7 @@ cp /tmp/simple-lsp-mcp ~/bench/bin/simple-lsp-mcp
 ## 5. Hono plain プロンプト A/B（代表値・要再集計なら `compare_session.py --summary`）
 
 コーパス: `COMPARE_CORPUS=hono`  
-出力ルート: `~/.local/share/simple-lsp-ab/session-hono-plain*`  
+出力ルート: `~/.local/share/codeveloce-ab/session-hono-plain*`  
 
 | グループ | MCP 代表 | baseline 代表 | 備考 |
 | --- | --- | --- | --- |
@@ -146,18 +146,18 @@ cp /tmp/simple-lsp-mcp ~/bench/bin/simple-lsp-mcp
 ## 6. ローカル開発・検証コマンド
 
 ```bash
-cd /home/tamutamu/Workspace/Repository/tamutamu/simple-lsp
+cd /home/tamutamu/Workspace/Repository/tamutamu/codeveloce
 
 # テスト（LSP 統合含む・時間かかる）
 go test ./internal/mcpserver/... ./internal/tools/... -count=1
 
 # ビルド
-go build -o ~/bench/bin/simple-lsp-mcp ./cmd/simple-lsp-mcp/
+go build -o ~/bench/bin/codeveloce-mcp ./cmd/codeveloce-mcp/
 
 # Hono 単タスク A/B
 export COMPARE_CORPUS=hono
-export COMPARE_MCP=$HOME/bench/bin/simple-lsp-mcp
-export SESSION_OUTPUT=$HOME/.local/share/simple-lsp-ab/session-$(date +%Y%m%d-%H%M)
+export COMPARE_MCP=$HOME/bench/bin/codeveloce-mcp
+export SESSION_OUTPUT=$HOME/.local/share/codeveloce-ab/session-$(date +%Y%m%d-%H%M)
 python3 docs/benchmarks/compare_session.py --tasks hono-plain-callers --laps 1
 # グループ名でまとめて: hono_tasks.GROUPS のキー（plain-callers 等）は
 # compare_session ではタスク ID のカンマ区切りか、スクリプトの GROUPS 既定を確認すること
@@ -188,7 +188,7 @@ python3 docs/benchmarks/compare_session.py --tasks hono-plain-callers --laps 1
 1. **変更の整理とコミット**
    - プロダクションコード（`internal/`, `cmd/`, `server.json`, プラグイン JSON, README/AGENTS 等）と `docs/benchmarks/*` を分けるか、まとめて 1 PR にするか判断
 2. **plain 全グループの 1〜2 lap 再実行**（refs 修正後の全体サマリ）
-3. **mise / グローバル `simple-lsp-mcp` への反映**（ユーザー環境が `~/bench/bin` 以外を参照している場合）
+3. **mise / グローバル `codeveloce-mcp` への反映**（ユーザー環境が `~/bench/bin` 以外を参照している場合）
 4. **origin/main との 79 コミット差**: マージ・リベース方針はユーザー確認
 5. **拡張コーパス**: TypeORM session (`session-ts18`) 等は別ゴール；本引継ぎの主眼は Hono + 一般開発
 
@@ -208,13 +208,13 @@ python3 docs/benchmarks/compare_session.py --tasks hono-plain-callers --laps 1
 
 `search_symbols`, `get_definition`, `find_references`, `get_incoming_calls`, `find_implementations`, `rename_symbol`
 
-削除・統合済みの高レベルツール（impact 等）は **作業ツリーでは削除方向**。後続は古いドキュメントやスクラッチ Issue（`.scratch/simple-lsp-mcp/` 削除済みのものあり）に惑わされないこと。
+削除・統合済みの高レベルツール（impact 等）は **作業ツリーでは削除方向**。後続は古いドキュメントやスクラッチ Issue（`.scratch/codeveloce-mcp/` 削除済みのものあり）に惑わされないこと。
 
 ---
 
 ## 11. 連絡用コンテキスト（ユーザー心理）
 
-- 「圧倒的に早いのにモデルが simple-lsp を選ばない」→ **serverInstructions の先頭 247 文字**が主因として対処済み
+- 「圧倒的に早いのにモデルが codeveloce を選ばない」→ **serverInstructions の先頭 247 文字**が主因として対処済み
 - 「テストも対象にしたい」→ TS warm で対応；**正確性は LSP 側 OK**、遅さは **readable の文言＋二重呼び出し**が原因だった
 - 「対照実験そのもの」より **実開発での有益性**を重視；ベンチは手段
 
@@ -223,7 +223,7 @@ python3 docs/benchmarks/compare_session.py --tasks hono-plain-callers --laps 1
 ## 12. クイックチェックリスト（引継ぎ受け入れ）
 
 - [ ] `go test ./internal/mcpserver/... ./internal/tools/...` が通る
-- [ ] `~/bench/bin/simple-lsp-mcp` が最新ビルドか
+- [ ] `~/bench/bin/codeveloce-mcp` が最新ビルドか
 - [ ] `hono-plain-refs` で mcp_calls=1 を確認
 - [ ] `git status` でコミット範囲を把握
 - [ ] ユーザーがコミット/PR を望むか確認してから git 操作

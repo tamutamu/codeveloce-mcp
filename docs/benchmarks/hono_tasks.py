@@ -182,6 +182,18 @@ describe('plus in query values', () => {
 })
 """
 
+DECODE_HIDDEN_TEST = """import { Hono } from '../hono'
+
+describe('partly malformed percent-encoding in a path parameter', () => {
+  it('decodes the valid multi-byte sequences and keeps the invalid one', async () => {
+    const app = new Hono()
+    app.get('/posts/:title', (c) => c.text(c.req.param('title')))
+    const res = await app.request('/posts/%E3%81%82%ZZ')
+    expect(await res.text()).toBe('\u3042%ZZ')
+  })
+})
+"""
+
 
 SESSION_GUARD = """export const sessionGuard = (options: { cookie: string; secret: string; header?: string }): MiddlewareHandler => {
   return async (c, next) => {
@@ -445,6 +457,18 @@ TASKS = {
         "frozen": ["src/utils/url.test.ts", "src/request.test.ts"],
         "mutate": ("src/utils/url.ts", "value = value.replace(/\\+/g, ' ')", "value = value.replace(/\\+/, ' ')"),
     },
+    # Bug two definitions below a common name (c.req.param -> HonoRequest
+    # #getDecodedParam -> tryDecodeURIComponent -> tryDecode): rg on the name
+    # returns 170+ hits, the definitions lead straight to it.
+    "hono-symptom-decode": {
+        "kind": "test",
+        "prompt": "",
+        "checks": [VP + ["src/utils/url.test.ts", "src/request.test.ts", "src/utils/url.decode-hidden.test.ts"]],
+        "hidden_test": ("src/utils/url.decode-hidden.test.ts", DECODE_HIDDEN_TEST),
+        "frozen": ["src/utils/url.test.ts", "src/request.test.ts"],
+        "mutate": ("src/utils/url.ts", "return str.replace(/(?:%[0-9A-Fa-f]{2})+/g, (match) => {",
+                   "return str.replace(/%[0-9A-Fa-f]{2}/g, (match) => {"),
+    },
     # Type members without naming the class or its file (describe_symbol).
     "hono-describe-req": {
         "kind": "answer",
@@ -580,6 +604,13 @@ _PLAIN.update({
         "Hono アプリで /search?q=a+b+c にアクセスして c.req.query('q') を読むと 'a b+c' になります。"
         "'a b c' になるはずです。原因を見つけて直してください。テストは変更しないでください。",
     ),
+    "hono-plain-decode": (
+        "hono-symptom-decode",
+        "Hono アプリで app.get('/posts/:title', ...) のルートに /posts/%E3%81%82%ZZ でアクセスし、"
+        "c.req.param('title') を読むと '%E3%81%82%ZZ' のままになります。"
+        "デコードできない %ZZ はそのまま残し、正しい部分はデコードして 'あ%ZZ' になるはずです。"
+        "原因を見つけて直してください。テストは変更しないでください。",
+    ),
 })
 for _plain_id, (_base_id, _prompt) in _PLAIN.items():
     TASKS[_plain_id] = {**TASKS[_base_id], "prompt": _prompt, "oracle_as": _base_id}
@@ -601,6 +632,7 @@ TASK_FILES = {
                                "src/router/reg-exp-router/router.ts", "src/router/linear-router/router.ts"],
     "hono-iface-size": ["src/router.ts"] + [path for path, *_ in EXTRA_BOARDS],
     "hono-symptom-plus": ["src/utils/url.ts"],
+    "hono-symptom-decode": ["src/utils/url.ts"],
     "hono-describe-req": ["src/hono-base.ts", "src/request.ts"],
     "hono-outline-hono": ["src/hono-base.ts"],
     "hono-imports-guard": ["src/middleware/session-guard/index.ts"],
@@ -624,6 +656,7 @@ GROUPS = {
     "plain-contract": ["hono-plain-contract"],
     "plain-iface": ["hono-plain-iface"],
     "plain-symptom": ["hono-plain-symptom"],
+    "plain-decode": ["hono-plain-decode"],
     "plain-describe": ["hono-plain-describe"],
     "plain-outline": ["hono-plain-outline"],
     "plain-imports": ["hono-plain-imports"],
@@ -671,7 +704,7 @@ def make_workspace(dest: Path) -> None:
 
 
 # Expected answers come from the TypeScript compiler (hono_oracle.py), never
-# from simple-lsp itself: an MCP-derived answer key failed baselines for
+# from codeveloce itself: an MCP-derived answer key failed baselines for
 # listing test references, a class expression, or unqualified method names.
 ORACLE_QUESTIONS = {
     "hono-router-count": ("impls", "src/router.ts", "Router"),
@@ -788,6 +821,9 @@ def oracle_fix(task_id: str, work: Path) -> None:
             "import type { MiddlewareHandler } from '../../types'\n"
             "import { timingSafeEqual } from '../../utils/buffer'\n"
             "import { encodeBase64 } from '../../utils/encode'\n\n" + t))
+    elif base == "hono-symptom-decode":
+        rel, before, after = TASKS[base]["mutate"]
+        _edit(work, rel, lambda t: t.replace(after, before, 1))
     elif base == "hono-symptom-plus":
         _edit(work, "src/utils/url.ts", lambda t: t.replace(
             "value = value.replace(/\\+/, ' ')", "value = value.replace(/\\+/g, ' ')"))

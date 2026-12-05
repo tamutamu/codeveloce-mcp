@@ -2,7 +2,7 @@
 
 > **Version note (2026-11-22):** The current public catalog has six tools: `search_symbols`, `get_definition`, `find_references`, `get_incoming_calls`, `find_implementations`, `rename_symbol`. These tools were later removed from it: `get_document_symbols`, `list_workspace_symbols`, `get_hover`, `get_diagnostics`, `get_type_definition`, `get_declaration`, `get_outgoing_calls`, `get_supertypes`, `get_subtypes`, `get_code_actions`, `apply_code_action`, `format_document`, `inspect_symbol`, `preview_rename`, along with the `relation_view` / `source_limit` / `max_lines` options and `symbol_id` inputs. Rows and sections that mention them describe the older architecture.
 
-2026-10-25。**設計の起点はLSPの機能ではなく、エージェントの行動と意思決定。** 必要な情報が通常の `rg`、ファイル読み書き、ビルド、テスト、Gitで得られるなら、Simple LSP MCPに新しいツールを増やさない。
+2026-10-25。**設計の起点はLSPの機能ではなく、エージェントの行動と意思決定。** 必要な情報が通常の `rg`、ファイル読み書き、ビルド、テスト、Gitで得られるなら、Codeveloce MCPに新しいツールを増やさない。
 
 判定：**LSP**＝意味解析で直接取得、**LSP＋ソース**＝意味解析で対象を特定して実際のコードを返す、**通常**＝既存のコーディング/外部ツールが適切、**判断**＝エージェントの推論（LSPで断定しない）。
 

@@ -9,7 +9,7 @@ TASKS=json.loads((BASE/"docs/benchmarks/fastapi-template-tasks.json").read_text(
 GRADER=BASE/"docs/benchmarks/fastapi-template-grader.py"
 SHA="b1125d8839482cb7bbae603ddc6d0081bf87532e"
 POLICY="""# Codex editing-evidence benchmark - identical instructions in both arms
-If simple-lsp MCP is connected, use it *when it supplies useful coding evidence*:
+If codeveloce MCP is connected, use it *when it supplies useful coding evidence*:
 - Know a file and function to edit? Use inspect_symbol(path=..., symbol_path=...,
   view="edit") to obtain the real function code plus its decorators and
   referenced module imports/bindings in one call. Do NOT read the same code
@@ -22,7 +22,7 @@ If simple-lsp MCP is connected, use it *when it supplies useful coding evidence*
 - Only invoke diagnostics for an actual static-analysis question; run real
   tests with ordinary shell tools. Do not force LSP for simple rg searches.
 - Never call unrelated tools to increase counts.
-If simple-lsp is not connected, work normally with file/search/edit/test tools.
+If codeveloce is not connected, work normally with file/search/edit/test tools.
 Do not edit AGENTS.md or install project dependencies.
 """
 
@@ -70,11 +70,11 @@ def evaluate(o,case,mode,rep):
     if mode=="mcp":
         bins=os.pathsep.join([str(o.node.parent),str(o.lsp_bin),
                               os.environ.get("PATH", "/usr/bin:/bin")])
-        cmd+=["-c",'mcp_servers.simple-lsp.command="'+str(o.mcp)+'"',
-              "-c",'mcp_servers.simple-lsp.args=["--workspace","'+str(work)+'"]',
-              "-c",'mcp_servers.simple-lsp.env.PATH="'+bins+'"']
+        cmd+=["-c",'mcp_servers.codeveloce.command="'+str(o.mcp)+'"',
+              "-c",'mcp_servers.codeveloce.args=["--workspace","'+str(work)+'"]',
+              "-c",'mcp_servers.codeveloce.env.PATH="'+bins+'"']
         if o.tsserver:
-            cmd+=["-c",'mcp_servers.simple-lsp.env.SIMPLE_LSP_TSSERVER_PATH="'+o.tsserver+'"']
+            cmd+=["-c",'mcp_servers.codeveloce.env.CODEVELOCE_TSSERVER_PATH="'+o.tsserver+'"']
     cmd.append(TASKS[case]+" "+SUFFIX)
     env=os.environ.copy()
     env["PATH"]=os.pathsep.join([str(o.node.parent),str(o.lsp_bin),env.get("PATH","")])
@@ -98,7 +98,7 @@ def evaluate(o,case,mode,rep):
     finished=[e for e in events if e.get("type")=="turn.completed"]
     bad=any(e.get("type")=="turn.failed" for e in events)
     items=[e["item"] for e in events if e.get("type")=="item.completed" and isinstance(e.get("item"),dict)]
-    mcp=[i for i in items if i.get("type")=="mcp_tool_call" and i.get("server")=="simple-lsp"]
+    mcp=[i for i in items if i.get("type")=="mcp_tool_call" and i.get("server")=="codeveloce"]
     mcpok=[i for i in mcp if i.get("status") == "completed" and not i.get("error") and not (i.get("result") or {}).get("structured_content",{}).get("error")]
     use=finished[-1].get("usage",{}) if finished else {}
     row=dict(case=case,mode=mode,repeat=rep,seconds=elapsed,exitcode=exitcode,

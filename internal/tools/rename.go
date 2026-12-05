@@ -6,8 +6,8 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/tamutamu/simple-lsp-mcp/internal/core"
-	"github.com/tamutamu/simple-lsp-mcp/internal/lsp/protocol"
+	"github.com/tamutamu/codeveloce-mcp/internal/core"
+	"github.com/tamutamu/codeveloce-mcp/internal/lsp/protocol"
 )
 
 // A project-wide semantic rename may update hundreds of locations. Repeating
@@ -140,7 +140,31 @@ func (e *Engine) RenameSymbol(ctx context.Context, in map[string]any) (map[strin
 	if preparation != nil {
 		result["prepare"] = preparation
 	}
-	if leftovers, ok := e.renameLeftovers(ctx, p, s.Root(), oldName, files); ok {
+	// Comment and string spellings in the files the server edited are
+	// rewritten too (mentions=false keeps the pure LSP edit).
+	mentionHits := map[string]int{}
+	if mentionsOn, ok := in["mentions"].(bool); !ok || mentionsOn {
+		var mentions []renameMention
+		for i := range plan {
+			updated, found := renameMentions(p.SessionKey, plan[i].path, plan[i].updated, oldName, newName)
+			if len(found) == 0 {
+				continue
+			}
+			plan[i].updated = updated
+			for _, m := range found {
+				mentionHits[renameLineKey(m.Path, m.Line)] += m.hits
+			}
+			mentions = append(mentions, found...)
+		}
+		if len(mentions) > 0 {
+			shown := mentions
+			if len(shown) > renameLeftoverLimit {
+				shown = shown[:renameLeftoverLimit]
+			}
+			result["mentions"] = map[string]any{"count": len(mentions), "lines": shown}
+		}
+	}
+	if leftovers, ok := e.renameLeftovers(ctx, p, s.Root(), oldName, files, mentionHits); ok {
 		result["not_renamed"] = leftovers
 	}
 	apply, _ := in["apply"].(bool)

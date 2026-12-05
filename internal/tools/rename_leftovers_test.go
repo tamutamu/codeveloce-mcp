@@ -6,10 +6,10 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/tamutamu/simple-lsp-mcp/internal/config"
-	"github.com/tamutamu/simple-lsp-mcp/internal/core"
-	"github.com/tamutamu/simple-lsp-mcp/internal/language"
-	"github.com/tamutamu/simple-lsp-mcp/internal/workspace"
+	"github.com/tamutamu/codeveloce-mcp/internal/config"
+	"github.com/tamutamu/codeveloce-mcp/internal/core"
+	"github.com/tamutamu/codeveloce-mcp/internal/language"
+	"github.com/tamutamu/codeveloce-mcp/internal/workspace"
 )
 
 func TestTargetWarmNameIsTheSourceIdentifier(t *testing.T) {
@@ -77,7 +77,7 @@ func TestRenameLeftoversListsOnlyFilesTheServerSkipped(t *testing.T) {
 		{Path: "loggers/logger.go", Edits: []editPreview{{Range: core.Range{Start: core.Position{Line: 3, Column: 6}}}}},
 		{Path: "app/app.go", Edits: []editPreview{{Range: core.Range{Start: core.Position{Line: 5, Column: 17}}}}},
 	}
-	out, ok := engine.renameLeftovers(context.Background(), profile, ws.Root(), "NewDefault", edits)
+	out, ok := engine.renameLeftovers(context.Background(), profile, ws.Root(), "NewDefault", edits, nil)
 	if !ok {
 		t.Fatal("no leftover report")
 	}

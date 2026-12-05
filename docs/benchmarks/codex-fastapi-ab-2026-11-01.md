@@ -1,4 +1,4 @@
-# Codex × Simple LSP MCP の継続評価（2026-11-01）
+# Codex × Codeveloce MCP の継続評価（2026-11-01）
 
 **判定：限定的な有効性を確認。ただし一般的な優位性は未確立。** FastAPI 3課題（search、paging、access）×2反復×2条件×3方式、計36試行はすべて独立採点に合格した。ツール呼び出しの有無を分けて分析する。
 
@@ -9,7 +9,7 @@
 - Codex CLI 0.147.0、`gpt-5.6-sol`、推論 low。各試行は新規作業ツリー、同じ依頼、同一方式内では同一 `AGENTS.md`。
 - 採点環境は別途用意したPython 3.14.5仮想環境（FastAPI、SQLModel、pytestなど）で、Codex作業ツリーには依存パッケージをインストールしない。これにより以前のテスト環境探索による不要な再試行を避けた。
 - 入力トークンはCodexが報告した累積 `input_tokens` であり、課金額ではない。キャッシュ除外値は `input_tokens - cached_input_tokens`。
-- 対象のSimple LSP MCPは `inspect_symbol(view=edit)` と最大8シンボルの `targets` 一括取得を備える。11ツールを公開する `--tool-profile coding` と19ツールを公開する `full` を使用。
+- 対象のCodeveloce MCPは `inspect_symbol(view=edit)` と最大8シンボルの `targets` 一括取得を備える。11ツールを公開する `--tool-profile coding` と19ツールを公開する `full` を使用。
 
 ## 完了した比較
 

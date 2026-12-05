@@ -1,6 +1,6 @@
 {
   "protocol_version": "2025-06-18",
-  "server_name": "simple-lsp-mcp",
+  "server_name": "codeveloce-mcp",
   "binary_sha256": "cae866ab9b950b1ef4adaa46b1fbbfdb4c3ee61e36e00d7286db302a6c5b9a19",
   "tool_count": 10,
   "names": [

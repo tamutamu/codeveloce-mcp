@@ -1,8 +1,8 @@
-# Product-level Codex vs Codex+simple-lsp A/B evaluation
+# Product-level Codex vs Codex+codeveloce A/B evaluation
 
 ## Experimental protocol
 
-- The same frozen source snapshot, task prompt, Codex model gpt-5.6-sol, reasoning effort low, execution rights and independent grader were used for both arms. The only added capability was the simple-lsp MCP server (full/readable).
+- The same frozen source snapshot, task prompt, Codex model gpt-5.6-sol, reasoning effort low, execution rights and independent grader were used for both arms. The only added capability was the codeveloce MCP server (full/readable).
 - All changes were performed in disposable git-committed worktrees under .scratch. The original repository was not edited by either agent.
 - Each task is scheduled twice, reversing A/B order. Only results with both arms completed and individually passing the same independent tests are eligible for speed comparisons.
 - Tool usage was natural; no LSP call quota. Ordinary rg, compilers, and test runners remained available in both arms. Cases with zero MCP calls must not be attributed to LSP.

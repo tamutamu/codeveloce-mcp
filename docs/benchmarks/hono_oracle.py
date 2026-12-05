@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Expected answers for the Hono answer tasks, from the TypeScript compiler.
 
-The grader used to build expected answers from simple-lsp's own output, so a
+The grader used to build expected answers from codeveloce's own output, so a
 baseline answer that disagreed with the MCP (a test-file reference, a class
 expression, a qualified name) was marked wrong. This oracle uses only the
 compiler API over tsconfig.spec.json (all of src, tests included):

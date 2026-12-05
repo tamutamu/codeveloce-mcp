@@ -4,7 +4,7 @@ import (
 	"os"
 	"sync"
 
-	"github.com/tamutamu/simple-lsp-mcp/internal/workspace"
+	"github.com/tamutamu/codeveloce-mcp/internal/workspace"
 )
 
 // fileCacheMaxBytes bounds how much file content one fileCache holds onto.

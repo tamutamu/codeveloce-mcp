@@ -42,7 +42,7 @@ response. The maximum line count per body remains controlled by `max_lines`.
   cannot identify a containing declaration (e.g. module-level syntax errors).
   Previously `source_unavailable` prevented the fallback line from appearing
   in readable output.
-- Both Claude Code and Codex's `simple-lsp-mcp setup` now register
+- Both Claude Code and Codex's `codeveloce-mcp setup` now register
   `--tool-profile full --result-format readable` so agents see actual
   unescaped implementation code in the same way. Structured JSON output
   remains available as an explicit setting.
@@ -72,7 +72,7 @@ No CI workflow or CI configuration was edited for this work.
 ## Installed-binary acceptance
 
 The current build was installed to
-`/home/tamutamu/.local/share/mise/installs/go/1.26.4/bin/simple-lsp-mcp`
+`/home/tamutamu/.local/share/mise/installs/go/1.26.4/bin/codeveloce-mcp`
 after independent local tests. The previous executable is backed up in the
 same directory with suffix
 `.backup-20261110-before-distinct-source`.

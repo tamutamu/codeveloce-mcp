@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/tamutamu/simple-lsp-mcp/internal/workspace"
+	"github.com/tamutamu/codeveloce-mcp/internal/workspace"
 )
 
 func TestFileCacheReadMemoizesAfterFileIsDeleted(t *testing.T) {
