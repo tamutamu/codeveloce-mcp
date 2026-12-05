@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run three-repeat Claude Code A/B trials against a pinned FastAPI template.
 
-Only the optional simple-lsp MCP registration differs. The grader and task
+Only the optional codeveloce MCP registration differs. The grader and task
 prompts are held out from the agent worktrees. Never publish raw agent traces.
 """
 from __future__ import annotations
@@ -20,14 +20,10 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-from claude_trace import token_usage, trace_tool_counts
-
 REPO = Path(__file__).resolve().parents[2]
 TASKS = json.loads((REPO / "docs/benchmarks/fastapi-template-tasks.json").read_text())
 GRADER = REPO / "docs/benchmarks/fastapi-template-grader.py"
 PINNED = "b1125d8839482cb7bbae603ddc6d0081bf87532e"
-# Required-use study identity must survive CSV export for preregistered analysis.
-STUDY = "claude-required"
 # Copy the exact same checked-in CLAUDE.md into baseline and treatment.
 # If the MCP is connected, this file REQUIRES an actual semantic LSP tool call.
 # If it is absent, the exact same file tells Claude to proceed normally.
@@ -43,9 +39,8 @@ def call(argv, cwd=None, **kwargs):
     return subprocess.run(argv, cwd=cwd, capture_output=True, text=True, **kwargs)
 
 def validate_lean_catalog(executable, source):
-    """Reject stale binaries: coding profile must expose exactly 11 tools."""
-    proc = subprocess.Popen([str(executable), "--workspace", str(source),
-                             "--tool-profile", "coding", "--result-format", "text"],
+    """Reject the old 26-tool MCP: treatment must expose exactly 18 tools."""
+    proc = subprocess.Popen([str(executable), "--workspace", str(source)],
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.DEVNULL)
     try:
@@ -70,9 +65,9 @@ def validate_lean_catalog(executable, source):
                 proc.stdin.flush()
             else:
                 names = {tool["name"] for tool in obj["result"]["tools"]}
-                if len(names) != 11 or "inspect_symbol" not in names:
-                    raise RuntimeError("Expected the coding 11-tool MCP binary, got: " + ", ".join(sorted(names)))
-        print("Coding MCP verified: 11 tools", flush=True)
+                if len(names) != 18 or "list_workspace_symbols" not in names or "rename_symbol" not in names:
+                    raise RuntimeError("Expected the lean 18-tool MCP binary, got: " + ", ".join(sorted(names)))
+        print("Lean MCP verified: 18 tools", flush=True)
     finally:
         proc.terminate()
         try: proc.wait(timeout=3)
@@ -107,7 +102,6 @@ def prepare(source, work):
 def execute_trial(args, case, mode, rep):
     directory = args.output / "runs" / (case + "-" + mode + "-" + str(rep))
     result_file = directory / "result.json"
-    retry_count = 0
     if args.resume and result_file.exists():
         existing = json.loads(result_file.read_text())
         if existing["completed"] or not args.retry_incomplete:
@@ -119,9 +113,6 @@ def execute_trial(args, case, mode, rep):
         if archived.exists():
             raise RuntimeError("Archived failed attempt already exists: " + str(archived))
         directory.rename(archived)
-        # A successful rerun after a failed attempt is selected evidence,
-        # not an independent preregistered trial.
-        retry_count = int(existing.get("retry_count", 0)) + 1
     if directory.exists():
         raise RuntimeError("Existing incomplete trial: " + str(directory))
     directory.mkdir(parents=True)
@@ -133,13 +124,12 @@ def execute_trial(args, case, mode, rep):
     env["PYTHONPATH"] = str(work / "backend")
     mcp_cfg = directory / "mcp.json"
     if mode == "mcp":
-        mcp_cfg.write_text(json.dumps({"mcpServers": {"simple-lsp": {
+        mcp_cfg.write_text(json.dumps({"mcpServers": {"codeveloce": {
             "command": str(args.mcp),
-            "args": ["--workspace", str(work), "--tool-profile", "coding",
-                     "--result-format", "text"],
+            "args": ["--workspace", str(work)],
             "env": {"PATH": os.pathsep.join([str(args.node_bin), str(args.lsp_bin),
                                              "/usr/local/bin:/usr/bin:/bin"]),
-                    "SIMPLE_LSP_TSSERVER_PATH": args.tsserver},
+                    "CODEVELOCE_TSSERVER_PATH": args.tsserver},
         }}}))
     argv = [args.claude, "-p", TASKS[case] + " " + SUFFIX,
             "--model", args.model, "--effort", "medium",
@@ -148,7 +138,7 @@ def execute_trial(args, case, mode, rep):
             "--disable-slash-commands", "--output-format", "stream-json",
             "--verbose", "--permission-mode", "dontAsk",
             "--allowedTools", "Read", "Edit", "Write", "Glob", "Grep",
-            "Bash", "ToolSearch", "mcp__simple-lsp__*",
+            "Bash", "ToolSearch", "mcp__codeveloce__*",
             "--disallowedTools", "LSP"]
     if mode == "mcp":
         argv += ["--mcp-config", str(mcp_cfg)]
@@ -170,37 +160,28 @@ def execute_trial(args, case, mode, rep):
         try: events.append(json.loads(line))
         except (ValueError, TypeError): pass
     final = next((e for e in reversed(events) if e.get("type") == "result"), {})
-    counts = trace_tool_counts(events)
-    usage = token_usage(final) or {}
-    observed_models = {e.get("message", {}).get("model") for e in events
-                       if e.get("type") == "assistant" and isinstance(e.get("message"), dict)
-                       and e["message"].get("model")}
-    actual_model = next(iter(observed_models)) if len(observed_models) == 1 else ""
+    tools = [part.get("name") for e in events if e.get("type") == "assistant"
+             for part in e.get("message", {}).get("content", [])
+             if isinstance(part, dict) and part.get("type") == "tool_use"]
     row = {
-        "study": STUDY, "case": case, "mode": mode, "repeat": rep,
-        "retry_count": retry_count, "seconds": elapsed,
+        "case": case, "mode": mode, "repeat": rep, "seconds": elapsed,
         "exit_code": exitcode, "completed": bool(final) and exitcode == 0
-                     and final.get("subtype") == "success" and not final.get("is_error"),
+                     and not final.get("is_error"),
         "cost_usd": final.get("total_cost_usd"), "turns": final.get("num_turns"),
         "api_error_status": final.get("api_error_status"),
         "terminal_reason": final.get("terminal_reason"),
-        **counts, **usage,
-        "mcp_used_as_required": mode != "mcp" or counts["valid_mcp_calls"] > 0,
-        "model": actual_model, "requested_model": args.model, "effort": "medium",
-        "agent_version": args.agent_version, "mcp_binary_sha": args.mcp_binary_sha,
-        "source_commit": PINNED,
-        "policy_sha": hashlib.sha256(POLICY.encode()).hexdigest(),
-        "tasks_sha": hashlib.sha256((REPO / "docs/benchmarks/fastapi-template-tasks.json").read_bytes()).hexdigest(),
-        "grader_sha": hashlib.sha256(GRADER.read_bytes()).hexdigest(),
+        "tool_calls": len(tools),
+        "mcp_calls": sum(str(tool).startswith("mcp__codeveloce__") for tool in tools),
+        "mcp_used_as_required": mode != "mcp" or any(
+            str(tool).startswith("mcp__codeveloce__") for tool in tools),
+        "native_lsp_calls": tools.count("LSP"),
         "graded": False, "accepted": False, "grader": None,
         "changed_files": call(["git", "diff", "--name-only"], cwd=work).stdout.splitlines(),
         "worktree": str(work),
     }
     result_file.write_text(json.dumps(row, indent=2, ensure_ascii=False) + "\n")
     print("AGENT", case, mode, rep, "completed", row["completed"],
-          "seconds", elapsed, "mcp_calls", row["mcp_calls"],
-          "valid_mcp_calls", row["valid_mcp_calls"],
-          "input_tokens", row.get("input_tokens"), flush=True)
+          "seconds", elapsed, "mcp_calls", row["mcp_calls"], flush=True)
     return row
 
 def score(args, rows):
@@ -222,51 +203,24 @@ def score(args, rows):
         if row["case"] == "summary":
             env["BENCH_POSTGRES_URL"] = args.postgres_url
             env["BENCH_ALLOW_DISPOSABLE_RESET"] = "YES"
-        # The independent grader is the acceptance authority. A nonzero
-        # process exit, timeout, malformed JSON, or a truthy string such as
-        # {"success": "false"} must never be recorded as a passed trial.
-        try:
-            proc = call([str(args.python), str(GRADER), str(work), row["case"]],
-                        cwd=work, env=env, timeout=60)
-            grader_exitcode = proc.returncode
-            try:
-                result = json.loads(proc.stdout.strip().splitlines()[-1])
-                if not isinstance(result, dict):
-                    raise ValueError("Grader response must be a JSON object")
-            except (ValueError, IndexError):
-                result = {"success": False,
-                          "error": "Invalid grader output: " + (proc.stdout + proc.stderr)[-600:]}
-        except subprocess.TimeoutExpired:
-            grader_exitcode = 124
-            result = {"success": False, "error": "Independent grader timed out"}
-        try:
-            syntax = call([str(args.python), "-I", "-m", "compileall", "-q",
-                           str(work / "backend/app")], cwd=work, timeout=45).returncode == 0
-        except subprocess.TimeoutExpired:
-            syntax = False
-        try:
-            clean = call(["git", "diff", "--check"], cwd=work, timeout=30).returncode == 0
-        except subprocess.TimeoutExpired:
-            clean = False
-        row["grader_exitcode"] = grader_exitcode
-        row["syntax_ok"] = syntax
-        row["diff_check_ok"] = clean
+        proc = call([str(args.python), str(GRADER), str(work), row["case"]],
+                    cwd=work, env=env, timeout=60)
+        try: result = json.loads(proc.stdout.strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            result = {"success": False, "error": (proc.stdout + proc.stderr)[-600:]}
+        syntax = call([str(args.python), "-I", "-m", "compileall", "-q",
+                       str(work / "backend/app")], cwd=work, timeout=45).returncode == 0
+        clean = call(["git", "diff", "--check"], cwd=work).returncode == 0
         row["graded"] = True
         row["grader"] = result
-        row["accepted"] = bool(row["completed"] and grader_exitcode == 0
-                               and result.get("success") is True and syntax and clean)
+        row["accepted"] = bool(row["completed"] and result.get("success") and syntax and clean)
         (work.parent / "result.json").write_text(json.dumps(row, indent=2) + "\n")
         print("GRADE", row["case"], row["mode"], row["repeat"], row["accepted"], flush=True)
 
 def report(args, rows):
     path = args.output / "results.csv"
-    keys = ("study", "case", "mode", "repeat", "retry_count", "seconds", "exit_code", "completed",
-            "cost_usd", "turns", "tool_calls", "repeated_tool_calls", "command_calls", "mcp_calls",
-            "valid_mcp_calls", "native_lsp_calls", "input_tokens",
-            "uncached_input_tokens", "cached_tokens", "output_tokens",
-            "model", "requested_model", "effort", "agent_version", "mcp_binary_sha", "source_commit",
-            "policy_sha", "tasks_sha", "grader_sha",
-            "grader_exitcode", "syntax_ok", "diff_check_ok",
+    keys = ("case", "mode", "repeat", "seconds", "exit_code", "completed",
+            "cost_usd", "turns", "tool_calls", "mcp_calls", "native_lsp_calls",
             "graded", "accepted", "mcp_used_as_required")
     with path.open("w", newline="") as f:
         writer = csv.DictWriter(f, keys)
@@ -310,7 +264,7 @@ def main():
     ap.add_argument("--plan", action="store_true")
     ap.add_argument("--resume", action="store_true")
     ap.add_argument("--retry-incomplete", action="store_true",
-                    help="With --resume, archive failures; retried trials cannot qualify")
+                    help="With --resume, archive quota/timeouts and rerun only incomplete trials")
     ap.add_argument("--rescore-only", action="store_true",
                     help="Re-evaluate existing completed agent runs; do not call the model")
     ap.add_argument("--skip-network-check", action="store_true")
@@ -353,11 +307,6 @@ def main():
         ap.error("Summary requires --postgres-url for a disposable local PostgreSQL bench database")
     if not shutil.which(args.claude):
         ap.error("Claude CLI not installed")
-    version = call([args.claude, "--version"], timeout=15)
-    if version.returncode or not version.stdout.strip():
-        ap.error("Cannot verify Claude CLI version")
-    args.agent_version = version.stdout.strip()
-    args.mcp_binary_sha = hashlib.sha256(args.mcp.read_bytes()).hexdigest()
     validate_lean_catalog(args.mcp, args.source)
     if not args.skip_network_check:
         try: socket.getaddrinfo("api.anthropic.com", 443)

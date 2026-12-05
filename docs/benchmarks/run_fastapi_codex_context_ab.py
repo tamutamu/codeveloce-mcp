@@ -9,7 +9,7 @@ TASKS=json.loads((BASE/"docs/benchmarks/fastapi-template-tasks.json").read_text(
 GRADER=BASE/"docs/benchmarks/fastapi-template-grader.py"
 SHA="b1125d8839482cb7bbae603ddc6d0081bf87532e"
 POLICY="""# Codex source-context evaluation - identical in both arms
-When simple-lsp MCP is connected, you MUST invoke a task-relevant simple-lsp
+When codeveloce MCP is connected, you MUST invoke a task-relevant codeveloce
 tool before editing. Choose the smallest response matching your current need:
 - When the file and symbol are already known, call inspect_symbol(path=..., symbol_path=..., view="source") directly. No outline lookup needed.
 - Otherwise find the target with normal file search or compact get_document_symbols / search_symbols.
@@ -68,11 +68,11 @@ def evaluate(o,case,mode,rep):
     if mode=="mcp":
         bins=os.pathsep.join([str(o.node.parent),str(o.lsp_bin),
                               os.environ.get("PATH", "/usr/bin:/bin")])
-        cmd+=["-c",'mcp_servers.simple-lsp.command="'+str(o.mcp)+'"',
-              "-c",'mcp_servers.simple-lsp.args=["--workspace","'+str(work)+'"]',
-              "-c",'mcp_servers.simple-lsp.env.PATH="'+bins+'"']
+        cmd+=["-c",'mcp_servers.codeveloce.command="'+str(o.mcp)+'"',
+              "-c",'mcp_servers.codeveloce.args=["--workspace","'+str(work)+'"]',
+              "-c",'mcp_servers.codeveloce.env.PATH="'+bins+'"']
         if o.tsserver:
-            cmd+=["-c",'mcp_servers.simple-lsp.env.SIMPLE_LSP_TSSERVER_PATH="'+o.tsserver+'"']
+            cmd+=["-c",'mcp_servers.codeveloce.env.CODEVELOCE_TSSERVER_PATH="'+o.tsserver+'"']
     cmd.append(TASKS[case]+" "+SUFFIX)
     env=os.environ.copy()
     env["PATH"]=os.pathsep.join([str(o.node.parent),str(o.lsp_bin),env.get("PATH","")])
@@ -96,7 +96,7 @@ def evaluate(o,case,mode,rep):
     finished=[e for e in events if e.get("type")=="turn.completed"]
     bad=any(e.get("type")=="turn.failed" for e in events)
     items=[e["item"] for e in events if e.get("type")=="item.completed" and isinstance(e.get("item"),dict)]
-    mcp=[i for i in items if i.get("type")=="mcp_tool_call" and i.get("server")=="simple-lsp"]
+    mcp=[i for i in items if i.get("type")=="mcp_tool_call" and i.get("server")=="codeveloce"]
     mcpok=[i for i in mcp if i.get("status") == "completed" and not i.get("error") and not (i.get("result") or {}).get("structured_content",{}).get("error")]
     use=finished[-1].get("usage",{}) if finished else {}
     row=dict(case=case,mode=mode,repeat=rep,seconds=elapsed,exitcode=exitcode,

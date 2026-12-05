@@ -1,9 +1,12 @@
 {
   "mcpServers": {
-    "simple-lsp": {
-      "command": "simple-lsp-mcp",
+    "codeveloce": {
+      "command": "codeveloce-mcp",
       "args": [
-        "--auto-install-lsp"
+        "--auto-install-lsp",
+        "--result-format",
+        "readable",
+        "--shared"
       ]
     }
   }

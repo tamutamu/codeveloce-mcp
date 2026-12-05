@@ -8,7 +8,7 @@ A bounded 2-Kbit trigram filter per source rejects impossible substring matches.
 
 ## Controlled benchmark
 
-GitHub Actions [run 154](https://github.com/tamutamu/simple-lsp-mcp/actions/runs/41294077833), Ubuntu hosted runner, 100 TypeScript files with 100 repeated lookups, three repetitions. Each source has approximately 1.9 KiB; hit workload has exactly one matching file. Compare the same source content against a full-file read baseline that also stats each source. The new index is primed before timing.
+GitHub Actions [run 154](https://github.com/tamutamu/codeveloce-mcp/actions/runs/41294077833), Ubuntu hosted runner, 100 TypeScript files with 100 repeated lookups, three repetitions. Each source has approximately 1.9 KiB; hit workload has exactly one matching file. Compare the same source content against a full-file read baseline that also stats each source. The new index is primed before timing.
 
 ```sh
 go test ./internal/tools -run '^$' -bench '^BenchmarkProjectWarm(LegacyFullScan(Miss|Hit)|Index(Miss|Hit))$' -benchmem -benchtime=100x -count=3
@@ -23,7 +23,7 @@ go test ./internal/tools -run '^$' -bench '^BenchmarkProjectWarm(LegacyFullScan(
 
 ## Independent cold-start audit (2026-11-01, follow-up)
 
-A second CI benchmark explicitly measures the **first** project scan, which was missing from the initial report. [CI run 165](https://github.com/tamutamu/simple-lsp-mcp/actions/runs/41296058642) (100 TypeScript sources, 100 operations per measurement, three repetitions):
+A second CI benchmark explicitly measures the **first** project scan, which was missing from the initial report. [CI run 165](https://github.com/tamutamu/codeveloce-mcp/actions/runs/41296058642) (100 TypeScript sources, 100 operations per measurement, three repetitions):
 
 | 100-file source search | Mean ns/op | Reads/op | Compared with legacy |
 | --- | ---: | ---: | ---: |
@@ -41,7 +41,7 @@ For the one-name miss workload above, three sequential lookups in the same engin
 
 The initial per-file Bloom approach cost approximately **83% more** than the legacy full scan on cold-start (run 165, same-run comparison). On 2026-11-01 it was replaced with a bounded, small-source fast path: cache source bytes immediately up to 8 MiB per project snapshot; construct Bloom filters only for sources beyond that budget. This keeps original metadata invalidation and candidate verification semantics.
 
-[Follow-up CI microbenchmark run 195](https://github.com/tamutamu/simple-lsp-mcp/actions/runs/41301304808), 100 ~1.9 KiB TypeScript files, three measurements, 100 operations each:
+[Follow-up CI microbenchmark run 195](https://github.com/tamutamu/codeveloce-mcp/actions/runs/41301304808), 100 ~1.9 KiB TypeScript files, three measurements, 100 operations each:
 
 | Workload | Mean elapsed ms/op | Disk file reads/op | Versus legacy in same run |
 | --- | ---: | ---: | --- |

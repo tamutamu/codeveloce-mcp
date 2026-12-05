@@ -1,4 +1,4 @@
-# Simple LSP MCP: edit-context design and Codex A/B (2026-10-25)
+# Codeveloce MCP: edit-context design and Codex A/B (2026-10-25)
 
 ## Decision
 
@@ -37,7 +37,7 @@ These numbers are JSON response sizes, **not** model token costs or task timing.
 
 ## Independently graded coding-agent A/B
 
-**Agent:** Codex CLI 0.147.0, gpt-5.6-sol, low reasoning; same pinned FastAPI source, prompts, sandbox and byte-identical AGENTS.md per treatment/baseline trial. Codex configured with no user MCP integrations; treatment received only the tested Simple LSP binary. **Acceptance:** existing held-out independent grader plus Python compilation and diff check. No contaminated runs from quota failures are counted. Tokens are Codex JSONL cumulative input, with cached tokens reported separately, **not billable cost**.
+**Agent:** Codex CLI 0.147.0, gpt-5.6-sol, low reasoning; same pinned FastAPI source, prompts, sandbox and byte-identical AGENTS.md per treatment/baseline trial. Codex configured with no user MCP integrations; treatment received only the tested Codeveloce binary. **Acceptance:** existing held-out independent grader plus Python compilation and diff check. No contaminated runs from quota failures are counted. Tokens are Codex JSONL cumulative input, with cached tokens reported separately, **not billable cost**.
 
 ### First edit-context implementation — 8 successful trials
 

@@ -1,10 +1,10 @@
-# Codex A/B evaluation: Simple LSP MCP (18 tools)
+# Codex A/B evaluation: Codeveloce MCP (18 tools)
 
 **Date:** 2026-10-25 (JST). **Status: completed; 36/36 independent coding-agent runs graded.**
 
 ## Verdict
 
-The mandatory-use 18-tool Simple LSP MCP **did not improve accepted-code quality** on these six official FastAPI-template tasks: both arms passed 18/18 independent acceptance graders. Its average completion time was **5.95% longer** and its reported **input-token usage 54.98% higher**.
+The mandatory-use 18-tool Codeveloce MCP **did not improve accepted-code quality** on these six official FastAPI-template tasks: both arms passed 18/18 independent acceptance graders. Its average completion time was **5.95% longer** and its reported **input-token usage 54.98% higher**.
 
 This is evidence about this configuration and workload, **not proof that LSP has no value** in larger or semantically ambiguous repositories. The difference in task-weighted mean elapsed time was +3.93 s; an approximate t-based 95% interval across six task means is **−3.19 to +11.06 s**, so the duration effect is not estimated precisely.
 
@@ -12,8 +12,8 @@ This is evidence about this configuration and workload, **not proof that LSP has
 
 - **Project:** official fastapi/full-stack-fastapi-template, git commit b1125d8839482cb7bbae603ddc6d0081bf87532e.
 - **Agent:** Codex CLI 0.147.0, model gpt-5.6-sol, low reasoning effort, ephemeral noninteractive execution, workspace-write sandbox.
-- **Treatments:** standard Codex alone vs the same Codex with Simple LSP MCP (18 focused tools, including the corrected position-based cross-file reference warm-up).
-- **Instructions:** byte-identical AGENTS.md in both worktrees. It requires at least one task-relevant Simple LSP call **when connected**; otherwise work normally. Same user task and suffix in both arms. Any other user-level MCP server and Codex user configuration were disabled.
+- **Treatments:** standard Codex alone vs the same Codex with Codeveloce MCP (18 focused tools, including the corrected position-based cross-file reference warm-up).
+- **Instructions:** byte-identical AGENTS.md in both worktrees. It requires at least one task-relevant Codeveloce call **when connected**; otherwise work normally. Same user task and suffix in both arms. Any other user-level MCP server and Codex user configuration were disabled.
 - **Replication:** six pre-registered tasks × three fresh source copies × two configurations = **36** runs, alternating assignment order by repetition. Maximum two simultaneous agents.
 - **Acceptance:** the existing held-out fastapi-template-grader.py (HTTP behaviors, AST imports, cross-file rename invariants), plus Python compilation and git diff --check. Summary tests used only a dedicated disposable localhost PostgreSQL 16 container, not any user database.
 - **Measurements:** actual Codex JSONL completion events, input/cached/output token usage, tool-call results, completion time, change list, independent grader outcome. USD costs are not available from the Codex CLI and **were not fabricated**.
@@ -39,7 +39,7 @@ Among the 18 paired repetitions, MCP took longer in 12 and less time in six. A s
 
 ## Integration defects exposed by actual agent behavior
 
-**1. The rename preview was unusable in noninteractive Codex.** All **11 failed MCP calls** were rename_symbol. Codex returned **“user cancelled MCP tool call”** for ten preview requests (apply=false) and one apply=true request. The MCP catalog marks rename_symbol as destructive even for a preview, which plausibly triggers the approval limitation; verify authorization behavior before changing annotations, because apply=true really writes files. Other 37 MCP tool invocations completed. Since Codex fell back to its normal file-editing tools, **successful acceptance tests do not establish that Simple LSP's rename feature improved the outcome**.
+**1. The rename preview was unusable in noninteractive Codex.** All **11 failed MCP calls** were rename_symbol. Codex returned **“user cancelled MCP tool call”** for ten preview requests (apply=false) and one apply=true request. The MCP catalog marks rename_symbol as destructive even for a preview, which plausibly triggers the approval limitation; verify authorization behavior before changing annotations, because apply=true really writes files. Other 37 MCP tool invocations completed. Since Codex fell back to its normal file-editing tools, **successful acceptance tests do not establish that Codeveloce's rename feature improved the outcome**.
 
 **2. One treatment run never used MCP.** The summary endpoint trial #3 had zero MCP calls; the agent stated that the MCP was not connected. This is a protocol deviation even though the code passed the grader. Keep it in the intention-to-treat arm for transparency; do not relabel it as a successfully MCP-assisted run.
 

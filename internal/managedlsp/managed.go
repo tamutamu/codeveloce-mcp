@@ -40,9 +40,9 @@ func Specification(profile string) (Spec, bool) {
 }
 
 func Root() (string, error) {
-	if override := os.Getenv("SIMPLE_LSP_CACHE_DIR"); override != "" {
+	if override := os.Getenv("CODEVELOCE_CACHE_DIR"); override != "" {
 		if !filepath.IsAbs(override) {
-			return "", fmt.Errorf("SIMPLE_LSP_CACHE_DIR must be absolute")
+			return "", fmt.Errorf("CODEVELOCE_CACHE_DIR must be absolute")
 		}
 		return filepath.Clean(override), nil
 	}
@@ -50,7 +50,7 @@ func Root() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(base, "simple-lsp-mcp", "servers"), nil
+	return filepath.Join(base, "codeveloce-mcp", "servers"), nil
 }
 
 func Directory(spec Spec) (string, error) {
@@ -192,7 +192,7 @@ func provision(ctx context.Context, spec Spec) error {
 	if _, ready, _ := cached(spec); ready {
 		return nil
 	}
-	stage, err := os.MkdirTemp(filepath.Dir(dest), ".simple-lsp-stage-*")
+	stage, err := os.MkdirTemp(filepath.Dir(dest), ".codeveloce-stage-*")
 	if err != nil {
 		return err
 	}

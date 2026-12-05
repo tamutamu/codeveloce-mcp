@@ -1,7 +1,7 @@
 package config
 
 import (
-	"github.com/tamutamu/simple-lsp-mcp/internal/managedlsp"
+	"github.com/tamutamu/codeveloce-mcp/internal/managedlsp"
 	"os"
 	"path/filepath"
 	"reflect"

@@ -37,21 +37,35 @@ type SymbolSummary struct {
 	SelectionRange Range  `json:"selection_range"`
 }
 type Location struct {
-	Path          string `json:"path"`
-	Range         Range  `json:"range"`
-	SymbolID      string `json:"symbol_id,omitempty"`
-	SymbolName    string `json:"symbol_name,omitempty"`
-	ContainerName string `json:"container_name,omitempty"`
-	Preview       string `json:"preview,omitempty"`
+	Path              string `json:"path"`
+	Range             Range  `json:"range"`
+	SymbolID          string `json:"symbol_id,omitempty"`
+	SymbolName        string `json:"symbol_name,omitempty"`
+	Kind              string `json:"kind,omitempty"`
+	ContainerName     string `json:"container_name,omitempty"`
+	Preview           string `json:"preview,omitempty"`
+	Source            string `json:"source,omitempty"`
+	SourceRange       *Range `json:"source_range,omitempty"`
+	SourceTruncated   bool   `json:"source_truncated,omitempty"`
+	SourceUnavailable string `json:"source_unavailable,omitempty"`
+	SourceOmitted     string `json:"source_omitted,omitempty"`
+	SourceReused      string `json:"source_reused,omitempty"`
 }
 type Diagnostic struct {
-	Path      string     `json:"path"`
-	Range     Range      `json:"range"`
-	Severity  string     `json:"severity"`
-	Code      any        `json:"code,omitempty"`
-	Source    string     `json:"source,omitempty"`
-	Message   string     `json:"message"`
-	Locations []Location `json:"locations,omitempty"`
+	Path              string     `json:"path"`
+	Range             Range      `json:"range"`
+	Severity          string     `json:"severity"`
+	Code              any        `json:"code,omitempty"`
+	Source            string     `json:"source,omitempty"`
+	Message           string     `json:"message"`
+	Locations         []Location `json:"locations,omitempty"`
+	Preview           string     `json:"preview,omitempty"`
+	SourceCode        string     `json:"source_code,omitempty"`
+	SourceRange       *Range     `json:"source_range,omitempty"`
+	SourceTruncated   bool       `json:"source_truncated,omitempty"`
+	SourceUnavailable string     `json:"source_unavailable,omitempty"`
+	SourceOmitted     string     `json:"source_omitted,omitempty"`
+	SourceReused      string     `json:"source_reused,omitempty"`
 }
 
 // Validate accepts exactly one of three target forms: a symbol_id, a

@@ -1,4 +1,4 @@
-# Contributing to simple-lsp-mcp
+# Contributing to codeveloce-mcp
 
 Thanks for taking the time to contribute. This project is small and the bar for
 a first contribution is intentionally low: a typo fix, a clearer tool
@@ -19,8 +19,8 @@ description, or a new language profile are all genuinely useful.
 Requirements: Go 1.26 or later.
 
 ```sh
-git clone https://github.com/tamutamu/simple-lsp-mcp.git
-cd simple-lsp-mcp
+git clone https://github.com/tamutamu/codeveloce-mcp.git
+cd codeveloce-mcp
 go build ./...
 go test ./...
 ```
@@ -40,7 +40,7 @@ The opt-in integration tests use real LSP subprocesses instead of mocks.
 Install `gopls` to run the Go tests locally:
 
 ```sh
-SIMPLE_LSP_REAL_LSP=go go test ./internal/tools -run '^TestReal' -count=1 -v
+CODEVELOCE_REAL_LSP=go go test ./internal/tools -run '^TestReal' -count=1 -v
 ```
 
 CI installs `gopls`, TypeScript Language Server, and Pyright and runs the full
@@ -78,7 +78,7 @@ regression fix to expanding the public API on speculation.
 These are deliberate. A pull request that breaks one of them will be asked to
 change, so it is worth knowing them up front:
 
-- **Read-only source navigation.** Navigation never edits source or executes shell commands on a tool's behalf. The explicit `onboard` tool is allowed to write `.simple-lsp.yaml`. `command` and `args` are passed directly to the process
+- **Read-only source navigation.** Navigation never edits source or executes shell commands on a tool's behalf. The explicit `onboard` tool is allowed to write `.codeveloce.yaml`. `command` and `args` are passed directly to the process
   launcher, never through a shell.
 - **Symbol-first.** No text search, no grep fallback, no persistent source
   index. If the LSP server cannot answer it, the tool returns an error rather

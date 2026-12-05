@@ -1,14 +1,83 @@
-# Claude Code project guidance
+# CLAUDE.md
 
-When the `simple-lsp` MCP server is connected, **you MUST use at least one of its actual LSP tools before editing source code**. First identify the file or symbol with regular file search if necessary, then call a focused LSP tool that contributes to the task:
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-- For a **known file and function**, use `inspect_symbol(path=..., symbol_path=..., view="edit")` **directly**. Do not first call `get_document_symbols` and do not reread that function with `sed` or `cat`. The edit view includes the existing code, decorators and selected direct imports.
-- For multiple known functions, pass `targets` (up to 8) to one `inspect_symbol(view="edit")` call; avoid one MCP call per function.
-- Use `get_document_symbols` only when you do not yet know the declaration name or need a structural overview. Choose `view="signature"` or `view="location"` when the body is unnecessary.
-- For changing declarations or public interfaces, use `find_references(relation_view="lines")` to see semantically exact usages with their source lines (and `find_implementations` if relevant).
-- For renaming across files, call **read-only** `preview_rename` to inspect the LSP's semantic WorkspaceEdit; invoke `rename_symbol(apply=true)` only if authorized. For formatting, call **read-only** `preview_format` first, then `format_document(apply=true)` only with write authorization. Never call the write-capable tools just to preview: clients may block them even for `apply=false`.
-- For uncertainty about a call or type: use the particular definition, call-hierarchy, hover, or type-hierarchy primitive needed.
+`codeveloce-mcp` (module `github.com/tamutamu/codeveloce-mcp`, Go 1.26) is an MCP server that bridges coding agents to real local language servers (gopls, typescript-language-server, Pyright, HTML/CSS). Results come live from the LSP; there is no index or embeddings.
 
-Do not read an entire file again if `inspect_symbol` already returned all source needed for the edit. **Do not call unrelated tools just to increase tool counts**. Simple LSP exposes individual LSP primitives, not aggregate impact analysis or verification. After editing, run appropriate application tests with normal tools; LSP diagnostics do not replace tests.
+## Commands
 
-When `simple-lsp` is NOT connected, continue entirely with ordinary file/search/edit/test tools. Do not install MCP or stop work. This condition keeps the same `CLAUDE.md` usable in both baseline and MCP-enabled evaluations.
+```sh
+go build ./...
+go build -o ~/bench/bin/codeveloce-mcp ./cmd/codeveloce-mcp/   # binary used by the ~/bench/hono Codex setup (restart Codex to pick it up)
+
+# What CI runs (gofmt -l . must print nothing)
+go test ./... && go test -race ./... && go vet ./... && gofmt -l .
+
+# Single test
+go test ./internal/tools -run '^TestReferencesIncludeTestProjectFiles$' -count=1 -v
+
+# Real-LSP integration tests are opt-in (need gopls / typescript-language-server / pyright on PATH)
+CODEVELOCE_REAL_LSP=1 go test ./internal/tools -run '^TestReal' -count=1 -v -timeout=6m
+# CI also sets CODEVELOCE_TSSERVER_PATH=$(npm root -g)/typescript/lib/tsserver.js
+
+# CLI subcommands (cmd/codeveloce-mcp): setup / doctor
+codeveloce-mcp doctor --workspace . [--auto-install-lsp] [--probe path/to/file.ts]
+codeveloce-mcp setup {claude|codex} --apply [--auto-install-lsp]
+```
+
+Server flags of note: `--workspace`, `--result-format both|text|readable` (installer registers `readable`), `--auto-install-lsp`, `--prewarm` (default true), `--request-timeout`, `--max-results`.
+
+npm distribution: `npm/config.json` holds the package name (change it there when the product is renamed); `node npm/build.mjs --version X.Y.Z --dist dist` turns goreleaser's binaries into one package per platform (`os`/`cpu` set) plus the main package whose `bin` launcher runs the matching binary. The `npm` job in `release.yml` publishes them only when the repository has an `NPM_TOKEN` secret. The main package's `mcpName` comes from `server.json` `name`, and `server.json` `packages` points the MCP Registry at the npm package (rename both with the product).
+
+CI (`.github/workflows/ci.yml`) also asserts that `.codex-plugin/plugin.json`, `.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json` share the same `version`, and that `.mcp.json` passes `--auto-install-lsp`. Bump them together.
+
+### Agent A/B benchmarks (evaluation only, not product code)
+
+`docs/benchmarks/compare_session.py` runs Codex with/without the MCP against a corpus (Hono tasks in `hono_tasks.py`, TypeORM in `typeorm_tasks.py`):
+
+```sh
+COMPARE_CORPUS=hono COMPARE_MCP=/tmp/codeveloce-mcp \
+  SESSION_OUTPUT=~/.local/share/codeveloce-ab/session-<name> \
+  python3 docs/benchmarks/compare_session.py --tasks hono-plain-refs --laps 1
+```
+
+`--tasks` takes task IDs (`hono-plain-refs`), not `GROUPS` keys (`plain-refs` → `unknown task`). Do not put tasks that touch the same files in one thread (`TASK_FILES`). Traces/CSVs land under `$SESSION_OUTPUT/logs` and `/sessions`.
+
+## Architecture
+
+Request flow: `cmd/codeveloce-mcp` → `internal/config` (YAML or auto-detection) + `internal/workspace` (path confinement) → `tools.Engine` → `lsp/session` (LSP subprocess per root/profile, started on demand) → `lsp/transport` (JSON-RPC over stdio).
+
+Shared mode (`--shared`, registered by `setup` and `.mcp.json`): the stdio process pipes to a per-workspace daemon (`internal/daemon`, `cmd/codeveloce-mcp/shared.go`) keyed by version, binary identity and server flags, so sessions reuse warm language servers. The daemon is the same binary with `--daemon-key`; it holds a flock for its lifetime, writes `<key>.json` for `shared status|stop`, and exits after `--shared-idle`. Unix only; any failure before the first stdin byte falls back to in-process. `call.go` (`codeveloce-mcp call`) is an MCP client over the same socket.
+
+Startup: with `--prewarm` (default), `tools.Engine.Prewarm` (`prewarm.go`) starts in the background one installed server per language (TypeScript, Go, Python), the root owning the most source files, and loads the tsconfig project. It never blocks the MCP handshake and skips servers that need `--auto-install-lsp` provisioning.
+
+- **`internal/mcpserver`** — the public MCP surface. `server.go` holds:
+  - `serverInstructions`: Codex shows the model only the first ~247 characters before expanding the MCP, so this one string drives tool selection. Its first 198 characters (the A/B-measured v3 relation phrases, through "Declaration a call runs: get_definition.") must stay verbatim: a shorter 10-tool rewrite cut MCP use to 2 calls in 24 Hono sessions, and tools named only after the preview were not chosen. The next phrase, "Missing imports: resolve_imports(apply=true).", replaced "…refactor, not hand edits." (2026-11-29), which made the agent apply one quick fix per name. Codex reads the full `setup --apply` guidance block (`cmd/codeveloce-mcp/guidance.go`); without it the agent skipped the MCP in most sessions.
+  - `definitions()`: the **only** public catalog — twelve tools (`search_symbols`, `get_definition`, `find_references`, `get_incoming_calls`, `find_implementations`, `rename_symbol`, `describe_symbol`, `file_outline`, `check_errors`, `refactor`, `follow_definition`, `resolve_imports`) built by `wrap()` over `engineCalls()` with lean schemas and model-facing descriptions. `wrap()` normalizes absolute in-workspace paths and, for every tool except `rename_symbol` and `refactor`, attaches a warm report so a warm-up limit yields a partial result marked incomplete. `find_references` always goes through `referenceLines` (relation_view=lines); `prepareRelationInput` forces `lines` for definition/callers/implementations. `relation_view`/`source_limit`/`max_lines` are not in the public schemas. `toolAnnotations` marks `rename_symbol`, `refactor` and `resolve_imports` destructive and the rest read-only. The assist tools live in `internal/tools/assist.go`, `follow.go` and `imports.go` and render in `readable_assist.go`.
+  - `readableError`: readable-mode errors are `Error (CODE): message` plus a `Next:` step; LSP stack traces are stripped.
+  - `readable*.go`: text rendering for `--result-format readable`. The wording is behavioral: it tells the agent whether a list is complete (`metaIndicatesComplete` from `meta.complete`/`meta.truncated`) so it does not re-call the tool or rg. Empty results say what to check (`No declaration found…`, `No callers found…`) rather than reading as a final answer; partial results carry an `Incomplete: …` line. "Edit these lines" wording previously caused 3× duplicate `find_references` calls — keep list-task and edit-task wording separate.
+- **`internal/tools`** — `Engine` implements the LSP operations (search, relations, hierarchy, rename/edits; `DocumentSymbols` backs `doctor --probe`; `CheckErrors` backs `check_errors`). Key cross-cutting pieces:
+  - `helpers.go` target resolution: `path` + `name`/`symbol_path` resolve the declaration line when `line` is missing or wrong.
+  - `warm.go` bounded project warm-up: TypeScript/Pyright only see opened files, so candidate files containing the symbol spelling are `didOpen`ed under limits (40000 files / 512 MiB / 512 matching files). The candidate list is cached per query and invalidated when any source file changes. For TS `find_references`, test files (`.test.ts`/`.spec.ts`…) are warmed explicitly because configs like Hono's `tsconfig.build` exclude them.
+  - `relation_source.go` / source budgets: engine-level `limit`/`source_limit` (distinct enclosing bodies, repeats get `source_reused`). Not reachable from the public schemas, but still tested.
+  - Result `meta.Complete` must be `!truncated` (engine.go, hierarchy.go).
+- **`internal/language/profile.go`** — MCP `language` ↔ LSP profile ↔ extensions (e.g. `typescript` → `typescript-javascript`). **`internal/onboard`** — project detection and default server commands. Adding a language touches both (see CONTRIBUTING.md).
+- **`internal/managedlsp`** — `--auto-install-lsp`: pinned servers installed once into `~/.cache/codeveloce-mcp/servers/` (override `CODEVELOCE_CACHE_DIR`) and launched by absolute path.
+- **`internal/document`** (open-document store, UTF-16 positions), **`internal/symbol`** (session-local `symbol_id` registry), **`internal/normalize`** (LSP → core types).
+- `skills/codeveloce-mcp-setup/` is the setup skill shipped in the Claude/Codex plugins.
+
+README.md keeps older benchmark history, labelled by the architecture it measured. If docs and code disagree, trust `definitions()`. `docs/handover-*.md` records the latest state and open work.
+
+## Using codeveloce while working here
+
+Follow the LSP usage guide in `AGENTS.md`. When `codeveloce` is connected, prefer semantic LSP requests for definitions, exact references, callers, implementations and safe rename. Use `rg` for literal text; **do not force arbitrary LSP calls**. If the file and symbol are already known, target them directly instead of searching the entire repository.
+
+The MCP exposes twelve tools: `search_symbols`, `get_definition`, `find_references`, `get_incoming_calls`, `find_implementations`, `rename_symbol`, `describe_symbol`, `file_outline`, `check_errors`, `refactor`, `follow_definition`, `resolve_imports`.
+
+For compile or type problems, run the failing build/test first, then `get_definition(path, name)` for the mismatched declaration and `find_references` / `get_incoming_calls` for impact. For behavioral regressions, establish a failing test, then use the same relation tools. Neither text grep nor LSP replaces behavioral tests.
+
+The relation tools always return one matching line per location; `include_source=true` on `search_symbols` returns a body only when exactly one declaration matches. Avoid rereading lines already returned. Keep `path` separate from `symbol_path` (Go methods as `Type.Method`). For renames, call `rename_symbol(apply=true)` directly and verify the actual diff; `apply=false` only previews. In readable mode, follow an error's `Next:` line and treat an `Incomplete:` line as a partial result.
+
+Use application tests and static checks normally; report blocked dependencies rather than repeatedly retrying an unavailable database. If MCP is not connected, continue with ordinary search/edit/test tools.
+
+Commits use Japanese Conventional Commits. Do not commit or push without an explicit request.

@@ -11,10 +11,10 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/tamutamu/simple-lsp-mcp/internal/core"
-	"github.com/tamutamu/simple-lsp-mcp/internal/language"
-	"github.com/tamutamu/simple-lsp-mcp/internal/lsp/protocol"
-	"github.com/tamutamu/simple-lsp-mcp/internal/normalize"
+	"github.com/tamutamu/codeveloce-mcp/internal/core"
+	"github.com/tamutamu/codeveloce-mcp/internal/language"
+	"github.com/tamutamu/codeveloce-mcp/internal/lsp/protocol"
+	"github.com/tamutamu/codeveloce-mcp/internal/normalize"
 )
 
 type editPreview struct {
@@ -109,15 +109,19 @@ func (e *Engine) workspaceEditPlan(edit protocol.WorkspaceEdit, encoding string)
 			return nil, nil, 0, core.NewError(core.InvalidArgument, "edit target is not valid UTF-8: "+path)
 		}
 
-		// A rename can contain hundreds of edits in one source. Resolve
-		// line starts once, rather than splitting/scanning the entire file
-		// for every edit and then rescanning it for both byte offsets.
-		positions := newEditPositionIndex(original)
 		computed := make([]computedEdit, 0, len(byPath[path]))
 		for _, textEdit := range byPath[path] {
-			r, start, end, err := positions.rangeAt(textEdit.Range, encoding)
+			r, err := rangeFromText(original, textEdit.Range, encoding)
 			if err != nil {
 				return nil, nil, 0, core.WithCause(core.InvalidArgument, "LSP edit has an invalid range in "+path, err)
+			}
+			start, err := byteOffsetAtCorePosition(original, r.Start)
+			if err != nil {
+				return nil, nil, 0, err
+			}
+			end, err := byteOffsetAtCorePosition(original, r.End)
+			if err != nil {
+				return nil, nil, 0, err
 			}
 			if end < start {
 				return nil, nil, 0, core.NewError(core.InvalidArgument, "LSP edit range is reversed in "+path)
@@ -137,7 +141,15 @@ func (e *Engine) workspaceEditPlan(edit protocol.WorkspaceEdit, encoding string)
 			}
 		}
 
-		updated := assembleWorkspaceEdits(original, computed)
+		updated := append([]byte(nil), original...)
+		for i := len(computed) - 1; i >= 0; i-- {
+			edit := computed[i]
+			next := make([]byte, 0, len(updated)-(edit.end-edit.start)+len(edit.preview.NewText))
+			next = append(next, updated[:edit.start]...)
+			next = append(next, edit.preview.NewText...)
+			next = append(next, updated[edit.end:]...)
+			updated = next
+		}
 		edits := make([]editPreview, len(computed))
 		for i, edit := range computed {
 			edits[i] = edit.preview
@@ -147,24 +159,6 @@ func (e *Engine) workspaceEditPlan(edit protocol.WorkspaceEdit, encoding string)
 		editCount += len(edits)
 	}
 	return plan, preview, editCount, nil
-}
-
-// assembleWorkspaceEdits applies validated, non-overlapping edits in source
-// order. Rebuilding the entire file once per edit was O(file bytes * edits)
-// in both allocations and copied bytes, especially costly for large renames.
-func assembleWorkspaceEdits(original []byte, edits []computedEdit) []byte {
-	size := len(original)
-	for _, edit := range edits {
-		size += len(edit.preview.NewText) - (edit.end - edit.start)
-	}
-	updated := make([]byte, 0, size)
-	cursor := 0
-	for _, edit := range edits {
-		updated = append(updated, original[cursor:edit.start]...)
-		updated = append(updated, edit.preview.NewText...)
-		cursor = edit.end
-	}
-	return append(updated, original[cursor:]...)
 }
 
 // applyWorkspaceEditPlan writes only after the complete edit was validated.

@@ -1,6 +1,6 @@
 package tools
 
-import "github.com/tamutamu/simple-lsp-mcp/internal/core"
+import "github.com/tamutamu/codeveloce-mcp/internal/core"
 
 // Symbol discovery returns *identities*, not full source trees. A caller can
 // request the legacy full shape explicitly when exact ranges are needed.
@@ -36,12 +36,4 @@ func projectSymbols(symbols []core.SymbolSummary, detail string) any {
 		out = append(out, y)
 	}
 	return out
-}
-
-func projectSymbolPage(page map[string]any, detail string) map[string]any {
-	symbols, ok := page["symbols"].([]core.SymbolSummary)
-	if ok {
-		page["symbols"] = projectSymbols(symbols, detail)
-	}
-	return page
 }

@@ -6,7 +6,7 @@ import (
 	"encoding/hex"
 	"sync"
 
-	"github.com/tamutamu/simple-lsp-mcp/internal/core"
+	"github.com/tamutamu/codeveloce-mcp/internal/core"
 )
 
 // Record stores metadata needed to resolve a symbol in one MCP session.

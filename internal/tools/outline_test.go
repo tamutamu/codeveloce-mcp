@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tamutamu/simple-lsp-mcp/internal/core"
+	"github.com/tamutamu/codeveloce-mcp/internal/core"
 )
 
 func TestOutlinePreservesNavigationAndNestedDeclarations(t *testing.T) {

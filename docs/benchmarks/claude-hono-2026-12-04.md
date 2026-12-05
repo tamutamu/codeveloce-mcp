@@ -1,0 +1,106 @@
+# Claude Code on Hono and Hugo, with and without codeveloce-mcp (4 December 2026)
+
+## Setup
+
+- Claude Code 2.1.330, `claude -p --model claude-sonnet-5-5`, `--dangerously-skip-permissions`.
+- Both arms: `--setting-sources project --strict-mcp-config`, so the user's CLAUDE.md, hooks, plugins and other MCP servers are excluded (checked with a probe session). The workspace `CLAUDE.md` holds the same three work rules in both arms.
+- MCP arms add the codeveloce server and the usage block `setup --apply` writes (`--append-system-prompt`, as it would be read from `~/.claude/CLAUDE.md`).
+- Corpus: [Hono](https://github.com/honojs/hono) `75ff8e3`, a fresh clone per session. Thirteen `hono-plain-*` tasks from `hono_tasks.py`: ordinary Japanese requests that name no tool and no answer. List answers are graded against the TypeScript compiler (`hono_oracle.py`), edits by tests and `tsc`.
+- A wrong answer is sent back on the same session up to three times; time and cost are summed over attempts.
+- Arms:
+  - `baseline`: Claude Code alone.
+  - `mcp`: the MCP started cold with the session (fresh clone, no daemon).
+  - `mcp-warm`: `--shared`, attached to a daemon that already loaded the project, as a second session in a repository the user works in would find it. The warm-up call is not counted.
+- Harness: `docs/benchmarks/compare_claude.py`. Raw CSVs, traces and grades: `~/.local/share/codeveloce-ab/claude-v{1,2,3,4}`.
+
+## Run 1: baseline vs cold MCP (interleaved, 3 laps)
+
+All 78 sessions passed. Median time:
+
+| Task | baseline | mcp (cold) |
+| --- | ---: | ---: |
+| Add a method to an interface and every implementer | 93.7s | 47.0s |
+| List callers | 16.6s | 11.5s |
+| Add missing imports | 34.1s | 26.0s |
+| File outline | 11.6s | 8.6s |
+| Rename with a same-named decoy | 22.8s | 40.8s |
+| List every use | 11.4s | 18.0s |
+| Change a return contract | 29.0s | 39.6s |
+| Find the declaration a call runs | 11.9s | 14.7s |
+
+Two causes were found in the traces:
+
+1. **Cold start.** In `refs`, 9 of 15 seconds were tool time: tsserver loading the project on the first call. This is what the shared daemon removes.
+2. **Rename leftovers.** The LSP rename does not touch doc comments (`* mergePath('/api')`) or test titles (`describe('mergePath')`). The agent grepped, sed-edited them and reran the tests. `rename_symbol` now rewrites those mentions inside the files the server edited (never in files it did not edit, such as the decoy). Rerun: 41 / 44 / 32 s became 20 / 17 / 22 s.
+
+## Run 3: baseline vs warm MCP (interleaved, 3 laps)
+
+An earlier warm run made after run 1 also sped up tasks that never called the MCP, so arms are now always interleaved. All 78 sessions passed. Medians:
+
+| Task | Time | Cost | First-attempt pass |
+| --- | ---: | ---: | --- |
+| List every implementer of an interface | 17.8s → 6.4s (−64%) | −32% | 2/3 → 3/3 |
+| Find the declaration a call runs | 13.3s → 8.5s (−36%) | −12% | |
+| List callers | 11.0s → 8.1s (−26%) | −24% | 2/3 → 3/3 |
+| Rename with a same-named decoy | 17.9s → 13.5s (−25%) | ±0 | |
+| Add a method to an interface and every implementer | 42.4s → 32.8s (−23%) | −7% | |
+| File outline | 9.4s → 7.6s (−19%) | ±0 | |
+| List every use | 8.7s → 8.1s (−7%) | ±0 | |
+| Members of a type | 10.6s → 17.8s (+68%) | +138% | 3/3 → 1/3 |
+| Change a return contract (MCP not called) | 23.9s → 31.8s (+33%) | +21% | |
+
+`describe_symbol` listed fields and methods alike, and the agent answered fields (`raw`, `path`, …) as methods in two of three runs. Members are now labelled `method`, `getter`, `setter`, `field`, `field (function)` or `constructor`.
+
+Other changes made from these traces:
+
+- A call missing a required argument (Claude Code can call a deferred MCP tool before loading its schema) now gets the list of missing parameters and an example call.
+- `check_errors` without paths also checks the files that import the changed ones, so an interface change reports its broken implementers instead of "No errors" for the edited file. It is not faster than `tsc` on Hono (1.9 s warm vs 2.1 s); the gain is coverage, including test files that `tsconfig.build.json` excludes.
+
+## Run 4: final build (interleaved, 3 laps)
+
+Build with mention rewriting, member kinds, missing-argument errors and `check_errors` dependents; baseline and `mcp-warm` alternate. Medians:
+
+| Task | Time | Cost | First-attempt pass |
+| --- | ---: | ---: | --- |
+| List callers | 20.6s → 8.4s (−59%) | −64% | 1/3 → 3/3 |
+| List every implementer of an interface | 12.3s → 6.7s (−46%) | −31% | 3/3 → 3/3 |
+| Find the declaration a call runs | 12.9s → 8.4s (−35%) | −14% | 2/3 (one run never passed) → 3/3 |
+| File outline | 9.0s → 7.6s (−16%) | ±0 | |
+| Change a return contract | 27.4s → 23.7s (−14%) | ±0 | |
+| Fix a decode bug from a symptom | 21.5s → 18.6s (−13%) | −7% | 2/3 → 3/3 |
+| Add a method to an interface and every implementer | 39.1s → 36.2s (−7%) | +12% | |
+| Fix a query bug from a symptom | 14.8s → 13.8s (−7%) | +9% | |
+| List every use | 8.4s → 7.7s (−8%) | ±0 | 2/3 → 3/3 |
+| Rename with a same-named decoy | 14.0s → 13.3s (−5%) | −3% | |
+| Members of a type | 9.3s → 9.1s (−2%) | +12% | 3/3 → 3/3 |
+| Add missing imports | 21.3s → 22.5s (+6%) | +11% | 3/3 → 2/3 |
+| Find declarations by name | 7.2s → 8.9s (+24%) | +11% | |
+
+Totals over the 39 sessions per arm: **823 s → 589 s (−28%)**, **$3.23 → $2.66 (−18%)**, first-attempt pass **34/39 → 38/39**, final pass **38/39 → 39/39**. The baseline run that never passed answered `hono-plain-def` with a same-named helper three times.
+
+The `imports` retry came from a `search_symbols` bug, not the agent: `resolve_imports` reported `deleteCookie` as "not exported" although `src/helper/cookie/index.ts` exports it. typescript-language-server runs tsserver's navto with the most recently used open file, so a search that had just opened files of another tsconfig project could miss a declaration and still report a complete, empty result. On Hono, after a `find_references` warm-up, `resolve_imports` with seven names missed one or two names in 3 of 4 calls. `workspace/symbol` now first makes each candidate file that declares the name the most recently used one (a hover), one query per such file, and merges the answers: 0 of 4 calls missed a name. This fix landed after run 4.
+
+`search` (+24%) and the two symptom tasks never called the MCP, so their differences are run-to-run variation plus the cost of the extra instructions; `iface` and `imports` used it once or twice without a time gain.
+
+## Run 5: search fix check on Hono (interleaved, 3 laps)
+
+After the `search_symbols` fix: `imports` 22.3s → 22.1s with every MCP run correct on the first attempt (it had one retry in run 4), `def` 12.3s → 8.5s (−31%, as in run 4). `search` 6.9s → 9.6s never called the MCP in either arm; both arms answered with `rg`, and the MCP runs took one extra `rg` round.
+
+## Run 6: Hugo, a Go repository (interleaved, 2 laps)
+
+Same harness with `COMPARE_CORPUS=hugo`: [Hugo](https://github.com/gohugoio/hugo) `6abdaca`, eleven English tasks from `compare_mcp.py` (graded by hidden tests, `go build` and expected answers), gopls, `mcp-warm` arm. 2 laps per arm. Medians:
+
+| Task | Time | Cost | First-attempt pass |
+| --- | ---: | ---: | --- |
+| List every type implementing an interface (`Permalinker`) | 72.7s → 13.5s (−81%) | −76% | 1/2 → 2/2 |
+| List the direct callers of a method (`Paths.Lang`) | 92.4s → 24.2s (−74%) | −79% | 1/2 (one run never passed) → 2/2 |
+| List every call of a generic method (`Partition.GetOrCreate`) | 33.7s → 14.2s (−58%) | −59% | 1/2 → 2/2 |
+| Which method a call runs (`s.Lang()`) | 25.2s → 11.5s (−54%) | −40% | |
+| Rename a generic type's method, not same-named ones | 516.7s → 346.0s (−33%) | −37% | |
+| Rename a function, not same-named methods | 79.0s → 79.6s | +12% | |
+| Static type of a variable | 12.4s → 13.9s | +8% | |
+| Fix compile errors | 35.2s → 37.9s | +6% | |
+| Fix a failing test / find a word-count bug | 73.7s → 75.1s, 28.5s → 27.6s | ±0 to −18% | |
+| Add a method to an interface and its implementers | 53.5s → 20.2s | ±0 | MCP not called |
+
+Totals over 22 sessions per arm: **2046 s → 1328 s (−35%)**, **$2.30 → $1.27 (−45%)**, first-attempt pass **19/22 → 22/22**, final pass **21/22 → 22/22**. The interface-method row never called the MCP, so its difference is not credited to it. Raw data: `~/.local/share/codeveloce-ab/claude-hugo-v1`.

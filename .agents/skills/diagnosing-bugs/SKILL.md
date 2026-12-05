@@ -9,6 +9,21 @@ A discipline for hard bugs. Skip phases only when explicitly justified.
 
 When exploring the codebase, read `CONTEXT.md` (if it exists) to get a clear mental model of the relevant modules, and check ADRs in the area you're touching.
 
+## LSP evidence for Go bugs (when codeveloce is connected)
+
+After a failing compiler/test command gives you a concrete file or symbol, use the smallest semantic query that answers the next question, **before a broad source search**:
+
+| Symptom | First semantic query | Why it helps |
+| --- | --- | --- |
+| Go type/compile error | Run the failing `go test` / build, then `get_definition(path, name)` at the reported site | Resolves the mismatched declaration through embedding/imports |
+| Behavior bug with a suspected symbol name but unknown file | `search_symbols(query="Name")` (`include_source=true` returns the body when exactly one declaration matches) | Exact declaration without broad path search |
+| Runtime output violates an assertion | `search_symbols` / `get_definition` to locate the implementation, then read it | Current implementation without dumping unrelated files |
+| Suspected wrong caller / affected tests | `get_incoming_calls(path, symbol_path)` or `find_references(path, symbol_path)` | Exact call sites and use lines, not unrelated text hits |
+| Interface change impact | `find_implementations(path, symbol_path)` | Implementers including embedding that `rg` misses |
+
+Run a focused failing test first, fix the smallest cause, then rerun that test; run the full suite and `go vet ./...` once the fix is ready. Do not rerun an unchanged failing command without a new hypothesis. LSP cannot infer intended runtime behavior from type checking. Do not reread lines already returned by LSP; use `rg` for literal error messages or strings. If the failure already identifies the fix unambiguously, an LSP query is optional.
+
+
 ## Phase 1 — Build a feedback loop
 
 **This is the skill.** Everything else is mechanical. If you have a **tight** pass/fail signal for the bug — one that goes red on _this_ bug — you will find the cause; bisection, hypothesis-testing, and instrumentation all just consume it. If you don't have one, no amount of staring at code will save you.

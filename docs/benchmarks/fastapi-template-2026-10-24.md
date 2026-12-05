@@ -1,8 +1,8 @@
 # Coding-agent A/B evaluation: official FastAPI full-stack template
 
-Evaluation date: **2026-10-24**. Source: [fastapi/full-stack-fastapi-template](https://github.com/fastapi/full-stack-fastapi-template) at pinned commit [`b1125d883948`](https://github.com/fastapi/full-stack-fastapi-template/commit/b1125d8839482cb7bbae603ddc6d0081bf87532e). Tool under test: locally built `simple-lsp-mcp` from v0.10.2 source.
+Evaluation date: **2026-10-24**. Source: [fastapi/full-stack-fastapi-template](https://github.com/fastapi/full-stack-fastapi-template) at pinned commit [`b1125d883948`](https://github.com/fastapi/full-stack-fastapi-template/commit/b1125d8839482cb7bbae603ddc6d0081bf87532e). Tool under test: locally built `codeveloce-mcp` from v0.10.2 source.
 
-**Question:** Does enabling simple-lsp-mcp improve actual coding-agent results compared with the same agent without any MCP?
+**Question:** Does enabling codeveloce-mcp improve actual coding-agent results compared with the same agent without any MCP?
 
 ## Results
 
@@ -18,7 +18,7 @@ Six tasks, **three independent runs per task and condition**: 36 separate agent 
 | Rename: Python `get_password_hash` across app/tests | 3/3 · 3/3 | 11.73 → 17.90 | 0.0351 → 0.0793 | 2.67 → 7.00 |
 | **All tasks, equal task weighting** | **18/18 · 18/18** | **17.90 → 22.73** | **0.0560 → 0.0945** | **4.67 → 8.89** |
 
-Across these 36 runs, MCP-available agents actually invoked simple-lsp **47 times**, while agents in **both** conditions invoked Claude's own LSP **zero times**. MCP was used in all 18 treatment sessions.
+Across these 36 runs, MCP-available agents actually invoked codeveloce **47 times**, while agents in **both** conditions invoked Claude's own LSP **zero times**. MCP was used in all 18 treatment sessions.
 
 **Interpretation:** All 36 solutions passed the specified acceptance checks. MCP did not improve observed task success. In these relatively small, localized FastAPI template changes, having MCP available raised mean elapsed time **27%** and reported API cost **69%**; five of the six scenarios were slower with MCP. The search feature's difference in elapsed time was negligible. We **must not** advertise a general productivity, correctness, or cost improvement based on this experiment. This is a negative but useful baseline for future product work.
 
@@ -26,8 +26,8 @@ Across these 36 runs, MCP-available agents actually invoked simple-lsp **47 time
 
 - **Code:** each run used a fresh independent checkout of exactly the same upstream commit and started from a clean Git baseline. No changes were submitted to the upstream repository.
 - **Agent:** Claude Code 2.1.301; `claude-sonnet-5-5` (`--model sonnet`); medium effort; up to 24 turns; per-run maximum quoted API cost $0.85; fresh process and `--no-session-persistence`.
-- **Tool controls:** both conditions had the same ordinary Read, Edit, Write, Glob, Grep, Bash and ToolSearch permissions; `--strict-mcp-config`; `--disallowedTools LSP`; and `--disable-slash-commands`. The *sole intended difference* was registering one simple-lsp-mcp server in the treatment condition. No Claude LSP plugin or native Claude LSP access was involved.
-- **Instructions:** both conditions received an identical `CLAUDE.md`: when simple-lsp is connected, inspect relevant code semantically and verify the change; otherwise use ordinary tools. Upstream `.claude` and `.agents` content was excluded from **both** checkouts. The same user task prompt (see [task definitions](fastapi-template-tasks.json)) was used for both conditions, followed by this common suffix: “Work only on this official FastAPI template checkout. No PostgreSQL is running. Do not add dependencies or edit generated clients. Run syntax checks and write tests if useful.”
+- **Tool controls:** both conditions had the same ordinary Read, Edit, Write, Glob, Grep, Bash and ToolSearch permissions; `--strict-mcp-config`; `--disallowedTools LSP`; and `--disable-slash-commands`. The *sole intended difference* was registering one codeveloce-mcp server in the treatment condition. No Claude LSP plugin or native Claude LSP access was involved.
+- **Instructions:** both conditions received an identical `CLAUDE.md`: when codeveloce is connected, inspect relevant code semantically and verify the change; otherwise use ordinary tools. Upstream `.claude` and `.agents` content was excluded from **both** checkouts. The same user task prompt (see [task definitions](fastapi-template-tasks.json)) was used for both conditions, followed by this common suffix: “Work only on this official FastAPI template checkout. No PostgreSQL is running. Do not add dependencies or edit generated clients. Run syntax checks and write tests if useful.”
 - **Execution:** trials ran on one Linux workstation, at most four in parallel. Order was alternated where possible (first and third repeats generally started baseline first; second repeat MCP first). Cold agent/MCP process startup, server startup, cache and host load are included in wall time.
 - **Measurements:** elapsed time is wall time for the entire CLI process; cost is Claude Code's own reported `total_cost_usd` (an estimate, **not** a billed receipt); tool calls are agent-visible tool uses recorded from stream-json traces, including MCP calls and discovery.
 - **Result archives:** [all 36 per-run records](fastapi-template-2026-10-24.csv) list success, times, costs, tool calls, changed files and grader database. Original full conversation traces remain outside the Git repository to avoid committing potentially sensitive model/session data.
@@ -55,4 +55,4 @@ These tasks exercise genuine source edits, behavior and access control, but the 
 
 This result does not contradict the [earlier three-pair Go symbol-rename pilot](../evidence.md#coding-agent-outcome-ab-pilot-2026-10-24), which showed a reduction in tool calls on a different repository and task. **The benefit is workload-dependent.**
 
-Evidence-supported simple-lsp capabilities remain semantic LSP identity, reference navigation, caller/impact traversal, safe preview/apply renames, and post-edit diagnostics. Those are useful features, but in **this** measured workload, invoking them did not make Claude Code more effective. The right follow-up is to reduce needless semantic-tool calls/latency and test larger, ambiguous, multi-module tasks where text-based exploration truly has a higher failure rate—not to conceal these negative results or add benchmark-only MCP features.
+Evidence-supported codeveloce capabilities remain semantic LSP identity, reference navigation, caller/impact traversal, safe preview/apply renames, and post-edit diagnostics. Those are useful features, but in **this** measured workload, invoking them did not make Claude Code more effective. The right follow-up is to reduce needless semantic-tool calls/latency and test larger, ambiguous, multi-module tasks where text-based exploration truly has a higher failure rate—not to conceal these negative results or add benchmark-only MCP features.

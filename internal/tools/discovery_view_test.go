@@ -3,7 +3,7 @@ package tools
 import (
 	"testing"
 
-	"github.com/tamutamu/simple-lsp-mcp/internal/core"
+	"github.com/tamutamu/codeveloce-mcp/internal/core"
 )
 
 func TestDiscoveryReturnsOnlyInformationNeededForIdentification(t *testing.T) {
@@ -46,21 +46,6 @@ func TestDiscoveryReturnsOnlyInformationNeededForIdentification(t *testing.T) {
 	typed, ok := full.([]core.SymbolSummary)
 	if !ok || len(typed) != 1 || typed[0].Range.Start.Line != 34 {
 		t.Fatalf("full detail lost original semantics: %#v", full)
-	}
-}
-
-func TestDiscoveryProjectionPreservesPaginationAndCompleteness(t *testing.T) {
-	page := map[string]any{
-		"symbols":     []core.SymbolSummary{{Name: "Example", Kind: "class", SymbolID: "id", Path: "src/example.ts"}},
-		"next_cursor": "unchanged",
-		"meta":        core.Meta{Complete: false, Truncated: true},
-	}
-	got := projectSymbolPage(page, "compact")
-	if got["next_cursor"] != "unchanged" || got["meta"].(core.Meta).Complete {
-		t.Fatalf("paging metadata changed: %#v", got)
-	}
-	if _, ok := got["symbols"].([]map[string]any); !ok {
-		t.Fatalf("page projection unexpectedly verbose: %#v", got)
 	}
 }
 

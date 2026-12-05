@@ -2,7 +2,7 @@
 
 ## Design premise
 
-Inventory **39 coding-agent actions** first, assign each the minimum evidence it needs, then select whether Simple LSP MCP is the appropriate evidence provider. [Full Japanese action-to-information matrix](../agent-coding-information-needs.md).
+Inventory **39 coding-agent actions** first, assign each the minimum evidence it needs, then select whether Codeveloce MCP is the appropriate evidence provider. [Full Japanese action-to-information matrix](../agent-coding-information-needs.md).
 
 The resulting public surface contains 19 focused operations, not 39 wrappers: ordinary filename/text searches, editors, Git, builds and real test execution remain ordinary tools. Semantic discovery now defaults to concise handles. `inspect_symbol(view=source|signature|location)` returns the needed representation of one **actual LSP-identified declaration**; `find_references(relation_view=lines)` and the corresponding location tools add real source lines only upon request. A known path and symbol can be inspected in a single MCP call without fetching an outline first.
 
@@ -25,7 +25,7 @@ Compact workspace results decreased by **46.1%** while preserving `symbol_id`, s
 
 ## Small, independently graded Codex A/B
 
-After the prior 36-trial follow-up was blocked by Codex usage quotas (four valid search completions), the usage window became available and a **new, limited two-task paired study** was run. Same official FastAPI template, Codex CLI 0.147.0 `gpt-5.6-sol` (low effort), task prompt, pinned code, standard Codex sandbox and byte-identical `AGENTS.md` (conditional MCP-use guidance). One fresh checkout per arm/task. Codex user MCP configuration was ignored; treatment contained only this Simple LSP server. **This is an exploratory sample of two task pairs, not a complete replication or statistical demonstration.**
+After the prior 36-trial follow-up was blocked by Codex usage quotas (four valid search completions), the usage window became available and a **new, limited two-task paired study** was run. Same official FastAPI template, Codex CLI 0.147.0 `gpt-5.6-sol` (low effort), task prompt, pinned code, standard Codex sandbox and byte-identical `AGENTS.md` (conditional MCP-use guidance). One fresh checkout per arm/task. Codex user MCP configuration was ignored; treatment contained only this Codeveloce server. **This is an exploratory sample of two task pairs, not a complete replication or statistical demonstration.**
 
 | Coding task | Codex alone | Codex + action-first LSP | Independent acceptance |
 | --- | ---: | ---: | --- |

@@ -1,5 +1,5 @@
 # Go build and test artifacts
-/simple-lsp-mcp
+/codeveloce-mcp
 *.test
 *.out
 coverage.out
@@ -10,3 +10,7 @@ coverage.out
 
 # OS metadata
 .DS_Store
+
+# Python bytecode
+__pycache__/
+npm/out/

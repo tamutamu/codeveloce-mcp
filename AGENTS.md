@@ -12,9 +12,27 @@ Uses the default five canonical triage labels. See `docs/agents/triage-labels.md
 
 Uses a single-context layout. See `docs/agents/domain.md`.
 
-### Focused LSP bridge
+### LSP bridge — request the information you actually need
 
-When `simple-lsp` is connected, invoke at least one relevant LSP tool before editing source, as required by `CLAUDE.md`. If it is not connected, continue with normal tools. For example, use `search_symbols` or `get_document_symbols` to locate a declaration, `inspect_symbol(view="source")` for a targeted implementation, `find_references(relation_view="lines")` for exact uses and source lines, `get_incoming_calls` / `get_outgoing_calls` for direct call edges, and `find_implementations` or type-hierarchy tools for polymorphism. Follow up with **only** the specific relation you need. The MCP does not decide impact or implementation strategy: the coding agent does.
+**When debugging, use LSP to narrow evidence, not just for renames.** Establish a failing test or compiler error first. Then use `get_definition` for the resolved declaration, `find_references` or `get_incoming_calls` for impact and callers, and `find_implementations` for interface implementers including embedding. The LSP does not infer business expectations; tests remain the oracle. See `.agents/skills/diagnosing-bugs/SKILL.md` for the diagnosis workflow.
 
-For semantic rename use **read-only** `preview_rename`; for formatting use **read-only** `preview_format` (full profile). Call write-capable `rename_symbol(apply=true)` or `format_document(apply=true)` only with authorization; destructive annotations can block previews in noninteractive clients. When the file and declaration are known, call `inspect_symbol(path=...,symbol_path=...,view="edit")` **directly without calling an outline first**. Batch multiple known functions with `targets` (up to 8) and do not reread already returned code.
-For routine edits, choose the needed information: a compact file outline, a targeted function body via `inspect_symbol`, or only its location or signature. Do not reread entire files when the targeted source snippet suffices; use normal editing and tests afterward. After code changes, run actual tests; call `get_diagnostics` only if type/diagnostic feedback would help. Never treat diagnostics as a substitute for tests. If the MCP is not connected, continue with ordinary tools rather than installing anything.
+Use `codeveloce` for semantic questions where text matching is insufficient: exact definitions, references, callers, implementations and rename. Use `rg` for literal strings. **Do not invoke an LSP tool merely to meet a usage quota.** When the user already named the file/function, start with that exact target rather than a repository-wide `rg`; a broad search is justified only when the location is unknown.
+
+The MCP exposes twelve tools: `search_symbols`, `get_definition`, `find_references`, `get_incoming_calls`, `find_implementations`, `rename_symbol`, `describe_symbol`, `file_outline`, `check_errors`, `refactor`, `follow_definition`, `resolve_imports`.
+
+- Find the file declaring an exact identifier: `search_symbols(query=...)`. It searches every configured project language. `include_source=true` returns the body only when exactly one declaration matches.
+- Resolve what a call runs: `get_definition(path, name)`. `line` is optional; if it is missing or wrong, the declaration line of `name` in that file is used.
+- Every use, tests and aliased imports included: `find_references(path, symbol_path)`, one sorted `path:line: preview` list.
+- Callers before changing a declaration: `get_incoming_calls(path, symbol_path)` (Go methods as `Type.Method`). Each heading is the call site.
+- Interface implementers: `find_implementations(path, symbol_path)`.
+- Cross-file rename: `rename_symbol(symbol_path, new_name, path, apply=true)`, then verify the diff and run tests. `apply=false` only previews.
+- Signature, type, docs and members of a name (library types too): `describe_symbol(path, name)`.
+- Declarations of a file with line ranges, before reading it: `file_outline(path)`.
+- After editing: `check_errors()` (git-changed files) or `check_errors(paths=[...])`. It is faster than a full build but does not replace tests.
+- Missing imports, implement interface, organize imports, extract: `refactor(path, line)` lists actions, `refactor(path, line, action=N)` applies one; omit `line` for file-level actions.
+
+The relation tools always return the matching source line for each location; there are no source-body options. Pass a workspace-relative `path` (absolute paths inside the workspace are accepted) separately from `symbol_path` (a symbol name within that file, never a filename).
+
+In readable mode an empty result says what to check, an `Incomplete: …` line marks a partial result, and errors are `Error (CODE): message` plus `Next: …`. Follow the `Next:` step instead of retrying the same call.
+
+**If a response already contains the needed lines, do not reread them with `sed` or rerun the same symbol discovery.** Run real tests after editing; LSP navigation is not a substitute for tests. If the database/test service is missing, report that check as blocked instead of repeatedly retrying it.

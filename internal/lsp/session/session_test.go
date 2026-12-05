@@ -11,83 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tamutamu/simple-lsp-mcp/internal/config"
-	"github.com/tamutamu/simple-lsp-mcp/internal/core"
-	"github.com/tamutamu/simple-lsp-mcp/internal/lsp/transport"
+	"github.com/tamutamu/codeveloce-mcp/internal/config"
+	"github.com/tamutamu/codeveloce-mcp/internal/core"
+	"github.com/tamutamu/codeveloce-mcp/internal/lsp/transport"
 )
-
-func TestWaitDiagnosticsReturnsCachedEmptyReportWithoutFullDelay(t *testing.T) {
-	s := New("python", t.TempDir(), config.Server{})
-	uri := "file:///tmp/example.py"
-	s.notification(transport.Message{
-		Method: "textDocument/publishDiagnostics",
-		Params: json.RawMessage(`{"uri":"file:///tmp/example.py","diagnostics":[]}`),
-	})
-	start := time.Now()
-	got, received, err := s.WaitDiagnostics(context.Background(), uri, 2*time.Second)
-	if err != nil || !received || len(got) != 0 {
-		t.Fatalf("empty published result: ready=%v got=%v err=%v", received, got, err)
-	}
-	if time.Since(start) > 250*time.Millisecond {
-		t.Fatal("already-published diagnostics unnecessarily waited for fallback timer")
-	}
-	s.invalidateDiagnostics(uri)
-	_, received, err = s.WaitDiagnostics(context.Background(), uri, 0)
-	if err != nil || received {
-		t.Fatalf("stale diagnostics returned after a source change: ready=%v err=%v", received, err)
-	}
-}
-
-func TestWaitDiagnosticsWakesWhenServerPublishes(t *testing.T) {
-	s := New("python", t.TempDir(), config.Server{})
-	uri := "file:///tmp/example.py"
-	done := make(chan error, 1)
-	go func() {
-		_, ready, err := s.WaitDiagnostics(context.Background(), uri, 3*time.Second)
-		if err != nil {
-			done <- err
-		} else if !ready {
-			done <- fmt.Errorf("did not detect a published diagnostic")
-		} else {
-			done <- nil
-		}
-	}()
-	s.notification(transport.Message{
-		Method: "textDocument/publishDiagnostics",
-		Params: json.RawMessage(`{"uri":"file:///tmp/example.py","diagnostics":[]}`),
-	})
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(750 * time.Millisecond):
-		t.Fatal("push notification did not interrupt the three-second fallback")
-	}
-}
-
-func TestWaitDiagnosticsTimeoutIsExplicitlyIncomplete(t *testing.T) {
-	s := New("go", t.TempDir(), config.Server{})
-	_, ready, err := s.WaitDiagnostics(context.Background(), "file:///missing.go", 0)
-	if ready || err != nil {
-		t.Fatalf("missing publish incorrectly completed: ready=%v err=%v", ready, err)
-	}
-}
-
-func TestPullDiagnosticsRejectionIsSessionLocal(t *testing.T) {
-	a := New("python", t.TempDir(), config.Server{})
-	b := New("python", t.TempDir(), config.Server{})
-	if a.PullDiagnosticsKnownUnsupported() || b.PullDiagnosticsKnownUnsupported() {
-		t.Fatal("a new LSP session must not assume the pull diagnostic method is missing")
-	}
-	a.MarkPullDiagnosticsUnsupported()
-	if !a.PullDiagnosticsKnownUnsupported() {
-		t.Fatal("unsupported pull diagnostics method was not remembered")
-	}
-	if b.PullDiagnosticsKnownUnsupported() {
-		t.Fatal("a different language server inherited another session's cache")
-	}
-}
 
 func TestDecodeCapsDetectsHoverProvider(t *testing.T) {
 	if !decodeCaps(map[string]json.RawMessage{"hoverProvider": json.RawMessage("true")}, "utf-16").Hover {
@@ -126,7 +53,7 @@ func TestClientCapabilitiesAdvertisePublishDiagnostics(t *testing.T) {
 }
 
 func TestSessionStartsMCPConfiguredCommandAndArgs(t *testing.T) {
-	t.Setenv("SIMPLE_LSP_FAKE_SERVER", "1")
+	t.Setenv("CODEVELOCE_FAKE_SERVER", "1")
 	tempDir := t.TempDir()
 	content := fmt.Sprintf(".:\n  go:\n    command: %q\n    args:\n      - \"-test.run=^TestFakeLanguageServer$\"\n      - \"--\"\n", os.Args[0])
 	if err := os.WriteFile(filepath.Join(tempDir, config.ConfigFile), []byte(content), 0644); err != nil {
@@ -148,13 +75,13 @@ func TestSessionStartsMCPConfiguredCommandAndArgs(t *testing.T) {
 }
 
 func TestSessionPassesConfiguredEnvSettingsAndInitializationOptions(t *testing.T) {
-	t.Setenv("SIMPLE_LSP_FAKE_SERVER", "1")
-	t.Setenv("SIMPLE_LSP_FAKE_SERVER_ASSERT_CONFIG", "1")
+	t.Setenv("CODEVELOCE_FAKE_SERVER", "1")
+	t.Setenv("CODEVELOCE_FAKE_SERVER_ASSERT_CONFIG", "1")
 	tempDir := t.TempDir()
 	s := New("go", tempDir, config.Server{
 		Command: os.Args[0],
 		Args:    []string{"-test.run=^TestFakeLanguageServer$", "--"},
-		Env:     map[string]string{"SIMPLE_LSP_CHILD_OPTION": "configured"},
+		Env:     map[string]string{"CODEVELOCE_CHILD_OPTION": "configured"},
 		Settings: map[string]any{
 			"analysis": map[string]any{"mode": "strict"},
 		},
@@ -173,7 +100,7 @@ func TestSessionPassesConfiguredEnvSettingsAndInitializationOptions(t *testing.T
 }
 
 func TestManagerRejectsUnconfiguredProfile(t *testing.T) {
-	_, err := NewManager(t.TempDir(), map[string][]config.Server{}).For("go")
+	_, err := NewManager(t.TempDir(), map[string][]config.Server{}).ForPath("go", "")
 	var appErr *core.AppError
 	if !errors.As(err, &appErr) || appErr.Code != core.UnsupportedLanguage {
 		t.Fatalf("For error = %v", err)
@@ -181,7 +108,7 @@ func TestManagerRejectsUnconfiguredProfile(t *testing.T) {
 }
 
 func TestFakeLanguageServer(t *testing.T) {
-	if os.Getenv("SIMPLE_LSP_FAKE_SERVER") != "1" {
+	if os.Getenv("CODEVELOCE_FAKE_SERVER") != "1" {
 		return
 	}
 	r := bufio.NewReader(os.Stdin)
@@ -189,8 +116,8 @@ func TestFakeLanguageServer(t *testing.T) {
 	if err != nil || request.Method != "initialize" || request.ID == nil {
 		t.Fatalf("initialize = %#v, %v", request, err)
 	}
-	if os.Getenv("SIMPLE_LSP_FAKE_SERVER_ASSERT_CONFIG") == "1" {
-		if os.Getenv("SIMPLE_LSP_CHILD_OPTION") != "configured" {
+	if os.Getenv("CODEVELOCE_FAKE_SERVER_ASSERT_CONFIG") == "1" {
+		if os.Getenv("CODEVELOCE_CHILD_OPTION") != "configured" {
 			t.Fatalf("configured child environment was not propagated")
 		}
 		var params map[string]any
@@ -206,7 +133,7 @@ func TestFakeLanguageServer(t *testing.T) {
 	if notification, err := readMessage(r); err != nil || notification.Method != "initialized" {
 		t.Fatalf("initialized = %#v, %v", notification, err)
 	}
-	if os.Getenv("SIMPLE_LSP_FAKE_SERVER_ASSERT_CONFIG") == "1" {
+	if os.Getenv("CODEVELOCE_FAKE_SERVER_ASSERT_CONFIG") == "1" {
 		configuration, err := readMessage(r)
 		if err != nil || configuration.Method != "workspace/didChangeConfiguration" {
 			t.Fatalf("configuration = %#v, %v", configuration, err)
@@ -267,69 +194,42 @@ func TestForAllIncludesEveryMonorepoServer(t *testing.T) {
 	}
 }
 
-func TestVersionedPushDiagnosticsRejectStaleAfterEdit(t *testing.T) {
-	s := New("python", t.TempDir(), config.Server{})
-	uri := "file:///tmp/edited.py"
-	publish := func(version string, message string) {
-		t.Helper()
-		s.notification(transport.Message{
-			Method: "textDocument/publishDiagnostics",
-			Params: json.RawMessage(fmt.Sprintf(
-				`{"uri":%q,"version":%s,"diagnostics":[{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":1}},"message":%q}]}`,
-				uri, version, message)),
-		})
+// check_errors needs to tell a fresh publish from an old one: an empty list
+// from before the last edit is not "no errors".
+func TestPublishedDiagnosticsRecordVersionAndTime(t *testing.T) {
+	s := New("typescript-javascript", t.TempDir(), config.Server{})
+	before := time.Now()
+	s.notification(transport.Message{Method: "textDocument/publishDiagnostics",
+		Params: json.RawMessage(`{"uri":"file:///a.ts","version":3,"diagnostics":[{"message":"bad","range":{"start":{"line":0,"character":0},"end":{"line":0,"character":1}}}]}`)})
+	got, ok := s.PublishedDiagnostics("file:///a.ts")
+	if !ok || got.Version != 3 || len(got.Diagnostics) != 1 || got.At.Before(before) {
+		t.Fatalf("published = %+v, %v", got, ok)
 	}
-	s.noteDocumentVersion(uri, 1)
-	publish("1", "old error")
-	got, ready, err := s.WaitDiagnostics(context.Background(), uri, 0)
-	if err != nil || !ready || len(got) != 1 || got[0].Message != "old error" {
-		t.Fatalf("initial report: ready=%v got=%v err=%v", ready, got, err)
+	s.notification(transport.Message{Method: "textDocument/publishDiagnostics", Params: json.RawMessage(`{"uri":"file:///b.ts","diagnostics":[]}`)})
+	if got, ok := s.PublishedDiagnostics("file:///b.ts"); !ok || got.Version != -1 {
+		t.Fatalf("unversioned publish = %+v, %v", got, ok)
 	}
-
-	// didChange invalidates the previous result. A delayed version-1
-	// notification must not revive it or claim the edited file is clean.
-	s.noteDocumentVersion(uri, 2)
-	publish("1", "stale error")
-	_, ready, err = s.WaitDiagnostics(context.Background(), uri, 0)
-	if err != nil || ready {
-		t.Fatalf("stale version accepted: ready=%v err=%v", ready, err)
-	}
-	publish("2", "current error")
-	got, ready, err = s.WaitDiagnostics(context.Background(), uri, 0)
-	if err != nil || !ready || len(got) != 1 || got[0].Message != "current error" {
-		t.Fatalf("current version missing: ready=%v got=%v err=%v", ready, got, err)
-	}
-	// An out-of-order stale result must also not overwrite a current one.
-	publish("1", "late stale error")
-	got, ready, err = s.WaitDiagnostics(context.Background(), uri, 0)
-	if err != nil || !ready || len(got) != 1 || got[0].Message != "current error" {
-		t.Fatalf("current report overwritten: ready=%v got=%v err=%v", ready, got, err)
+	if _, ok := s.PublishedDiagnostics("file:///c.ts"); ok {
+		t.Fatal("a file with no publish reported one")
 	}
 }
 
-func TestVersionlessPushDiagnosticsRemainsSupported(t *testing.T) {
-	s := New("python", t.TempDir(), config.Server{})
-	uri := "file:///tmp/legacy.py"
-	s.noteDocumentVersion(uri, 4)
-	s.notification(transport.Message{
-		Method: "textDocument/publishDiagnostics",
-		Params: json.RawMessage(`{"uri":"file:///tmp/legacy.py","diagnostics":[]}`),
-	})
-	got, ready, err := s.WaitDiagnostics(context.Background(), uri, 0)
-	if err != nil || !ready || len(got) != 0 {
-		t.Fatalf("versionless push report lost: ready=%v got=%v err=%v", ready, got, err)
+// Refactors in typescript-language-server run as commands; the server sends
+// workspace/applyEdit back. Only inside an explicit capture are they accepted.
+func TestApplyEditIsAcceptedOnlyWhileCapturing(t *testing.T) {
+	s := New("typescript-javascript", t.TempDir(), config.Server{})
+	edit := transport.Message{Method: "workspace/applyEdit", Params: json.RawMessage(`{"edit":{"changes":{"file:///a.ts":[]}}}`)}
+	if res, _ := s.serverRequest(context.Background(), edit); res.(map[string]any)["applied"] != false {
+		t.Fatalf("applyEdit outside a capture = %v", res)
 	}
-}
-
-func TestVersionedPushDiagnosticsForUntrackedDocument(t *testing.T) {
-	s := New("python", t.TempDir(), config.Server{})
-	uri := "file:///tmp/not-yet-open.py"
-	s.notification(transport.Message{
-		Method: "textDocument/publishDiagnostics",
-		Params: json.RawMessage(`{"uri":"file:///tmp/not-yet-open.py","version":7,"diagnostics":[]}`),
-	})
-	_, ready, err := s.WaitDiagnostics(context.Background(), uri, 0)
-	if err != nil || !ready {
-		t.Fatalf("untracked file report rejected: ready=%v err=%v", ready, err)
+	s.BeginEditCapture()
+	if res, _ := s.serverRequest(context.Background(), edit); res.(map[string]any)["applied"] != true {
+		t.Fatalf("applyEdit inside a capture = %v", res)
+	}
+	if edits := s.EndEditCapture(); len(edits) != 1 || edits[0].Changes["file:///a.ts"] == nil {
+		t.Fatalf("captured = %+v", edits)
+	}
+	if edits := s.EndEditCapture(); len(edits) != 0 {
+		t.Fatal("a second end returned edits again")
 	}
 }

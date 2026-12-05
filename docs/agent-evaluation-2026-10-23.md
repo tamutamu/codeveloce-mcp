@@ -3,14 +3,14 @@
 - **Date:** 2026-10-23 (Asia/Tokyo)
 - **Status:** Exploratory, **one run per task and condition**, not a statistically significant benchmark.
 - **Upstream:** [`fastapi/full-stack-fastapi-template`](https://github.com/fastapi/full-stack-fastapi-template), pinned at `b1125d8839482cb7bbae603ddc6d0081bf87532e` (2026-10-15).
-- **simple-lsp-mcp:** local HEAD `c98a23a` (built from checkout, not the installed release).
+- **codeveloce-mcp:** local HEAD `c98a23a` (built from checkout, not the installed release).
 - **Agent:** Claude Code CLI 2.1.220, Sonnet, medium effort, `--max-turns 16`, `--max-budget-usd 0.55`, `--no-session-persistence`, `--strict-mcp-config`, `--permission-mode dontAsk`.
-- **Allowed tools:** Read, Glob, Grep, Edit, Write, Bash and `mcp__simple-lsp__*` (the latter was only available in MCP arms).
+- **Allowed tools:** Read, Glob, Grep, Edit, Write, Bash and `mcp__codeveloce__*` (the latter was only available in MCP arms).
 **Environment:** each run used a separate clean clone of the exact upstream commit. No upstream code was pushed or committed.
 
 ## Question
 
-Does telling Claude Code to use `simple-lsp-mcp` improve a real, cross-file code-change task over its built-in tools? In particular, does LSP-based semantic rename increase correctness, reduce time or cost, or make the completion check more reliable?
+Does telling Claude Code to use `codeveloce-mcp` improve a real, cross-file code-change task over its built-in tools? In particular, does LSP-based semantic rename increase correctness, reduce time or cost, or make the completion check more reliable?
 
 ## Task definitions and objective oracle
 
@@ -21,10 +21,10 @@ Does telling Claude Code to use `simple-lsp-mcp` improve a real, cross-file code
 All conditions received the **same task-specific prompt**. All used the same common `CLAUDE.md` guidance: make minimal behavior-preserving changes inside the checkout; do not modify generated client code, commit or push; report unavailable tests accurately.
 
 - **Standard:** no MCP server configured and no extra tool-use guidance.
-- **MCP / full:** configured `simple-lsp-mcp`, plus `CLAUDE.md` explicitly encouraging semantic discovery/refactoring with `find_symbol`, `get_symbol_context`/`impact_analysis`, `rename_symbol(apply=true)` and follow-up diagnostics. Claude also called `verify_change`.
+- **MCP / full:** configured `codeveloce-mcp`, plus `CLAUDE.md` explicitly encouraging semantic discovery/refactoring with `find_symbol`, `get_symbol_context`/`impact_analysis`, `rename_symbol(apply=true)` and follow-up diagnostics. Claude also called `verify_change`.
 - **MCP / rename only:** configured the same MCP, with a focused `CLAUDE.md` instruction to use `find_symbol` / `rename_symbol` where supported. Explicitly disabled `verify_change` in this arm to isolate rename cost after the full arms revealed a hang. This is a diagnostic follow-up, **not** an unbiased replacement for the full arm.
 
-Each MCP workspace used a project-local `.simple-lsp.yaml` with `backend` routed to `pyright-langserver --stdio` and `frontend` routed to `typescript-language-server --stdio`. All CLI invocations used isolated `--mcp-config` and `--strict-mcp-config`, so the standard arm could not silently access simple-lsp.
+Each MCP workspace used a project-local `.codeveloce.yaml` with `backend` routed to `pyright-langserver --stdio` and `frontend` routed to `typescript-language-server --stdio`. All CLI invocations used isolated `--mcp-config` and `--strict-mcp-config`, so the standard arm could not silently access codeveloce.
 
 ## Results
 
@@ -89,7 +89,7 @@ Clone the pinned upstream commit into separate disposable folders. For both cond
 
 ```md
 ## Semantic development tools
-For symbol discovery and refactoring, prefer the configured simple-lsp MCP tools over raw text replacement.
+For symbol discovery and refactoring, prefer the configured codeveloce MCP tools over raw text replacement.
 Use `find_symbol` or `search_symbols` to identify the exact symbol, `get_symbol_context`/`impact_analysis` to inspect references as needed, and `rename_symbol` with `apply=true` for a semantic rename when supported. If the LSP fails, fall back to standard editing and state the failure. After edits, check related diagnostics where feasible.
 ```
 

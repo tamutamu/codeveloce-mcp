@@ -4,9 +4,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tamutamu/simple-lsp-mcp/internal/core"
-	"github.com/tamutamu/simple-lsp-mcp/internal/lsp/protocol"
-	"github.com/tamutamu/simple-lsp-mcp/internal/normalize"
+	"github.com/tamutamu/codeveloce-mcp/internal/core"
+	"github.com/tamutamu/codeveloce-mcp/internal/lsp/protocol"
+	"github.com/tamutamu/codeveloce-mcp/internal/normalize"
 )
 
 // symbolNode is one document symbol carrying its resolved symbol path and
@@ -46,38 +46,24 @@ func joinSymbolPath(segments []string) string {
 	return strings.Join(escaped, symbolPathSeparator)
 }
 
-// siblingSegments assigns unique raw path segments to siblings. The first
-// occurrence keeps its literal LSP name; duplicates get a #N suffix and
-// anonymous symbols start at #<index>. Reserve *all* literal sibling names
-// before assigning suffixes: otherwise ["Run", "Run", "Run#2"] produces two
-// "Run#2" paths and an exact semantic target can resolve to the wrong symbol.
+// siblingSegments assigns each document symbol in one sibling group a raw
+// path segment: the symbol's own name, disambiguated when a name repeats
+// ("createUser", "createUser#2", "createUser#3", ...), or "#<index>" when
+// the symbol has no name at all.
 func siblingSegments(vs []protocol.DocumentSymbol) []string {
 	segments := make([]string, len(vs))
-	reserved := make(map[string]bool, len(vs))
-	used := make(map[string]bool, len(vs))
-	for _, v := range vs {
-		if v.Name != "" {
-			reserved[v.Name] = true
-		}
-	}
+	counts := map[string]int{}
 	for i, v := range vs {
-		base := v.Name
-		if base == "" {
-			base = "#" + strconv.Itoa(i)
+		if v.Name == "" {
+			segments[i] = "#" + strconv.Itoa(i)
+			continue
 		}
-		segment := base
-		// A generated anonymous name must not steal a literal name that
-		// appears later in the LSP response.
-		if used[segment] || (v.Name == "" && reserved[segment]) {
-			for suffix := 2; ; suffix++ {
-				segment = base + "#" + strconv.Itoa(suffix)
-				if !used[segment] && !reserved[segment] {
-					break
-				}
-			}
+		counts[v.Name]++
+		if counts[v.Name] == 1 {
+			segments[i] = v.Name
+		} else {
+			segments[i] = v.Name + "#" + strconv.Itoa(counts[v.Name])
 		}
-		segments[i] = segment
-		used[segment] = true
 	}
 	return segments
 }
@@ -88,17 +74,17 @@ func siblingSegments(vs []protocol.DocumentSymbol) []string {
 // (unescaped, already disambiguated) path segments of every enclosing
 // symbol; containerName is the immediate parent's raw name, or "" at the
 // document root.
-func walkDocument(text []byte, encoding string, vs []protocol.DocumentSymbol, parents []string, containerName string) ([]symbolNode, error) {
+func walkDocument(text []byte, encoding string, vs []protocol.DocumentSymbol, parents []string, containerName string) []symbolNode {
 	segs := siblingSegments(vs)
 	out := make([]symbolNode, 0, len(vs))
 	for i, v := range vs {
 		rr, err := rangeFromText(text, v.Range, encoding)
 		if err != nil {
-			return nil, core.WithCause(core.IncompleteSearch, "invalid LSP range for document symbol "+v.Name, err)
+			continue
 		}
 		sr, err := rangeFromText(text, v.SelectionRange, encoding)
 		if err != nil {
-			return nil, core.WithCause(core.IncompleteSearch, "invalid LSP selection range for document symbol "+v.Name, err)
+			continue
 		}
 		segments := make([]string, len(parents)+1)
 		copy(segments, parents)
@@ -114,14 +100,11 @@ func walkDocument(text []byte, encoding string, vs []protocol.DocumentSymbol, pa
 			SelectionRange: sr,
 		}
 		if len(v.Children) > 0 {
-			node.Children, err = walkDocument(text, encoding, v.Children, segments, v.Name)
-			if err != nil {
-				return nil, err
-			}
+			node.Children = walkDocument(text, encoding, v.Children, segments, v.Name)
 		}
 		out = append(out, node)
 	}
-	return out, nil
+	return out
 }
 
 // parseSymbolPath splits a user-supplied symbol path into its raw
@@ -156,7 +139,7 @@ func matchNodes(nodes []symbolNode, segments []string, anchored bool) []symbolNo
 	walk = func(ns []symbolNode) {
 		for _, n := range ns {
 			switch {
-			case segmentsEqual(n.Segments, segments):
+			case segmentsEqual(n.Segments, segments) || receiverMethodMatch(n.Segments, segments) || dottedContainerMatch(n, segments):
 				exact = append(exact, n)
 			case !anchored && (suffixMatch(n.Segments, segments) || qualifiedLeafMatch(n.Segments, segments)):
 				suffix = append(suffix, n)
@@ -186,29 +169,77 @@ func segmentsEqual(a, b []string) bool {
 }
 
 // suffixMatch reports whether requested is a trailing subsequence of full.
-// qualifiedLeafMatch accepts a human-facing method name when an LSP reports
-// a flat receiver-qualified symbol such as "(*Engine).FindSymbol". Go methods
-// are often requested as "Engine/FindSymbol" although the documentSymbol
-// response has no receiver node. Exact and anchored symbol paths still use
-// the server-provided name, and multiple receiver matches remain ambiguous.
+// qualifiedLeafMatch accepts the human-facing method name when an LSP reports
+// a flat receiver-qualified symbol such as "(*Engine).FindSymbol". Exact or
+// anchored paths still use the server-provided name, and multiple receiver
+// matches remain ambiguous rather than being guessed.
 func qualifiedLeafMatch(full, requested []string) bool {
-	if len(full) != 1 || (len(requested) != 1 && len(requested) != 2) {
+	if len(full) != 1 || len(requested) != 1 {
 		return false
 	}
 	name := full[0]
 	dot := strings.LastIndex(name, ".")
-	if dot < 0 || dot+1 >= len(name) || name[dot+1:] != requested[len(requested)-1] {
+	return dot >= 0 && dot+1 < len(name) && name[dot+1:] == requested[0]
+}
+
+// dottedContainerMatch accepts the qualified name gopls shows for a nested
+// field, such as "contentPlainPlainWords.wordCount", when the document
+// symbol is the child "wordCount" of "contentPlainPlainWords".
+func dottedContainerMatch(n symbolNode, requested []string) bool {
+	if len(requested) != 1 || strings.Contains(requested[0], "(") {
 		return false
 	}
-	if len(requested) == 1 {
+	dot := strings.LastIndex(requested[0], ".")
+	if dot <= 0 || dot+1 >= len(requested[0]) {
+		return false
+	}
+	container, leaf := requested[0][:dot], requested[0][dot+1:]
+	if n.Name == leaf && (n.ContainerName == container || (len(n.Segments) >= 2 && n.Segments[len(n.Segments)-2] == container)) {
 		return true
 	}
-	receiver := name[:dot]
-	if strings.HasPrefix(receiver, "(") && strings.HasSuffix(receiver, ")") {
-		receiver = strings.TrimSuffix(strings.TrimPrefix(receiver, "("), ")")
+	return false
+}
+
+// receiverMethodMatch accepts "T.M", "(T).M", "(*T).M", or "T/M" for a Go
+// method that gopls reports as the single flat name "(*T).M" or "(T).M".
+func receiverMethodMatch(full, requested []string) bool {
+	if len(full) != 1 || !strings.HasPrefix(full[0], "(") {
+		return false
 	}
-	receiver = strings.TrimPrefix(receiver, "*")
-	return receiver == requested[0]
+	var want string
+	switch len(requested) {
+	case 1:
+		want = requested[0]
+	case 2:
+		want = requested[0] + "." + requested[1]
+	default:
+		return false
+	}
+	got := methodKey(full[0])
+	return got != "" && got == methodKey(want)
+}
+
+// methodKey reduces a receiver-qualified method name to "T.M". Type
+// parameters are dropped, since gopls reports "(*Partition[K, V]).Get" while
+// callers and search_symbols name it "Partition.Get".
+func methodKey(name string) string {
+	if strings.HasPrefix(name, "(") {
+		end := strings.Index(name, ").")
+		if end < 0 {
+			return ""
+		}
+		name = strings.TrimPrefix(name[1:end], "*") + name[end+1:]
+	}
+	if open := strings.Index(name, "["); open > 0 {
+		if end := strings.Index(name[open:], "]."); end > 0 {
+			name = name[:open] + name[open+end+1:]
+		}
+	}
+	dot := strings.Index(name, ".")
+	if dot <= 0 || dot+1 >= len(name) {
+		return ""
+	}
+	return name
 }
 
 func suffixMatch(full, requested []string) bool {

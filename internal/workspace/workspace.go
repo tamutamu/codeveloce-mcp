@@ -4,7 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/tamutamu/simple-lsp-mcp/internal/core"
+	"github.com/tamutamu/codeveloce-mcp/internal/core"
 )
 
 // Workspace confines file access to a resolved workspace root.
@@ -45,6 +45,24 @@ func (w *Workspace) Resolve(path string) (string, error) {
 		return "", core.NewError(core.InvalidPath, "path escapes workspace")
 	}
 	return real, nil
+}
+
+// Normalize rewrites an absolute path inside the workspace to its
+// workspace-relative form. Any other path is returned unchanged, so Resolve
+// still rejects absolute paths outside the root.
+func (w *Workspace) Normalize(path string) string {
+	if !filepath.IsAbs(path) {
+		return path
+	}
+	clean := filepath.Clean(path)
+	if real, err := filepath.EvalSymlinks(clean); err == nil {
+		clean = real
+	}
+	rel, err := filepath.Rel(w.root, clean)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return path
+	}
+	return filepath.ToSlash(rel)
 }
 
 // Relative converts an in-workspace path into its workspace-relative form.

@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -10,12 +11,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tamutamu/simple-lsp-mcp/internal/core"
-	"github.com/tamutamu/simple-lsp-mcp/internal/document"
-	"github.com/tamutamu/simple-lsp-mcp/internal/language"
-	"github.com/tamutamu/simple-lsp-mcp/internal/lsp/protocol"
-	"github.com/tamutamu/simple-lsp-mcp/internal/lsp/session"
-	"github.com/tamutamu/simple-lsp-mcp/internal/normalize"
+	"github.com/tamutamu/codeveloce-mcp/internal/core"
+	"github.com/tamutamu/codeveloce-mcp/internal/document"
+	"github.com/tamutamu/codeveloce-mcp/internal/language"
+	"github.com/tamutamu/codeveloce-mcp/internal/lsp/protocol"
+	"github.com/tamutamu/codeveloce-mcp/internal/lsp/session"
+	"github.com/tamutamu/codeveloce-mcp/internal/normalize"
 )
 
 // maxProbeFiles prevents unbounded LSP fan-out. Searches exceeding it fail
@@ -44,50 +45,28 @@ func (e *Engine) documentNodes(ctx context.Context, p language.Profile, path str
 	if err != nil {
 		return nil, document.Document{}, nil, err
 	}
-	tree, flat, hierarchical, err := decodeDocumentSymbolResponse(raw)
-	if err != nil {
+	var tree []protocol.DocumentSymbol
+	if json.Unmarshal(raw, &tree) == nil && tree != nil {
+		return s, d, walkDocument(d.Text, s.Capabilities().PositionEncoding, tree, nil, ""), nil
+	}
+	var flat []protocol.SymbolInformation
+	if err := json.Unmarshal(raw, &flat); err != nil {
 		return nil, document.Document{}, nil, err
 	}
-	if hierarchical {
-		nodes, err := walkDocument(d.Text, s.Capabilities().PositionEncoding, tree, nil, "")
-		if err != nil {
-			return nil, document.Document{}, nil, err
-		}
-		return s, d, nodes, nil
-	}
 	nodes := make([]symbolNode, 0, len(flat))
-	segments := flatSymbolSegments(flat)
-	for i, v := range flat {
-		// SymbolInformation belongs to this document. A different URI must
-		// not be interpreted using this document's bytes and line offsets.
-		if v.Location.URI != d.URI {
-			return nil, document.Document{}, nil, core.NewError(core.IncompleteSearch,
-				"flat documentSymbol location does not match requested document")
-		}
+	for _, v := range flat {
 		rr, err := rangeFromText(d.Text, v.Location.Range, s.Capabilities().PositionEncoding)
 		if err != nil {
-			return nil, document.Document{}, nil, core.WithCause(core.IncompleteSearch,
-				"flat documentSymbol has an invalid source range", err)
+			continue
 		}
-		pathSegments := []string{segments[i]}
+		segments := []string{v.Name}
 		nodes = append(nodes, symbolNode{
 			Name: v.Name, Kind: normalize.Kind(v.Kind),
-			Segments: pathSegments, SymbolPath: joinSymbolPath(pathSegments),
+			Segments: segments, SymbolPath: joinSymbolPath(segments),
 			ContainerName: v.ContainerName, Range: rr, SelectionRange: rr,
 		})
 	}
 	return s, d, nodes, nil
-}
-
-// Flat LSP document symbols have no hierarchy, but still need distinct
-// symbol_path handles when multiple declarations share a name or a literal
-// name already contains a generated #N suffix.
-func flatSymbolSegments(flat []protocol.SymbolInformation) []string {
-	siblings := make([]protocol.DocumentSymbol, len(flat))
-	for i, v := range flat {
-		siblings[i].Name = v.Name
-	}
-	return siblingSegments(siblings)
 }
 
 // candidateFiles asks the language server's workspace symbol index which

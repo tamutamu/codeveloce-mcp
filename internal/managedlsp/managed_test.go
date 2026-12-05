@@ -13,12 +13,12 @@ import (
 )
 
 func TestRootOverridesRequireAbsolutePath(t *testing.T) {
-	t.Setenv("SIMPLE_LSP_CACHE_DIR", "relative/path")
+	t.Setenv("CODEVELOCE_CACHE_DIR", "relative/path")
 	if _, err := Root(); err == nil {
 		t.Fatal("relative cache directory accepted")
 	}
 	root := t.TempDir()
-	t.Setenv("SIMPLE_LSP_CACHE_DIR", root)
+	t.Setenv("CODEVELOCE_CACHE_DIR", root)
 	got, err := Root()
 	if err != nil || got != root {
 		t.Fatalf("root=%s err=%v", got, err)
@@ -30,7 +30,7 @@ func TestManagedNodePackageIsInstalledOnceWithoutModifyingPath(t *testing.T) {
 		t.Skip("fixture uses POSIX shell")
 	}
 	dir := t.TempDir()
-	t.Setenv("SIMPLE_LSP_CACHE_DIR", filepath.Join(dir, "cache"))
+	t.Setenv("CODEVELOCE_CACHE_DIR", filepath.Join(dir, "cache"))
 	bin := filepath.Join(dir, "bin")
 	if err := os.Mkdir(bin, 0700); err != nil {
 		t.Fatal(err)
@@ -107,7 +107,7 @@ func TestManagedGoServerRequiresToolchainButNotGlobalGopls(t *testing.T) {
 		t.Skip("fixture uses POSIX shell")
 	}
 	root := t.TempDir()
-	t.Setenv("SIMPLE_LSP_CACHE_DIR", filepath.Join(root, "cache"))
+	t.Setenv("CODEVELOCE_CACHE_DIR", filepath.Join(root, "cache"))
 	bin := filepath.Join(root, "bin")
 	if err := os.Mkdir(bin, 0700); err != nil {
 		t.Fatal(err)
@@ -149,7 +149,7 @@ chmod +x "$GOBIN/gopls"
 
 func TestStatusDoesNotInstallAnything(t *testing.T) {
 	root := t.TempDir()
-	t.Setenv("SIMPLE_LSP_CACHE_DIR", root)
+	t.Setenv("CODEVELOCE_CACHE_DIR", root)
 	_, ready, _, err := Status("python")
 	if err != nil || ready {
 		t.Fatalf("unexpected status: ready=%v err=%v", ready, err)
@@ -166,7 +166,7 @@ func TestStatusDoesNotInstallAnything(t *testing.T) {
 func TestHTMLAndCSSReuseManagedPackageCache(t *testing.T) {
 	html, _ := Specification("html")
 	css, _ := Specification("css")
-	t.Setenv("SIMPLE_LSP_CACHE_DIR", t.TempDir())
+	t.Setenv("CODEVELOCE_CACHE_DIR", t.TempDir())
 	htmlDir, err := Directory(html)
 	if err != nil {
 		t.Fatal(err)

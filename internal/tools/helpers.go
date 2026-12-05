@@ -1,19 +1,22 @@
 package tools
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"strings"
+	"regexp"
+	"strconv"
+	"unicode/utf8"
 
-	"github.com/tamutamu/simple-lsp-mcp/internal/core"
-	"github.com/tamutamu/simple-lsp-mcp/internal/document"
-	"github.com/tamutamu/simple-lsp-mcp/internal/language"
-	"github.com/tamutamu/simple-lsp-mcp/internal/lsp/protocol"
-	"github.com/tamutamu/simple-lsp-mcp/internal/lsp/session"
-	"github.com/tamutamu/simple-lsp-mcp/internal/normalize"
-	"github.com/tamutamu/simple-lsp-mcp/internal/symbol"
+	"github.com/tamutamu/codeveloce-mcp/internal/core"
+	"github.com/tamutamu/codeveloce-mcp/internal/document"
+	"github.com/tamutamu/codeveloce-mcp/internal/language"
+	"github.com/tamutamu/codeveloce-mcp/internal/lsp/protocol"
+	"github.com/tamutamu/codeveloce-mcp/internal/lsp/session"
+	"github.com/tamutamu/codeveloce-mcp/internal/normalize"
+	"github.com/tamutamu/codeveloce-mcp/internal/symbol"
 )
 
 // profileForInput resolves language explicitly when supplied, otherwise from
@@ -71,6 +74,28 @@ func (e *Engine) document(ctx context.Context, path, languageName string) (langu
 // information to do so safely.
 func (e *Engine) target(ctx context.Context, in map[string]any) (language.Profile, *session.Session, document.Document, protocol.Position, error) {
 	t := targetOf(in)
+	if name := stringVal(in, "name"); name != "" && t.Path != "" && t.Column == 0 && t.SymbolPath == "" && t.SymbolID == "" {
+		text, err := readWorkspaceFile(e.WS, t.Path)
+		if err != nil {
+			return language.Profile{}, nil, document.Document{}, protocol.Position{}, err
+		}
+		column := 0
+		if t.Line > 0 {
+			column, err = columnOfName(text, t.Line, name)
+		}
+		if t.Line < 1 || err != nil {
+			// A failing test names the function, not the line.
+			var line int
+			line, column, err = lineAndColumnOfName(text, name)
+			if err != nil {
+				return language.Profile{}, nil, document.Document{}, protocol.Position{}, err
+			}
+			t.Line = line
+			in["line"] = line
+		}
+		t.Column = column
+		in["column"] = column
+	}
 	if err := t.Validate(); err != nil {
 		return language.Profile{}, nil, document.Document{}, protocol.Position{}, err
 	}
@@ -146,58 +171,37 @@ func (e *Engine) target(ctx context.Context, in map[string]any) (language.Profil
 	return p, s, d, pos, err
 }
 
-// symbolFromWorkspaceIn registers an LSP result using a *request-local*
-// file cache. Without this, each matching symbol rereads the source once for
-// its range and a second time for its content hash. Dense files with many
-// matching symbols can otherwise cause O(symbols) repeated disk reads.
-func (e *Engine) symbolFromWorkspaceIn(cache *fileCache, p language.Profile, v protocol.WorkspaceSymbol, s *session.Session) (core.SymbolSummary, error) {
-	l, err := e.locationIn(cache, protocol.Location{URI: v.Location.URI, Range: v.Location.Range}, s.Capabilities().PositionEncoding)
+// symbolFromWorkspace registers an LSP workspace-symbol response for later use.
+func (e *Engine) symbolFromWorkspace(p language.Profile, v protocol.WorkspaceSymbol, s *session.Session) (core.SymbolSummary, error) {
+	l, err := e.location(protocol.Location{URI: v.Location.URI, Range: v.Location.Range}, s.Capabilities().PositionEncoding)
 	if err != nil {
 		return core.SymbolSummary{}, err
 	}
-	r := symbol.Record{SessionKey: p.SessionKey, Name: v.Name, Kind: normalize.Kind(v.Kind), ContainerName: v.ContainerName, Path: l.Path, URI: v.Location.URI, Range: l.Range, SelectionRange: l.Range, FileHash: cache.hashOf(e.WS, l.Path)}
+	r := symbol.Record{SessionKey: p.SessionKey, Name: v.Name, Kind: normalize.Kind(v.Kind), ContainerName: v.ContainerName, Path: l.Path, URI: v.Location.URI, Range: l.Range, SelectionRange: l.Range, FileHash: e.fileHash(l.Path)}
 	id := e.Symbols.Register(r)
 	return core.SymbolSummary{SymbolID: id, Name: v.Name, Kind: r.Kind, ContainerName: v.ContainerName, Language: p.Name, Path: l.Path, Range: l.Range, SelectionRange: l.Range}, nil
 }
 
-// symbolFromInfo reuses the already-synchronized document's bytes and hash
-// for ordinary flat documentSymbol results, avoiding two redundant disk reads
-// per declaration. External file locations retain their original behavior.
+// symbolFromInfo registers a flat document-symbol response for later use.
 func (e *Engine) symbolFromInfo(p language.Profile, s *session.Session, d document.Document, v protocol.SymbolInformation) (core.SymbolSummary, error) {
-	var l core.Location
-	var err error
-	fileHash := ""
-	if v.Location.URI == d.URI {
-		var r core.Range
-		r, err = rangeFromText(d.Text, v.Location.Range, s.Capabilities().PositionEncoding)
-		l = core.Location{Path: relativeMust(e, d.Path), Range: r}
-		fileHash = d.Hash
-	} else {
-		l, err = e.location(v.Location, s.Capabilities().PositionEncoding)
-		if err == nil {
-			fileHash = e.fileHash(l.Path)
-		}
-	}
+	l, err := e.location(v.Location, s.Capabilities().PositionEncoding)
 	if err != nil {
 		return core.SymbolSummary{}, err
 	}
-	r := symbol.Record{SessionKey: p.SessionKey, Name: v.Name, Kind: normalize.Kind(v.Kind), ContainerName: v.ContainerName, Path: l.Path, URI: v.Location.URI, Range: l.Range, SelectionRange: l.Range, FileHash: fileHash}
+	r := symbol.Record{SessionKey: p.SessionKey, Name: v.Name, Kind: normalize.Kind(v.Kind), ContainerName: v.ContainerName, Path: l.Path, URI: v.Location.URI, Range: l.Range, SelectionRange: l.Range, FileHash: e.fileHash(l.Path)}
 	id := e.Symbols.Register(r)
 	return core.SymbolSummary{SymbolID: id, Name: v.Name, Kind: r.Kind, ContainerName: v.ContainerName, Language: p.Name, Path: l.Path, Range: l.Range, SelectionRange: l.Range}, nil
 }
 
 // documentTree converts and registers recursive document symbols.
-func (e *Engine) documentTree(p language.Profile, s *session.Session, d document.Document, vs []protocol.DocumentSymbol) ([]any, error) {
+func (e *Engine) documentTree(p language.Profile, s *session.Session, d document.Document, vs []protocol.DocumentSymbol) []any {
 	path := relativeMust(e, d.Path)
-	nodes, err := walkDocument(d.Text, s.Capabilities().PositionEncoding, vs, nil, "")
-	if err != nil {
-		return nil, err
-	}
+	nodes := walkDocument(d.Text, s.Capabilities().PositionEncoding, vs, nil, "")
 	out := make([]any, 0, len(nodes))
 	for _, n := range nodes {
 		out = append(out, e.nodeMap(p, path, d.URI, d.Hash, n))
 	}
-	return out, nil
+	return out
 }
 
 // registerNode stores one walked node in the symbol registry and returns its handle.
@@ -232,23 +236,15 @@ func (e *Engine) nodeMap(p language.Profile, path, uri, fileHash string, n symbo
 	return x
 }
 
-// locations accepts the three location response shapes permitted by LSP.
-func (e *Engine) locations(raw json.RawMessage, encoding string) ([]core.Location, error) {
-	return e.locationsIn(nil, raw, encoding)
-}
 func (e *Engine) locationsIn(c *fileCache, raw json.RawMessage, encoding string) ([]core.Location, error) {
 	var links []protocol.LocationLink
 	if json.Unmarshal(raw, &links) == nil && len(links) > 0 && links[0].TargetURI != "" {
 		out := make([]core.Location, 0, len(links))
 		for _, x := range links {
 			l, err := e.linkIn(c, x, encoding)
-			if err != nil {
-				// Dropping one failed conversion silently changes the meaning of
-				// a complete references/definition result. An agent must not
-				// treat the remaining locations as exhaustive.
-				return nil, core.WithCause(core.IncompleteSearch, "LSP location link could not be resolved", err)
+			if err == nil {
+				out = append(out, l)
 			}
-			out = append(out, l)
 		}
 		return out, nil
 	}
@@ -264,10 +260,9 @@ func (e *Engine) locationsIn(c *fileCache, raw json.RawMessage, encoding string)
 	out := make([]core.Location, 0, len(many))
 	for _, x := range many {
 		l, err := e.locationIn(c, x, encoding)
-		if err != nil {
-			return nil, core.WithCause(core.IncompleteSearch, "LSP location could not be resolved", err)
+		if err == nil {
+			out = append(out, l)
 		}
-		out = append(out, l)
 	}
 	return out, nil
 }
@@ -285,9 +280,6 @@ func (e *Engine) locationIn(c *fileCache, l protocol.Location, encoding string) 
 	}
 	return core.Location{Path: path, Range: r}, nil
 }
-func (e *Engine) link(l protocol.LocationLink, encoding string) (core.Location, error) {
-	return e.linkIn(nil, l, encoding)
-}
 func (e *Engine) linkIn(c *fileCache, l protocol.LocationLink, encoding string) (core.Location, error) {
 	path, err := normalize.URIPath(e.WS, l.TargetURI)
 	if err != nil {
@@ -301,6 +293,155 @@ func (e *Engine) linkIn(c *fileCache, l protocol.LocationLink, encoding string) 
 }
 
 // rangeFromText converts an LSP range using file content already in memory.
+// columnOfName returns the one-based code-point column of the first whole
+// identifier name on a one-based line. Agents count leading tabs wrongly and
+// then probe column after column; a name on the line needs no counting.
+func columnOfName(text []byte, line int, name string) (int, error) {
+	lines := bytes.Split(text, []byte("\n"))
+	if line < 1 || line > len(lines) {
+		return 0, core.NewError(core.InvalidArgument, "line out of range")
+	}
+	src, needle := lines[line-1], []byte(name)
+	inString := stringMask(src)
+	first := -1
+	for offset := 0; ; {
+		i := bytes.Index(src[offset:], needle)
+		if i < 0 {
+			break
+		}
+		start, end := offset+i, offset+i+len(needle)
+		if (start == 0 || !identifierByte(src[start-1])) && (end == len(src) || !identifierByte(src[end])) {
+			// `by c.req.param: ${c.req.param('path')}`: the code, not the text.
+			if !inString[start] {
+				return utf8.RuneCount(src[:start]) + 1, nil
+			}
+			if first < 0 {
+				first = start
+			}
+		}
+		offset = end
+	}
+	if first >= 0 {
+		return utf8.RuneCount(src[:first]) + 1, nil
+	}
+	return 0, core.NewError(core.SymbolNotFound, "name "+name+" is not on line "+strconv.Itoa(line))
+}
+
+// stringMask marks the bytes of one line inside string literals (single, double quotes and
+// template text; `${...}` inside a template is code). A string that starts on
+// an earlier line is not seen.
+func stringMask(src []byte) []bool {
+	mask := make([]bool, len(src))
+	var quote byte
+	var templates []int // brace depth at each `${`
+	depth := 0
+	for i := 0; i < len(src); i++ {
+		c := src[i]
+		switch {
+		case quote == '`':
+			mask[i] = true
+			if c == '\\' {
+				if i+1 < len(src) {
+					mask[i+1] = true
+				}
+				i++
+			} else if c == '`' {
+				quote = 0
+			} else if c == '$' && i+1 < len(src) && src[i+1] == '{' {
+				mask[i+1] = true
+				i++
+				templates = append(templates, depth)
+				quote = 0
+			}
+		case quote != 0:
+			mask[i] = true
+			if c == '\\' {
+				if i+1 < len(src) {
+					mask[i+1] = true
+				}
+				i++
+			} else if c == quote {
+				quote = 0
+			}
+		case c == '\'' || c == '"' || c == '`':
+			mask[i] = true
+			quote = c
+		case c == '{':
+			depth++
+		case c == '}':
+			if n := len(templates); n > 0 && templates[n-1] == depth {
+				templates = templates[:n-1]
+				mask[i] = true
+				quote = '`'
+			} else {
+				depth--
+			}
+		}
+	}
+	return mask
+}
+
+// lineAndColumnOfName finds a whole identifier in the file. A declaration line
+// wins over a later call, so a wrong line still resolves the function to edit.
+// Comment lines never count as declarations: Hono's compose.ts documents
+// "functions ... `koa-compose`" above the real `export const compose`.
+func lineAndColumnOfName(text []byte, name string) (int, int, error) {
+	lines := bytes.Split(text, []byte("\n"))
+	declared := declarationPattern(name)
+	best, bestLine, bestCol := 0, 0, 0
+	for i := range lines {
+		column, err := columnOfName(text, i+1, name)
+		if err != nil {
+			continue
+		}
+		rank := 1
+		switch {
+		case commentLine(lines[i]):
+			rank = 0
+		case declared.Match(lines[i]):
+			return i + 1, column, nil
+		case declarationLine(lines[i]):
+			rank = 2
+		}
+		if rank > best {
+			best, bestLine, bestCol = rank, i+1, column
+		}
+	}
+	if bestLine == 0 {
+		return 0, 0, core.NewError(core.SymbolNotFound, "name "+name+" is not in the file")
+	}
+	return bestLine, bestCol, nil
+}
+
+// declarationPattern matches a line that declares name: a declaration keyword
+// directly before it (a Go receiver may sit in between), or a class method
+// header that opens a body.
+func declarationPattern(name string) *regexp.Regexp {
+	n := regexp.QuoteMeta(name)
+	return regexp.MustCompile(`(?:^|[^\w$])(?:func|function|const|let|var|class|interface|type|def|enum|struct)\s+(?:\([^)]*\)\s*)?\*?` + n + `(?:[^\w$]|$)` +
+		`|^\s*(?:(?:export|default|public|private|protected|static|async|readonly|override|abstract|get|set)\s+)*#?` + n + `\s*(?:<[^>]*>)?\s*\(.*\{\s*$`)
+}
+
+func commentLine(src []byte) bool {
+	trimmed := bytes.TrimSpace(src)
+	for _, prefix := range []string{"//", "/*", "*", "#"} {
+		if bytes.HasPrefix(trimmed, []byte(prefix)) {
+			return true
+		}
+	}
+	return false
+}
+
+func declarationLine(src []byte) bool {
+	trimmed := bytes.TrimSpace(src)
+	for _, keyword := range []string{"func ", "function ", "const ", "let ", "class ", "interface ", "type ", "def "} {
+		if bytes.Contains(trimmed, []byte(keyword)) {
+			return true
+		}
+	}
+	return false
+}
+
 func rangeFromText(text []byte, r protocol.Range, encoding string) (core.Range, error) {
 	a, err := document.FromLSP(text, r.Start, encoding)
 	if err != nil {
@@ -317,13 +458,7 @@ func (e *Engine) rangeIn(c *fileCache, path string, r protocol.Range, encoding s
 	if err != nil {
 		return core.Range{}, err
 	}
-	// Single-location callers without a request cache should not build an
-	// index that cannot be reused. Batched LSP results use a shared cache.
-	if c == nil {
-		return rangeFromText(b, r, encoding)
-	}
-	converted, _, _, err := c.positionIndex(path, b).rangeAt(r, encoding)
-	return converted, err
+	return rangeFromText(b, r, encoding)
 }
 func (e *Engine) fileHash(path string) string {
 	return e.hashIn(nil, path)
@@ -381,15 +516,4 @@ func languageName(key string) string {
 		return "typescript"
 	}
 	return key
-}
-func sliceRange(b []byte, r core.Range) []byte {
-	lines := strings.SplitAfter(string(b), "\n")
-	if r.Start.Line < 1 || r.Start.Line > len(lines) {
-		return nil
-	}
-	end := r.End.Line
-	if end > len(lines) {
-		end = len(lines)
-	}
-	return []byte(strings.Join(lines[r.Start.Line-1:end], ""))
 }

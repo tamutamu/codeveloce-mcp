@@ -1,0 +1,354 @@
+{
+  "head": "200aa0ab610738172d6938c7e85d1384fbc656d6",
+  "branch": "main",
+  "tracked_changes": [
+    {
+      "status": "M",
+      "path": ".agents/skills/diagnosing-bugs/SKILL.md"
+    },
+    {
+      "status": "M",
+      "path": ".claude-plugin/marketplace.json"
+    },
+    {
+      "status": "M",
+      "path": ".claude-plugin/plugin.json"
+    },
+    {
+      "status": "M",
+      "path": ".codex-plugin/plugin.json"
+    },
+    {
+      "status": "M",
+      "path": ".github/workflows/ci.yml"
+    },
+    {
+      "status": "M",
+      "path": ".mcp.json"
+    },
+    {
+      "status": "M",
+      "path": "AGENTS.md"
+    },
+    {
+      "status": "M",
+      "path": "CHANGELOG.md"
+    },
+    {
+      "status": "M",
+      "path": "CLAUDE.md"
+    },
+    {
+      "status": "M",
+      "path": "README.md"
+    },
+    {
+      "status": "M",
+      "path": "SECURITY.md"
+    },
+    {
+      "status": "M",
+      "path": "cmd/codeveloce-mcp/doctor.go"
+    },
+    {
+      "status": "M",
+      "path": "cmd/codeveloce-mcp/main.go"
+    },
+    {
+      "status": "M",
+      "path": "cmd/codeveloce-mcp/setup.go"
+    },
+    {
+      "status": "M",
+      "path": "cmd/codeveloce-mcp/setup_test.go"
+    },
+    {
+      "status": "M",
+      "path": "docs/evidence.md"
+    },
+    {
+      "status": "M",
+      "path": "internal/core/types.go"
+    },
+    {
+      "status": "M",
+      "path": "internal/mcpserver/server.go"
+    },
+    {
+      "status": "M",
+      "path": "internal/mcpserver/server_test.go"
+    },
+    {
+      "status": "D",
+      "path": "internal/tools/baseline.go"
+    },
+    {
+      "status": "D",
+      "path": "internal/tools/baseline_test.go"
+    },
+    {
+      "status": "M",
+      "path": "internal/tools/edit_real_test.go"
+    },
+    {
+      "status": "M",
+      "path": "internal/tools/engine.go"
+    },
+    {
+      "status": "M",
+      "path": "internal/tools/engine_test.go"
+    },
+    {
+      "status": "D",
+      "path": "internal/tools/gitdiff.go"
+    },
+    {
+      "status": "D",
+      "path": "internal/tools/gitdiff_test.go"
+    },
+    {
+      "status": "M",
+      "path": "internal/tools/hierarchy.go"
+    },
+    {
+      "status": "D",
+      "path": "internal/tools/highlevel.go"
+    },
+    {
+      "status": "D",
+      "path": "internal/tools/highlevel_test.go"
+    },
+    {
+      "status": "M",
+      "path": "internal/tools/hover.go"
+    },
+    {
+      "status": "D",
+      "path": "internal/tools/impact.go"
+    },
+    {
+      "status": "D",
+      "path": "internal/tools/impact_noncallable_real_test.go"
+    },
+    {
+      "status": "D",
+      "path": "internal/tools/impact_owners.go"
+    },
+    {
+      "status": "D",
+      "path": "internal/tools/impact_owners_test.go"
+    },
+    {
+      "status": "D",
+      "path": "internal/tools/impact_test.go"
+    },
+    {
+      "status": "D",
+      "path": "internal/tools/impact_use_site_real_test.go"
+    },
+    {
+      "status": "M",
+      "path": "internal/tools/real_lsp_test.go"
+    },
+    {
+      "status": "M",
+      "path": "internal/tools/rename.go"
+    },
+    {
+      "status": "D",
+      "path": "internal/tools/semantic.go"
+    },
+    {
+      "status": "D",
+      "path": "internal/tools/semantic_test.go"
+    },
+    {
+      "status": "D",
+      "path": "internal/tools/verify.go"
+    },
+    {
+      "status": "M",
+      "path": "internal/tools/warm.go"
+    },
+    {
+      "status": "M",
+      "path": "internal/tools/workspace_list.go"
+    },
+    {
+      "status": "M",
+      "path": "server.json"
+    },
+    {
+      "status": "M",
+      "path": "skills/codeveloce-mcp-setup/SKILL.md"
+    }
+  ],
+  "new_source_files": [
+    "docs/agent-coding-information-needs.md",
+    "docs/benchmarks/__pycache__/run_fastapi_agent_ab.cpython-310.pyc",
+    "docs/benchmarks/__pycache__/run_fastapi_codex_ab.cpython-314.pyc",
+    "docs/benchmarks/__pycache__/run_fastapi_codex_coding_profile_ab.cpython-310.pyc",
+    "docs/benchmarks/__pycache__/run_fastapi_codex_context_ab.cpython-310.pyc",
+    "docs/benchmarks/__pycache__/run_fastapi_codex_context_ab.cpython-314.pyc",
+    "docs/benchmarks/__pycache__/run_fastapi_codex_edit_ab.cpython-314.pyc",
+    "docs/benchmarks/agent-response-compaction-2026-11-10.md",
+    "docs/benchmarks/coding-profile-batch-2026-10-26.md",
+    "docs/benchmarks/fastapi-codex-action-first-2026-10-25.csv",
+    "docs/benchmarks/fastapi-codex-action-first-2026-10-25.md",
+    "docs/benchmarks/fastapi-codex-edit-context-2026-10-25.csv",
+    "docs/benchmarks/fastapi-codex-edit-context-2026-10-25.md",
+    "docs/benchmarks/fastapi-codex-lean-2026-10-25.csv",
+    "docs/benchmarks/fastapi-codex-lean-2026-10-25.md",
+    "docs/benchmarks/fastapi-codex-mcp-payload-audit-2026-10-25.md",
+    "docs/benchmarks/fastapi-template-lean-direct-2026-10-24.md",
+    "docs/benchmarks/general-development-evaluation-2026-11-10.md",
+    "docs/benchmarks/go-type-runtime-bug-lsp-evaluation-2026-11-10.md",
+    "docs/benchmarks/run_fastapi_agent_ab.py",
+    "docs/benchmarks/run_fastapi_codex_ab.py",
+    "docs/benchmarks/run_fastapi_codex_coding_profile_ab.py",
+    "docs/benchmarks/run_fastapi_codex_coding_required_ab.py",
+    "docs/benchmarks/run_fastapi_codex_context_ab.py",
+    "docs/benchmarks/run_fastapi_codex_edit_ab.py",
+    "docs/benchmarks/run_fastapi_codex_full_required_ab.py",
+    "docs/benchmarks/run_fastapi_codex_profiles_ab.py",
+    "docs/benchmarks/semantic-mcp-usefulness-2026-11-10.md",
+    "docs/benchmarks/semantic-source-agent-evaluation-2026-11-09.md",
+    "docs/general-development.md",
+    "docs/mcp-tool-contracts.json",
+    "docs/product-shipping-backlog.md",
+    "internal/mcpserver/general_development_response_test.go",
+    "internal/mcpserver/readable.go",
+    "internal/mcpserver/readable_hover.go",
+    "internal/mcpserver/readable_hover_test.go",
+    "internal/mcpserver/readable_relations.go",
+    "internal/mcpserver/readable_test.go",
+    "internal/mcpserver/response_compaction_test.go",
+    "internal/mcpserver/semantic_source_reuse_test.go",
+    "internal/mcpserver/source_budget_response_test.go",
+    "internal/mcpserver/source_response_test.go",
+    "internal/tools/diagnostic_context.go",
+    "internal/tools/diagnostic_context_real_test.go",
+    "internal/tools/discovery_view.go",
+    "internal/tools/discovery_view_test.go",
+    "internal/tools/edit_context.go",
+    "internal/tools/edit_context_test.go",
+    "internal/tools/go_bugfix_evidence_real_test.go",
+    "internal/tools/hierarchy_source_test.go",
+    "internal/tools/hover_source_real_test.go",
+    "internal/tools/inspect.go",
+    "internal/tools/inspect_test.go",
+    "internal/tools/outline.go",
+    "internal/tools/outline_test.go",
+    "internal/tools/relation_preview.go",
+    "internal/tools/relation_preview_test.go",
+    "internal/tools/relation_source.go",
+    "internal/tools/relation_source_test.go",
+    "internal/tools/rename_preview_test.go",
+    "internal/tools/search_cold_pyright_test.go",
+    "internal/tools/source_budget_real_test.go",
+    "internal/tools/source_freshness_real_test.go",
+    "internal/tools/source_unique_budget_real_test.go",
+    "internal/tools/symbolresolve.go",
+    "internal/tools/symbolresolve_test.go"
+  ],
+  "modified_or_untracked_source_checksums": {
+    ".agents/skills/diagnosing-bugs/SKILL.md": "407d31fc16ffb9f4fb57bb921a204d86f865b6678a47619f76c02442403ec164",
+    ".claude-plugin/marketplace.json": "c48d07deb86c8babb2547a9009d3d641bdb756b5ed8dadb848154fc3550e1449",
+    ".claude-plugin/plugin.json": "c735ed701478fde64cb40b13ea7bfdd3dde12babfa55ebce307ad6d9ad1071a3",
+    ".codex-plugin/plugin.json": "4906c3784bdc3630112ffff2d77e1ad507492ee29f3ebae7491a56540c141359",
+    ".github/workflows/ci.yml": "6137c00a37c98fe081db075621b030b32ad9f94b981ef80a8e87b145dcd22138",
+    ".mcp.json": "eb1d94c21c8674060299efaa20c3c6a6afdea11acca4092a7f3e397de98503e3",
+    "AGENTS.md": "5db66f671fe3627f60faeeaab7e9df848a67336f0ce34c015235d706bb0d4bf7",
+    "CHANGELOG.md": "89f25e55531674b5ce82493f687629ce7bb265d4fe55c0547da9d1bad2f8ecdf",
+    "CLAUDE.md": "c677d034f0906f13b9f2874f1393df4a69784ed1e427fbd01ce68641a9e26e02",
+    "README.md": "4d1822a52e514bbfaa0e9bc6cb6def00c6b5e0849bf32b715000cffc3b359d9c",
+    "SECURITY.md": "b4e92d173107559bfd2a23adbaf885586af1e4d1043758dac1ec7f3017899a3d",
+    "cmd/codeveloce-mcp/doctor.go": "b2442bf084f4c9640f842ce54d0d4b469697c5a8289dc90ab15f379bbafa715f",
+    "cmd/codeveloce-mcp/main.go": "f611b580d141ceace04199cf70ad1c940a1da9dd247fb0499bdbd56f59c041dc",
+    "cmd/codeveloce-mcp/setup.go": "e235cdb9f663254a6ef593bea161be00ae488c1ceddbe793e39712e72988412f",
+    "cmd/codeveloce-mcp/setup_test.go": "a5fcf56c141d742808a2c3f298cc98debcf52832f2f3dd29293bc6459843fd64",
+    "docs/agent-coding-information-needs.md": "b8d68f0f16adf2561de148684113a4aa561bb8ce30adc46bcfcc44a7ba083c55",
+    "docs/benchmarks/__pycache__/run_fastapi_agent_ab.cpython-310.pyc": "ba2d1325445fa4f3630d9c461199fb31d3ac4f040e9780ca0271eb5259b5a85a",
+    "docs/benchmarks/__pycache__/run_fastapi_codex_ab.cpython-314.pyc": "3db891c3cf49cde0c03f240f9ba8c06ab4669e9fd0e48bd6826c73134137ceae",
+    "docs/benchmarks/__pycache__/run_fastapi_codex_coding_profile_ab.cpython-310.pyc": "ae050d5439cca4d3234f538e905147e9f125844a5829be6b8f2a410fd598203d",
+    "docs/benchmarks/__pycache__/run_fastapi_codex_context_ab.cpython-310.pyc": "53bcabf551532d6fa817578020c1cee454ea86daa7e0bc29b90c3c9cc9ce6749",
+    "docs/benchmarks/__pycache__/run_fastapi_codex_context_ab.cpython-314.pyc": "3a0c630e18666cc4a43ee03d8bdf81bb8548967836554757d82bd2f2bb605639",
+    "docs/benchmarks/__pycache__/run_fastapi_codex_edit_ab.cpython-314.pyc": "4fce43b0afab00f41b1f9cfc2e8b2005ba788d5ca01c43eda84364a5888f2c4b",
+    "docs/benchmarks/agent-response-compaction-2026-11-10.md": "7c06c234c373595b0b860d028049042d3775e732e0aef29c073e126914f4a978",
+    "docs/benchmarks/coding-profile-batch-2026-10-26.md": "50797c30c1707f82a23e07daddbee4488de9e28f26b75dd689bc639f23d9c5fa",
+    "docs/benchmarks/fastapi-codex-action-first-2026-10-25.csv": "97cd5a9ca41801ee94b38d845e8d5904e871f53f201a7ff2aaefde8a6a82b7a8",
+    "docs/benchmarks/fastapi-codex-action-first-2026-10-25.md": "0bd903957230a9dc6caca86ba8b42e78b0e231ced47d57e37567260bf8777864",
+    "docs/benchmarks/fastapi-codex-edit-context-2026-10-25.csv": "335c424621dc53c11eb0031b8682cac2b14660154dfa432f93e36f38142f4697",
+    "docs/benchmarks/fastapi-codex-edit-context-2026-10-25.md": "d6c6819d54e68aa08cf8751115dd79404c19722bcf851e407b60b1f4ee74d202",
+    "docs/benchmarks/fastapi-codex-lean-2026-10-25.csv": "1f8eb5717510fe79b66070342892c8d924c0f0b44e8b667e3a252c631a1f110b",
+    "docs/benchmarks/fastapi-codex-lean-2026-10-25.md": "edfbfb68789ec8b8e0943fb009d84625ebd13b06f27e29cb29978db0b1d83921",
+    "docs/benchmarks/fastapi-codex-mcp-payload-audit-2026-10-25.md": "81dc7a5e181c1727c28c4d01bfda57a9fd8a8771d2d8df9cf2a75e1385382699",
+    "docs/benchmarks/fastapi-template-lean-direct-2026-10-24.md": "467e1694e7f98a5f0af91ebfae862f3d018d3201a4dbdcd2c8fce8e69c41271d",
+    "docs/benchmarks/general-development-evaluation-2026-11-10.md": "c63911d8127b89cd28a10bfeb944a82e7599ad4ce9021b55926fd37189c3eda1",
+    "docs/benchmarks/go-type-runtime-bug-lsp-evaluation-2026-11-10.md": "f3bd55882f3d16ee82de437c0cad3dbf64f0837fa6b9034d891170acbaa8c4f5",
+    "docs/benchmarks/run_fastapi_agent_ab.py": "85e48bf0fa89f6c5b73bc20546e472733a9f58ce1aa09997494d8a1957709b94",
+    "docs/benchmarks/run_fastapi_codex_ab.py": "44c1f47cd7c0a9373ccb54c54eb2bcd5faac4fff871c850e528f086b8faf5e6f",
+    "docs/benchmarks/run_fastapi_codex_coding_profile_ab.py": "200e262f35ff444b71535262ac650a60c3a9040e08cb0a83e43923135fd14256",
+    "docs/benchmarks/run_fastapi_codex_coding_required_ab.py": "76ec62fecf2ae504b79e2080f6b5cbb31a48b3401b6d1c1e6e2c3677016a6b36",
+    "docs/benchmarks/run_fastapi_codex_context_ab.py": "62c338d8445ad40e89307009d49687e556f01da9c812697c37f4ae4d321fb958",
+    "docs/benchmarks/run_fastapi_codex_edit_ab.py": "ea52cb635e42fe09590c19f5a149f61c988d51db893d9823277c282a1df9aa15",
+    "docs/benchmarks/run_fastapi_codex_full_required_ab.py": "f7d63c9c33a223688a2446a2f630913c1821484ae9bf4a296068dd00c4063e55",
+    "docs/benchmarks/run_fastapi_codex_profiles_ab.py": "43d7ee3bea4387495cc166e5e881faeac8262af3cc5972b73db07372ac6f27a2",
+    "docs/benchmarks/semantic-mcp-usefulness-2026-11-10.md": "6825a89d39bff8d2658d5dfb18643039afea9f0ebef3940a2ff7c86d1c4e4fb4",
+    "docs/benchmarks/semantic-source-agent-evaluation-2026-11-09.md": "df784c3611468df13edb1f516e34c8c1c312b9bdd9bfb7f8173fe4c69cc80a45",
+    "docs/evidence.md": "d581cc7ecaa841521da2308b9c23374d57633c77c17eaf9feb4954237eeb22c4",
+    "docs/general-development.md": "b64507721f573237d205623bd0dca4293f1fdc09e62f8f30bc6013538cd0f5ca",
+    "docs/mcp-tool-contracts.json": "f19a117d50a8b34abdab5c490d6764c7ef45b597e46fde095eb457e52283079c",
+    "docs/product-shipping-backlog.md": "31edcb56502c6d78576a48c912eeb401f5e51373674ec48d9d7790d505c05f95",
+    "internal/core/types.go": "fcceccfd051f75ec5c615424a88adbe749761ead2dd09552b0f4cd5f06219a29",
+    "internal/mcpserver/general_development_response_test.go": "7deab5b06f4218221c99f946b8052bac7e912b3076bc0dd679cc13149bf29976",
+    "internal/mcpserver/readable.go": "b7a7b96b1241e021d84993b8042c9763102bed7f7b37152f0d7f68f386a3a0d6",
+    "internal/mcpserver/readable_hover.go": "e9a7dca3bc6de202022faa52b6839e316be7a848d58c174c87307cfd605be272",
+    "internal/mcpserver/readable_hover_test.go": "1cbf84276b87cbbd88a5dabe89577363423c191e71ceb4ba34180d94d4082093",
+    "internal/mcpserver/readable_relations.go": "36530dad02df66b20e18f07037ec28fd1177d782ce5a1c50689800896caf97cb",
+    "internal/mcpserver/readable_test.go": "713c7b49bcbeee076f91d3e3b0239f3d837e5cef855bac4e2c805b3055139d55",
+    "internal/mcpserver/response_compaction_test.go": "6a01f9ff77999fbc0921a72e904821e5c4f326517781ce7e7cf6f74a462aaba0",
+    "internal/mcpserver/semantic_source_reuse_test.go": "997fd3ee18184de9bd7e4c818569bf2367f1de52476150fe3e6773beb1fd97c6",
+    "internal/mcpserver/server.go": "b47409cb77b2064c2f5d83556fd5e03766b60796c27cff0e13d814ffa98b5c27",
+    "internal/mcpserver/server_test.go": "a18a199e7e850401329d8db1b259056033959e3351359f3a937963d84301cf08",
+    "internal/mcpserver/source_budget_response_test.go": "aa7bc4dd6663ebe6d85c91500aff1b8e5111d1ba178e6c930636479e8a132a0a",
+    "internal/mcpserver/source_response_test.go": "26d69be308933d56d04731e0bc0ed10867330949ff5abbe6a4bdde0df58e3366",
+    "internal/tools/diagnostic_context.go": "759b6993790697f14567c13b50ff248c6505ee01af3154b6296f1c39f6607f90",
+    "internal/tools/diagnostic_context_real_test.go": "4767eaca444b762e4591955322d036f6d2161fdd7a364d2c9a4779f484d83117",
+    "internal/tools/discovery_view.go": "1086a8d65f87b40460be88797632516875dd04fac198e2a1cf44e1a952b7496f",
+    "internal/tools/discovery_view_test.go": "0ae9d3d2c4c07db18dcbc480af1fc174d43d1b4b8ce87fb2cae1099447c6f04a",
+    "internal/tools/edit_context.go": "3b50f5469159ff0fe634151ca9e32c59f91c2b2a2b849831b1a8c1f505f69e8a",
+    "internal/tools/edit_context_test.go": "6408849bf5ed30935eb91e63a72204be3473ce6f99a9b8a39ca4b868df947b8a",
+    "internal/tools/edit_real_test.go": "22500eb81270f00c4b0a614c4da59f86b6119092c9c5e95126d467b6a1f7c701",
+    "internal/tools/engine.go": "e93094e39fd49cab816f72c2693d7e55b863ba788ddbe7ea6ecabb6448750246",
+    "internal/tools/engine_test.go": "695334fbd1955ae44d1c55604f2791ec8f5fbe5d1fe2b6e8e35352b6345a4672",
+    "internal/tools/go_bugfix_evidence_real_test.go": "6508a4766edca62e6af299cf20fae208e434eedce0a6e51e06f6c15bb93a76ad",
+    "internal/tools/hierarchy.go": "65af76691b97047fc6b5e92f18c4222678cdbb30416466b039f2fc45411be074",
+    "internal/tools/hierarchy_source_test.go": "79558e59023c8298890110813acac112597080304b26a7ad91592a947d15b505",
+    "internal/tools/hover.go": "01e716d52841f27243c4a6056bf0fad79777d44699d268b56193936f0173291d",
+    "internal/tools/hover_source_real_test.go": "8fd7e5a14dc170fa95e8928682e70ee47e3b0607c6763e6a8773b3ff13785493",
+    "internal/tools/inspect.go": "5298868f018057ac2a3c9633a337f4dea0bb619ac621bb039e80a669b7fff77a",
+    "internal/tools/inspect_test.go": "b7a28807b8dcecb75d14674c4129f45d937f2df2065100f2e05dce86598f42e4",
+    "internal/tools/outline.go": "5765a3e7d025f9883081f4cebaa1978a2609ac7f6fa12ac641ce2924433d54c6",
+    "internal/tools/outline_test.go": "cb05b4618ccaf098b9501c7e7da8f508460ef26c35a2f7a922695900d6ed1fed",
+    "internal/tools/real_lsp_test.go": "b7dbad7319fe223ed7c0dfc79a9f71686ceccf03c6e42a2e506c34d8b0e94266",
+    "internal/tools/relation_preview.go": "c00f10a83aaa2302667271070f5acd16130eca88b6f35988f26bee39e421764b",
+    "internal/tools/relation_preview_test.go": "ee9b9ac759ad5efbf74aabfd23b9c7a09adf3e1e756caf2eb7f89b77cf8bedbb",
+    "internal/tools/relation_source.go": "a80a66dd0032a13073ee57c609e93c9628d939cd3c5b59658c751e12e343a8e1",
+    "internal/tools/relation_source_test.go": "9f7fe551d773ffbdd1c13fdbc1305e202ad28e0d86d3780e1d260f713ff1c0ee",
+    "internal/tools/rename.go": "dd122d04b5b801fff0fb1ca02e9eab1bf6cfc9379c70fcb4927da138a3a172b8",
+    "internal/tools/rename_preview_test.go": "efd99f62bf2333e968c1c906ac73439e3524cf24eda7305bbba9456957443526",
+    "internal/tools/search_cold_pyright_test.go": "5f2e473677df541e8f372e908a3b80fcb14d42cce5aeb73e8cdfd87ea6fdfa8f",
+    "internal/tools/source_budget_real_test.go": "8e2addbc3fa40ae793011f450cbba8b919e09860aa73a1ee81ccdad6441d9fba",
+    "internal/tools/source_freshness_real_test.go": "0718e758ce3b201344947680cc456dea1a6d07b5f7fdabb53d09e13a18397aec",
+    "internal/tools/source_unique_budget_real_test.go": "8fbc0e4bafaeaf73b40f4077c6955ec6b27684949429f2ac7cb1f4a712ba07b7",
+    "internal/tools/symbolresolve.go": "582513c3380bf1965ae33e56f15c8eb9271580d0f48691faf3ba897bb3d42ba0",
+    "internal/tools/symbolresolve_test.go": "33f41ec3f7eab435918da05a511cc75a8dabf37802a2da834f26851b53e00c4a",
+    "internal/tools/warm.go": "8660f886f099d23377e2a6dec8112a3a41f39fd1ec740709fe0e7c82a12d5b9a",
+    "internal/tools/workspace_list.go": "a0f6f40362d74475330fa46126d1230648f92c1e40edd48fb8316e5cc5fdb2ac",
+    "server.json": "6c3afbfd85320c9261989cb3b564525b3d96f0d44513d451a11cb4255cf68675",
+    "skills/codeveloce-mcp-setup/SKILL.md": "8bf0a7781d1244b428126f2cf36f6b7ea5e872cac705e73f2447bd2e79044ec2"
+  },
+  "protected_ci_path": ".github/workflows/ci.yml",
+  "ci_file_sha256": "6137c00a37c98fe081db075621b030b32ad9f94b981ef80a8e87b145dcd22138"
+}

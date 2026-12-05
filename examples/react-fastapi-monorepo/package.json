@@ -1,5 +1,5 @@
 {
-  "name": "simple-lsp-react-fastapi-example",
+  "name": "codeveloce-react-fastapi-example",
   "private": true,
   "workspaces": ["apps/web"]
 }

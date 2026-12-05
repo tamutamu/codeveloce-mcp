@@ -6,40 +6,16 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/tamutamu/simple-lsp-mcp/internal/core"
-	"github.com/tamutamu/simple-lsp-mcp/internal/lsp/protocol"
+	"github.com/tamutamu/codeveloce-mcp/internal/core"
+	"github.com/tamutamu/codeveloce-mcp/internal/lsp/protocol"
 )
-
-// PreviewRename is deliberately a separate read-only entry point. Some
-// noninteractive MCP clients refuse tools annotated as destructive even when
-// the caller passes apply=false. Keep the existing RenameSymbol API for
-// compatibility, but never allow a preview invocation to write.
-func (e *Engine) PreviewRename(ctx context.Context, in map[string]any) (map[string]any, error) {
-	detail := stringVal(in, "preview_detail")
-	if detail != "" && detail != "summary" && detail != "full" {
-		return nil, core.NewError(core.InvalidArgument, "preview_detail must be summary or full")
-	}
-	preview := make(map[string]any, len(in)+1)
-	for key, value := range in {
-		preview[key] = value
-	}
-	preview["apply"] = false
-	result, err := e.RenameSymbol(ctx, preview)
-	if err != nil {
-		return nil, err
-	}
-	if detail == "full" {
-		return result, nil
-	}
-	return compactRenamePreview(result), nil
-}
 
 // A project-wide semantic rename may update hundreds of locations. Repeating
 // each replacement string and complete range in the MCP response is usually
 // wasted model context when the agent first wants to know which files change.
 // All edits have already passed the exact workspaceEditPlan validation.
-// Keep the complete preview available via preview_detail=full for deliberate auditing.
-// This only compacts preview_rename; rename_symbol remains backward compatible.
+// Keep the complete preview available via preview_detail=full or
+// rename_symbol(result_detail=full) for deliberate auditing.
 func compactRenamePreview(result map[string]any) map[string]any {
 	files, ok := result["files"].([]fileEditPreview)
 	if !ok {
@@ -59,7 +35,7 @@ func compactRenamePreview(result map[string]any) map[string]any {
 	sampled := 0
 	for _, file := range files {
 		entry := map[string]any{
-			"path": file.Path,
+			"path":       file.Path,
 			"edit_count": len(file.Edits),
 		}
 		if len(file.Edits) > 0 {
@@ -86,7 +62,7 @@ func compactRenamePreview(result map[string]any) map[string]any {
 	result["preview_detail"] = "summary"
 	result["preview_truncated"] = true
 	result["sample_edit_count"] = sampled
-	result["full_preview_available"] = "preview_rename(preview_detail=full)"
+	result["full_preview_available"] = "rename_symbol(apply=false, result_detail=full)"
 	return result
 }
 
@@ -94,6 +70,10 @@ func compactRenamePreview(result map[string]any) map[string]any {
 // It is preview-only unless apply=true. The server never computes replacements
 // itself; it only validates and optionally applies the returned WorkspaceEdit.
 func (e *Engine) RenameSymbol(ctx context.Context, in map[string]any) (map[string]any, error) {
+	resultDetail := stringVal(in, "result_detail")
+	if resultDetail != "" && resultDetail != "summary" && resultDetail != "full" {
+		return nil, core.NewError(core.InvalidArgument, "result_detail must be summary or full")
+	}
 	newName := stringVal(in, "new_name")
 	if strings.TrimSpace(newName) == "" {
 		return nil, core.NewError(core.InvalidArgument, "new_name must be a non-empty string")
@@ -123,23 +103,19 @@ func (e *Engine) RenameSymbol(ctx context.Context, in map[string]any) (map[strin
 		}
 	}
 
-	// tsserver and Pyright may not include unopened project files in rename
+	// gopls, tsserver, and Pyright may not include unopened project files in rename
 	// immediately after the first didOpen. Warm only source files that contain
 	// the old symbol spelling; the language server still computes every edit.
 	// The filesystem scan is bounded and fails closed instead of accepting a
 	// potentially partial semantic rename.
-	if p.SessionKey == "typescript-javascript" || p.SessionKey == "python" {
-		// prepareRename is optional in LSP. With only path/line/column,
-		// name-based candidate warm-up previously became a no-op when the
-		// server omitted that capability, risking incomplete cross-file edits.
-		// This spelling only selects files to open; textDocument/rename
-		// remains the sole authority for semantic edit locations.
-		name := e.renameWarmCandidateName(in, d.Text, preparation, pos, caps.PositionEncoding)
+	oldName := e.renameWarmName(in, d.Text, preparation)
+	if p.SessionKey == "go" || p.SessionKey == "typescript-javascript" || p.SessionKey == "python" {
+		name := oldName
 		if name != "" {
 			if err := e.warmProjectSymbolCandidates(ctx, p, s, name); err != nil {
 				return nil, err
 			}
-			if err := e.primeProjectSemantics(ctx, p, s, d, pos); err != nil {
+			if err := e.primeProjectOnce(ctx, p, s, d, pos); err != nil {
 				return nil, err
 			}
 		}
@@ -164,9 +140,39 @@ func (e *Engine) RenameSymbol(ctx context.Context, in map[string]any) (map[strin
 	if preparation != nil {
 		result["prepare"] = preparation
 	}
+	// Comment and string spellings in the files the server edited are
+	// rewritten too (mentions=false keeps the pure LSP edit).
+	mentionHits := map[string]int{}
+	if mentionsOn, ok := in["mentions"].(bool); !ok || mentionsOn {
+		var mentions []renameMention
+		for i := range plan {
+			updated, found := renameMentions(p.SessionKey, plan[i].path, plan[i].updated, oldName, newName)
+			if len(found) == 0 {
+				continue
+			}
+			plan[i].updated = updated
+			for _, m := range found {
+				mentionHits[renameLineKey(m.Path, m.Line)] += m.hits
+			}
+			mentions = append(mentions, found...)
+		}
+		if len(mentions) > 0 {
+			shown := mentions
+			if len(shown) > renameLeftoverLimit {
+				shown = shown[:renameLeftoverLimit]
+			}
+			result["mentions"] = map[string]any{"count": len(mentions), "lines": shown}
+		}
+	}
+	if leftovers, ok := e.renameLeftovers(ctx, p, s.Root(), oldName, files, mentionHits); ok {
+		result["not_renamed"] = leftovers
+	}
 	apply, _ := in["apply"].(bool)
 	if !apply {
-		return result, nil
+		if resultDetail == "full" {
+			return result, nil
+		}
+		return compactRenamePreview(result), nil
 	}
 	warnings, err := e.applyWorkspaceEditPlan(ctx, plan)
 	if err != nil {
@@ -176,15 +182,28 @@ func (e *Engine) RenameSymbol(ctx context.Context, in map[string]any) (map[strin
 	if len(warnings) > 0 {
 		result["warnings"] = warnings
 	}
+	if stringVal(in, "result_detail") == "summary" {
+		return compactAppliedRename(result), nil
+	}
 	return result, nil
 }
 
-func (e *Engine) renameWarmCandidateName(in map[string]any, text []byte, preparation map[string]any, position protocol.Position, encoding string) string {
-	name := e.renameWarmName(in, text, preparation)
-	if name != "" {
-		return name
+// Once an edit has been applied, agents only need the changed file names,
+// counts and warnings. The read-only preview retains full edit inspection.
+func compactAppliedRename(result map[string]any) map[string]any {
+	files, ok := result["files"].([]fileEditPreview)
+	if !ok {
+		return result
 	}
-	return warmIdentifierAtPosition(text, position, encoding)
+	summaries := make([]map[string]any, 0, len(files))
+	for _, file := range files {
+		summaries = append(summaries, map[string]any{
+			"path": file.Path, "edit_count": len(file.Edits),
+		})
+	}
+	result["files"] = summaries
+	result["result_detail"] = "summary"
+	return result
 }
 
 func (e *Engine) renameWarmName(in map[string]any, text []byte, preparation map[string]any) string {

@@ -1,14 +1,19 @@
 package tools
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
-	"github.com/tamutamu/simple-lsp-mcp/internal/core"
-	"github.com/tamutamu/simple-lsp-mcp/internal/language"
-	"github.com/tamutamu/simple-lsp-mcp/internal/lsp/protocol"
-	"github.com/tamutamu/simple-lsp-mcp/internal/lsp/session"
-	"github.com/tamutamu/simple-lsp-mcp/internal/normalize"
-	"github.com/tamutamu/simple-lsp-mcp/internal/symbol"
+	"regexp"
+	"sort"
+	"strings"
+
+	"github.com/tamutamu/codeveloce-mcp/internal/core"
+	"github.com/tamutamu/codeveloce-mcp/internal/language"
+	"github.com/tamutamu/codeveloce-mcp/internal/lsp/protocol"
+	"github.com/tamutamu/codeveloce-mcp/internal/lsp/session"
+	"github.com/tamutamu/codeveloce-mcp/internal/normalize"
+	"github.com/tamutamu/codeveloce-mcp/internal/symbol"
 )
 
 func (e *Engine) callHierarchy(ctx context.Context, name string, p language.Profile, s *session.Session, raw json.RawMessage, in map[string]any) (map[string]any, error) {
@@ -16,16 +21,12 @@ func (e *Engine) callHierarchy(ctx context.Context, name string, p language.Prof
 	if err := json.Unmarshal(raw, &items); err != nil {
 		return nil, err
 	}
-	if len(items) != 1 {
-		return nil, core.NewError(core.SymbolNotFound, "call hierarchy item was not found")
-	}
-	method := "callHierarchy/incomingCalls"
-	if name == "get_outgoing_calls" {
-		method = "callHierarchy/outgoingCalls"
+	if len(items) == 0 {
+		return nil, core.NewError(core.SymbolNotFound, "no function or method at this position")
 	}
 	var response json.RawMessage
 	c, cancel := e.callContext(ctx)
-	err := s.Request(c, method, map[string]any{"item": items[0]}, &response)
+	err := s.Request(c, "callHierarchy/incomingCalls", map[string]any{"item": items[0]}, &response)
 	cancel()
 	if err != nil {
 		return nil, err
@@ -35,27 +36,21 @@ func (e *Engine) callHierarchy(ctx context.Context, name string, p language.Prof
 		return nil, err
 	}
 	var out []any
-	if name == "get_incoming_calls" {
-		var xs []protocol.CallHierarchyIncomingCall
-		if err = json.Unmarshal(response, &xs); err != nil {
-			return nil, err
-		}
-		for _, x := range xs {
-			out = append(out, e.callItem(p, s, x.From, x.FromRanges))
-		}
-	} else {
-		var xs []protocol.CallHierarchyOutgoingCall
-		if err = json.Unmarshal(response, &xs); err != nil {
-			return nil, err
-		}
-		for _, x := range xs {
-			out = append(out, e.callItem(p, s, x.To, x.FromRanges))
-		}
+	var xs []protocol.CallHierarchyIncomingCall
+	if err = json.Unmarshal(response, &xs); err != nil {
+		return nil, err
+	}
+	trees := map[string][]protocol.DocumentSymbol{}
+	for _, x := range xs {
+		item := e.callItem(p, s, x.From, x.FromRanges)
+		e.nameEnclosingCaller(ctx, p, s, x, item, trees)
+		out = append(out, item)
 	}
 	tr := len(out) > limit
 	if tr {
 		out = out[:limit]
 	}
+	e.populateHierarchySources(ctx, out, in)
 	return map[string]any{"calls": out, "meta": core.Meta{Complete: !tr, Truncated: tr}}, nil
 }
 func (e *Engine) callItem(p language.Profile, s *session.Session, x protocol.CallHierarchyItem, from []protocol.Range) map[string]any {
@@ -75,54 +70,297 @@ func (e *Engine) callItemIn(c *fileCache, p language.Profile, s *session.Session
 		sr = r
 	}
 	id := e.Symbols.Register(symbol.Record{SessionKey: p.SessionKey, Name: x.Name, Kind: normalize.Kind(x.Kind), Path: path, URI: x.URI, Range: r, SelectionRange: sr, FileHash: e.hashIn(c, path), Data: x.Data})
-	return map[string]any{"symbol_id": id, "name": x.Name, "kind": normalize.Kind(x.Kind), "path": path, "range": r, "selection_range": sr, "from_ranges": from}
+	callSites := make([]core.Range, 0, len(from))
+	for _, site := range from {
+		converted, err := e.rangeIn(c, path, site, s.Capabilities().PositionEncoding)
+		if err != nil {
+			continue
+		}
+		callSites = append(callSites, converted)
+	}
+	name, kind := x.Name, normalize.Kind(x.Kind)
+	if p.SessionKey == "typescript-javascript" {
+		if text, err := c.read(e.WS, path); err == nil {
+			if qualified, method := tsQualifiedName(text, sr.Start.Line, x.Name); qualified != "" {
+				name = qualified
+				if method {
+					kind = "method"
+				}
+			}
+		}
+	}
+	if p.SessionKey == "go" {
+		if text, err := c.read(e.WS, path); err == nil {
+			if qualified, method := goQualifiedName(text, sr.Start.Line, x.Name); qualified != "" {
+				name = qualified
+				if method {
+					kind = "method"
+				}
+			}
+		}
+	}
+	return map[string]any{"symbol_id": id, "name": name, "kind": kind, "path": path, "range": r, "selection_range": sr, "from_ranges": callSites}
 }
-func (e *Engine) typeHierarchy(ctx context.Context, name string, p language.Profile, s *session.Session, raw json.RawMessage, in map[string]any) (map[string]any, error) {
-	var items []protocol.TypeHierarchyItem
-	if err := json.Unmarshal(raw, &items); err != nil {
-		return nil, err
+
+// nameGoDeclarations labels each location that is a type or func declaration
+// with its package-qualified name, and marks interface types, so the agent does
+// not guess the package from the directory.
+func (e *Engine) nameGoDeclarations(locs []core.Location) {
+	c := newFileCache()
+	for i := range locs {
+		text, err := c.read(e.WS, locs[i].Path)
+		if err != nil {
+			continue
+		}
+		if name, kind := goDeclaration(text, locs[i].Range.Start.Line); name != "" {
+			locs[i].SymbolName, locs[i].Kind = name, kind
+		}
 	}
-	if len(items) != 1 {
-		return nil, core.NewError(core.SymbolNotFound, "type hierarchy item was not found")
-	}
-	method := "typeHierarchy/supertypes"
-	if name == "get_subtypes" {
-		method = "typeHierarchy/subtypes"
-	}
-	var xs []protocol.TypeHierarchyItem
-	c, cancel := e.callContext(ctx)
-	err := s.Request(c, method, map[string]any{"item": items[0]}, &xs)
-	cancel()
-	if err != nil {
-		return nil, err
-	}
-	limit, err := e.limit(in)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]any, 0, len(xs))
-	for _, x := range xs {
-		out = append(out, e.typeItem(p, s, x))
-	}
-	tr := len(out) > limit
-	if tr {
-		out = out[:limit]
-	}
-	return map[string]any{"types": out, "meta": core.Meta{Complete: !tr, Truncated: tr}}, nil
 }
-func (e *Engine) typeItem(p language.Profile, s *session.Session, x protocol.TypeHierarchyItem) map[string]any {
-	path, err := normalize.URIPath(e.WS, x.URI)
-	if err != nil {
-		return map[string]any{"name": x.Name}
+
+// sortImplementations lists concrete types before interfaces, each by
+// qualified name. In file order the agent filtered and re-sorted 33 entries
+// itself and mislabeled a package while copying.
+func sortImplementations(locs []core.Location) {
+	rank := func(l core.Location) int {
+		switch {
+		case l.SymbolName == "":
+			return 2
+		case l.Kind == "interface":
+			return 1
+		}
+		return 0
 	}
-	r, err := e.rangeForPath(path, x.Range, s.Capabilities().PositionEncoding)
-	if err != nil {
-		return map[string]any{"name": x.Name}
+	sort.SliceStable(locs, func(i, j int) bool {
+		if ri, rj := rank(locs[i]), rank(locs[j]); ri != rj {
+			return ri < rj
+		}
+		return locs[i].SymbolName < locs[j].SymbolName
+	})
+}
+
+// goDeclaration names the type or func declared on a one-based line.
+func goDeclaration(text []byte, line int) (string, string) {
+	lines := bytes.Split(text, []byte("\n"))
+	if line < 1 || line > len(lines) {
+		return "", ""
 	}
-	sr, err := e.rangeForPath(path, x.SelectionRange, s.Capabilities().PositionEncoding)
-	if err != nil {
-		sr = r
+	decl := strings.TrimSpace(string(lines[line-1]))
+	switch {
+	case strings.HasPrefix(decl, "type "):
+		rest := strings.TrimSpace(strings.TrimPrefix(decl, "type "))
+		end := strings.IndexFunc(rest, func(r rune) bool {
+			return !(r == '_' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= 0x80)
+		})
+		if end <= 0 {
+			return "", ""
+		}
+		name, after := rest[:end], strings.TrimSpace(rest[end:])
+		if strings.HasPrefix(after, "[") {
+			if close := strings.Index(after, "]"); close >= 0 {
+				after = strings.TrimSpace(after[close+1:])
+			}
+		}
+		pkg := goPackageName(text)
+		if pkg == "" {
+			return "", ""
+		}
+		qualified := pkg + "." + name
+		if strings.HasPrefix(after, "interface") {
+			return qualified, "interface"
+		}
+		return qualified, "type"
+	case strings.HasPrefix(decl, "func "):
+		rest := strings.TrimSpace(strings.TrimPrefix(decl, "func "))
+		if strings.HasPrefix(rest, "(") {
+			close := strings.Index(rest, ")")
+			if close < 0 {
+				return "", ""
+			}
+			rest = strings.TrimSpace(rest[close+1:])
+		}
+		end := strings.IndexAny(rest, "([ ")
+		if end <= 0 {
+			return "", ""
+		}
+		qualified, method := goQualifiedName(text, line, rest[:end])
+		if qualified == "" {
+			return "", ""
+		}
+		if method {
+			return qualified, "method"
+		}
+		return qualified, "function"
 	}
-	id := e.Symbols.Register(symbol.Record{SessionKey: p.SessionKey, Name: x.Name, Kind: normalize.Kind(x.Kind), Path: path, URI: x.URI, Range: r, SelectionRange: sr, FileHash: e.fileHash(path), Data: x.Data})
-	return map[string]any{"symbol_id": id, "name": x.Name, "kind": normalize.Kind(x.Kind), "path": path, "range": r, "selection_range": sr}
+	return "", ""
+}
+
+func goPackageName(text []byte) string {
+	for _, raw := range bytes.Split(text, []byte("\n")) {
+		trimmed := strings.TrimSpace(string(raw))
+		if strings.HasPrefix(trimmed, "package ") {
+			return strings.TrimSpace(strings.TrimPrefix(trimmed, "package "))
+		}
+	}
+	return ""
+}
+
+// goQualifiedName names a Go function as pkg.Func or a method as pkg.Type.Method.
+// gopls reports only the bare name and the kind "function" for both, and the
+// directory does not give the package: hugolib/paths is package paths. line is
+// the one-based line of the name.
+// tsQualifiedName names a TypeScript method as Class.method. tsserver reports
+// only the bare function name, so an agent opens the file to find the class
+// and, for a nested function, to decide which name to report.
+var tsClassDecl = regexp.MustCompile(`^\s*(?:export\s+)?(?:default\s+)?(?:abstract\s+)?class\s+([A-Za-z_$][A-Za-z0-9_$]*)`)
+
+func tsQualifiedName(text []byte, line int, name string) (string, bool) {
+	lines := bytes.Split(text, []byte("\n"))
+	if name == "" || line < 1 || line > len(lines) {
+		return "", false
+	}
+	for i := line - 2; i >= 0; i-- {
+		match := tsClassDecl.FindSubmatch(lines[i])
+		if match == nil {
+			continue
+		}
+		class := string(match[1])
+		if strings.HasPrefix(name, class+".") {
+			return name, true
+		}
+		return class + "." + name, true
+	}
+	return "", false
+}
+
+func goQualifiedName(text []byte, line int, name string) (string, bool) {
+	lines := bytes.Split(text, []byte("\n"))
+	if line < 1 || line > len(lines) {
+		return "", false
+	}
+	pkg, decl := goPackageName(text), strings.TrimSpace(string(lines[line-1]))
+	if pkg == "" || !strings.HasPrefix(decl, "func ") {
+		return "", false
+	}
+	rest := strings.TrimSpace(strings.TrimPrefix(decl, "func "))
+	if !strings.HasPrefix(rest, "(") {
+		return pkg + "." + name, false
+	}
+	end := strings.Index(rest, ")")
+	if end < 0 {
+		return "", false
+	}
+	receiver := rest[1:end]
+	if open := strings.Index(receiver, "["); open >= 0 {
+		receiver = receiver[:open]
+	}
+	fields := strings.Fields(receiver)
+	if len(fields) == 0 {
+		return "", false
+	}
+	return pkg + "." + strings.TrimPrefix(fields[len(fields)-1], "*") + "." + name, true
+}
+
+// enclosingCallable returns the outermost function or method (qualified by
+// its class) that contains pos, when that is not the reported caller itself.
+// Call hierarchy names the innermost function, often an anonymous or local
+// helper, while an agent listing callers needs the method it belongs to.
+func enclosingCallable(tree []protocol.DocumentSymbol, pos protocol.Position, caller string) (string, bool) {
+	container := ""
+	for level := tree; ; {
+		var next *protocol.DocumentSymbol
+		for i := range level {
+			if rangeContains(level[i].Range, pos) {
+				next = &level[i]
+				break
+			}
+		}
+		if next == nil {
+			return "", false
+		}
+		switch next.Kind {
+		case 5, 11, 2, 3: // class, interface, module, namespace
+			container = next.Name
+			level = next.Children
+			continue
+		case 6, 9, 12: // method, constructor, function
+			if next.Name == caller {
+				return "", false
+			}
+			if container != "" {
+				return container + "." + next.Name, true
+			}
+			return next.Name, true
+		default:
+			return "", false
+		}
+	}
+}
+
+func rangeContains(r protocol.Range, p protocol.Position) bool {
+	if p.Line < r.Start.Line || p.Line > r.End.Line {
+		return false
+	}
+	if p.Line == r.Start.Line && p.Character < r.Start.Character {
+		return false
+	}
+	if p.Line == r.End.Line && p.Character > r.End.Character {
+		return false
+	}
+	return true
+}
+
+// nameEnclosingCaller replaces a nested TypeScript/Python caller with the
+// method that contains it and keeps the nested name in "via". Only indented
+// functions are checked: top-level functions and methods are already named
+// correctly, so most results cost no extra request.
+func (e *Engine) nameEnclosingCaller(ctx context.Context, p language.Profile, s *session.Session, x protocol.CallHierarchyIncomingCall, item map[string]any, trees map[string][]protocol.DocumentSymbol) {
+	if (p.SessionKey != "typescript-javascript" && p.SessionKey != "python") || len(x.FromRanges) == 0 {
+		return
+	}
+	if kind := normalize.Kind(x.From.Kind); kind == "method" || kind == "constructor" || kind == "class" {
+		return
+	}
+	path, ok := item["path"].(string)
+	if !ok {
+		return
+	}
+	text, err := readWorkspaceFile(e.WS, path)
+	if err != nil {
+		return
+	}
+	lines := bytes.Split(text, []byte("\n"))
+	line := x.From.SelectionRange.Start.Line
+	if line >= len(lines) || len(lines[line]) == 0 || (lines[line][0] != ' ' && lines[line][0] != '\t') {
+		return
+	}
+	tree, cached := trees[path]
+	if !cached {
+		trees[path] = nil
+		full, err := e.WS.Resolve(path)
+		if err != nil {
+			return
+		}
+		fileProfile, err := language.FromPath(path)
+		if err != nil {
+			return
+		}
+		d, err := e.Docs.Sync(ctx, s, full, fileProfile.LanguageID)
+		if err != nil {
+			return
+		}
+		raw, err := e.requestDocumentSymbolTree(ctx, p, s, d)
+		if err != nil || json.Unmarshal(raw, &tree) != nil {
+			return
+		}
+		trees[path] = tree
+	}
+	if name, ok := enclosingCallable(tree, x.FromRanges[0].Start, x.From.Name); ok {
+		item["via"] = x.From.Name
+		item["name"] = name
+		item["kind"] = "method"
+		if !strings.Contains(name, ".") {
+			item["kind"] = "function"
+		}
+	}
 }

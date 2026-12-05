@@ -10,16 +10,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
-	"strings"
 	"sync"
 	"time"
 
-	"github.com/tamutamu/simple-lsp-mcp/internal/config"
-	"github.com/tamutamu/simple-lsp-mcp/internal/core"
-	"github.com/tamutamu/simple-lsp-mcp/internal/lsp/protocol"
-	"github.com/tamutamu/simple-lsp-mcp/internal/lsp/transport"
-	"github.com/tamutamu/simple-lsp-mcp/internal/managedlsp"
-	"github.com/tamutamu/simple-lsp-mcp/internal/normalize"
+	"github.com/tamutamu/codeveloce-mcp/internal/config"
+	"github.com/tamutamu/codeveloce-mcp/internal/core"
+	"github.com/tamutamu/codeveloce-mcp/internal/lsp/protocol"
+	"github.com/tamutamu/codeveloce-mcp/internal/lsp/transport"
+	"github.com/tamutamu/codeveloce-mcp/internal/managedlsp"
 )
 
 type Session struct {
@@ -28,37 +26,46 @@ type Session struct {
 	mu          sync.RWMutex
 	ready       chan struct{}
 	starting    bool
-	generation  uint64 // increases on each successful language-server initialization
 	cmd         *exec.Cmd
 	t           *transport.Transport
 	caps        protocol.Capabilities
 	crashed     error
-	diagnostics map[string][]protocol.Diagnostic
-	// The last didOpen/didChange version sent to this server. A late
-	// publishDiagnostics from an older version must not be treated as a
-	// clean/current report after the agent edits the file.
-	documentVersions map[string]int32
-	diagnosticEvent chan struct{} // broadcast when push diagnostics arrive or become stale
-	pullDiagnosticsUnsupported bool // -32601 is stable until session restart
+	diagnostics map[string]Published
+	lastPublish time.Time
+	capturing   bool
+	captured    []protocol.WorkspaceEdit
+}
+
+// Published is the last publishDiagnostics for one document. Version is -1
+// when the server did not send one; At is when it arrived.
+type Published struct {
+	Diagnostics []protocol.Diagnostic
+	Version     int
+	At          time.Time
 }
 
 func New(key, root string, cfg config.Server) *Session {
-	return &Session{key: key, root: root, cfg: cfg, diagnostics: map[string][]protocol.Diagnostic{}, documentVersions: map[string]int32{}, diagnosticEvent: make(chan struct{})}
-}
-
-// Generation identifies the currently initialized server incarnation.
-// The document store uses it to reopen previously synced files after crash
-// recovery; a newly started language server has no open documents.
-func (s *Session) Generation() uint64 {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.generation
+	return &Session{key: key, root: root, cfg: cfg, diagnostics: map[string]Published{}}
 }
 
 // Root returns the filesystem root served by this language-server instance.
 // It is used by bounded fallback discovery when workspace/symbol is unavailable
 // before a server has indexed or opened a project.
 func (s *Session) Root() string { return s.root }
+
+// Launchable reports whether the server can start without a download:
+// a managed server already in the cache, or a command found on PATH.
+func (s *Session) Launchable() bool {
+	if s.cfg.Managed {
+		_, ready, missing, err := managedlsp.Status(s.key)
+		return err == nil && ready && missing == ""
+	}
+	if s.cfg.Command == "" {
+		return false
+	}
+	_, err := exec.LookPath(s.cfg.Command)
+	return err == nil
+}
 func (s *Session) Ensure(ctx context.Context) error {
 	s.mu.Lock()
 	if s.t != nil && s.crashed == nil {
@@ -90,14 +97,6 @@ func (s *Session) Ensure(ctx context.Context) error {
 	return err
 }
 func (s *Session) start(ctx context.Context) error {
-	// A restarted language server has not published any diagnostics yet.
-	// Never return cached diagnostics from a crashed server incarnation.
-	s.mu.Lock()
-	s.diagnostics = make(map[string][]protocol.Diagnostic)
-	s.documentVersions = make(map[string]int32)
-	s.pullDiagnosticsUnsupported = false
-	s.signalDiagnosticsLocked()
-	s.mu.Unlock()
 	cmd, transport, err := s.launch(ctx)
 	if err != nil {
 		return err
@@ -113,7 +112,6 @@ func (s *Session) start(ctx context.Context) error {
 	s.cmd = cmd
 	s.t = transport
 	s.caps = caps
-	s.generation++
 	s.crashed = nil
 	s.mu.Unlock()
 	return nil
@@ -225,7 +223,7 @@ func (s *Session) initializationParams() map[string]any {
 	}
 	params := map[string]any{
 		"processId":        nil,
-		"clientInfo":       map[string]string{"name": "simple-lsp-mcp"},
+		"clientInfo":       map[string]string{"name": "codeveloce-mcp"},
 		"rootUri":          fileURI(sessionRoot),
 		"workspaceFolders": []map[string]string{{"uri": fileURI(sessionRoot), "name": "workspace"}},
 		"capabilities":     clientCapabilities(),
@@ -257,87 +255,7 @@ func (s *Session) Notify(method string, params any) error {
 	if t == nil {
 		return core.NewError(core.LanguageServerStartFailed, "language server is not ready")
 	}
-	if method == "textDocument/didOpen" || method == "textDocument/didChange" {
-		// A previous diagnostic report is not proof about edited source.
-		// Invalidate before sending so a rapid server notification cannot
-		// be accidentally erased after it arrives.
-		if body, ok := params.(map[string]any); ok {
-			switch document := body["textDocument"].(type) {
-			case protocol.TextDocumentItem:
-				s.noteDocumentVersion(document.URI, document.Version)
-			case protocol.VersionedTextDocumentIdentifier:
-				s.noteDocumentVersion(document.URI, document.Version)
-			}
-		}
-	}
 	return t.Notify(method, params)
-}
-func (s *Session) signalDiagnosticsLocked() {
-	if s.diagnosticEvent != nil {
-		close(s.diagnosticEvent)
-	}
-	s.diagnosticEvent = make(chan struct{})
-}
-// noteDocumentVersion invalidates old diagnostics atomically with advancing
-// the version. A concurrent older publish can never slip in between them.
-func (s *Session) noteDocumentVersion(uri string, version int32) {
-	s.mu.Lock()
-	if s.documentVersions == nil {
-		s.documentVersions = make(map[string]int32)
-	}
-	s.documentVersions[uri] = version
-	delete(s.diagnostics, uri)
-	s.signalDiagnosticsLocked()
-	s.mu.Unlock()
-}
-
-func (s *Session) invalidateDiagnostics(uri string) {
-	s.mu.Lock()
-	delete(s.diagnostics, uri)
-	s.signalDiagnosticsLocked()
-	s.mu.Unlock()
-}
-
-// PullDiagnosticsKnownUnsupported avoids repeatedly probing a pull method
-// rejected by this exact server incarnation. Reset on server restart.
-func (s *Session) PullDiagnosticsKnownUnsupported() bool {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.pullDiagnosticsUnsupported
-}
-func (s *Session) MarkPullDiagnosticsUnsupported() {
-	s.mu.Lock()
-	s.pullDiagnosticsUnsupported = true
-	s.mu.Unlock()
-}
-
-// WaitDiagnostics returns as soon as a report (including an empty report) is
-// published. Earlier code always slept the whole fallback interval, even if
-// the server had already delivered results. Timeout is an incomplete report,
-// not an authoritative clean bill of health.
-func (s *Session) WaitDiagnostics(ctx context.Context, uri string, wait time.Duration) ([]protocol.Diagnostic, bool, error) {
-	if wait < 0 {
-		wait = 0
-	}
-	timer := time.NewTimer(wait)
-	defer timer.Stop()
-	for {
-		s.mu.RLock()
-		items, ready := s.diagnostics[uri]
-		event := s.diagnosticEvent
-		copyOfItems := append([]protocol.Diagnostic(nil), items...)
-		s.mu.RUnlock()
-		if ready {
-			return copyOfItems, true, nil
-		}
-		select {
-		case <-ctx.Done():
-			return nil, false, ctx.Err()
-		case <-timer.C:
-			return nil, false, nil
-		case <-event:
-		}
-	}
 }
 func (s *Session) Capabilities() protocol.Capabilities {
 	s.mu.RLock()
@@ -347,7 +265,46 @@ func (s *Session) Capabilities() protocol.Capabilities {
 func (s *Session) Diagnostics(uri string) []protocol.Diagnostic {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return append([]protocol.Diagnostic(nil), s.diagnostics[uri]...)
+	return append([]protocol.Diagnostic(nil), s.diagnostics[uri].Diagnostics...)
+}
+
+// PublishedDiagnostics returns the last push for uri with its version and
+// arrival time, so a caller can tell a fresh result from one before an edit.
+func (s *Session) PublishedDiagnostics(uri string) (Published, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	p, ok := s.diagnostics[uri]
+	p.Diagnostics = append([]protocol.Diagnostic(nil), p.Diagnostics...)
+	return p, ok
+}
+
+// LastPublish is when the server last sent publishDiagnostics for any
+// document. Servers without versioned diagnostics (typescript-language-server)
+// publish only documents whose diagnostics changed, so a finished round for
+// other documents is the only sign that an unchanged one is current.
+func (s *Session) LastPublish() time.Time {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.lastPublish
+}
+
+// BeginEditCapture accepts workspace/applyEdit requests until EndEditCapture.
+// typescript-language-server runs refactors as commands that send the edit
+// back to the client; the engine applies the captured edits itself, as an
+// explicit write the agent asked for. Outside a capture they are refused.
+func (s *Session) BeginEditCapture() {
+	s.mu.Lock()
+	s.capturing, s.captured = true, nil
+	s.mu.Unlock()
+}
+
+// EndEditCapture stops accepting edits and returns the captured ones.
+func (s *Session) EndEditCapture() []protocol.WorkspaceEdit {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	edits := s.captured
+	s.capturing, s.captured = false, nil
+	return edits
 }
 func (s *Session) Shutdown(ctx context.Context) error {
 	s.mu.RLock()
@@ -372,85 +329,47 @@ func (s *Session) Shutdown(ctx context.Context) error {
 func (s *Session) serverRequest(_ context.Context, m transport.Message) (any, *transport.ResponseError) {
 	switch m.Method {
 	case "workspace/configuration":
-		// A language server may request multiple independently scoped settings.
-		// Returning a single empty object silently discards configured analysis
-		// options and violates the one-response-per-item LSP contract.
-		var params struct {
-			Items []struct {
-				Section string `json:"section"`
-			} `json:"items"`
-		}
-		if err := json.Unmarshal(m.Params, &params); err != nil || params.Items == nil {
-			return nil, &transport.ResponseError{Code: -32602, Message: "invalid workspace/configuration items"}
-		}
-		values := make([]any, len(params.Items))
-		for i, item := range params.Items {
-			values[i] = configurationSection(s.cfg.Settings, item.Section)
-		}
-		return values, nil
+		return []map[string]any{{}}, nil
 	case "workspace/workspaceFolders":
 		return []map[string]string{{"uri": fileURI(s.root), "name": "workspace"}}, nil
 	case "workspace/applyEdit":
-		return map[string]any{"applied": false, "failureReason": "workspace edits are applied only by explicit MCP write tools"}, nil
+		var p struct {
+			Edit protocol.WorkspaceEdit `json:"edit"`
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if !s.capturing || json.Unmarshal(m.Params, &p) != nil {
+			return map[string]any{"applied": false, "failureReason": "workspace edits are applied only by explicit MCP write tools"}, nil
+		}
+		s.captured = append(s.captured, p.Edit)
+		return map[string]any{"applied": true}, nil
 	case "client/registerCapability", "client/unregisterCapability", "window/workDoneProgress/create":
 		return map[string]any{}, nil
 	default:
 		return nil, &transport.ResponseError{Code: -32601, Message: "method not supported"}
 	}
 }
-// configurationSection resolves the dotted section names used by LSP
-// workspace/configuration. Missing settings are JSON null, not a fabricated
-// empty object. A literal dotted key takes precedence over nested traversal.
-func configurationSection(settings map[string]any, section string) any {
-	if section == "" {
-		if settings == nil {
-			return map[string]any{}
-		}
-		return settings
-	}
-	if value, ok := settings[section]; ok {
-		return value
-	}
-	var current any = settings
-	for _, part := range strings.Split(section, ".") {
-		object, ok := current.(map[string]any)
-		if !ok {
-			return nil
-		}
-		value, found := object[part]
-		if !found {
-			return nil
-		}
-		current = value
-	}
-	return current
-}
-
 func (s *Session) notification(m transport.Message) {
 	if m.Method != "textDocument/publishDiagnostics" {
 		return
 	}
 	var p struct {
 		URI         string                `json:"uri"`
-		Version     *int32                `json:"version"`
+		Version     *int                  `json:"version"`
 		Diagnostics []protocol.Diagnostic `json:"diagnostics"`
 	}
 	if json.Unmarshal(m.Params, &p) == nil {
-		s.mu.Lock()
-		if current, known := s.documentVersions[p.URI]; known && p.Version != nil && *p.Version != current {
-			// LSP 3.17 allows an optional version on push diagnostics.
-			// Older results must not wake WaitDiagnostics or overwrite the
-			// report for the latest document revision. Unversioned servers
-			// remain supported as a best-effort fallback.
-			s.mu.Unlock()
-			return
+		version := -1
+		if p.Version != nil {
+			version = *p.Version
 		}
-		s.diagnostics[p.URI] = p.Diagnostics
-		s.signalDiagnosticsLocked()
+		s.mu.Lock()
+		s.diagnostics[p.URI] = Published{Diagnostics: p.Diagnostics, Version: version, At: time.Now()}
+		s.lastPublish = time.Now()
 		s.mu.Unlock()
 	}
 }
-func fileURI(path string) string { return normalize.FileURI(path) }
+func fileURI(path string) string { return "file://" + path }
 func clientCapabilities() map[string]any {
 	return map[string]any{
 		"workspace": map[string]any{
@@ -537,10 +456,6 @@ type Manager struct {
 
 func NewManager(root string, servers map[string][]config.Server) *Manager {
 	return &Manager{root: root, servers: servers, sessions: map[string]*Session{}}
-}
-
-func (m *Manager) For(key string) (*Session, error) {
-	return m.ForPath(key, "")
 }
 
 // Configured reports whether at least one server is configured for a profile.

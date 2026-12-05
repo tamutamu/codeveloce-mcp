@@ -4,7 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/tamutamu/simple-lsp-mcp/internal/core"
+	"github.com/tamutamu/codeveloce-mcp/internal/core"
 )
 
 // Profile maps an MCP language name to an LSP session and language identifier.
@@ -78,9 +78,4 @@ func ForSessionKey(key, path string) (Profile, error) {
 		}
 	}
 	return Profile{}, core.NewError(core.UnsupportedLanguage, "unsupported language server profile")
-}
-
-// SessionKeys returns the configured language-server profile names.
-func SessionKeys() []string {
-	return []string{"python", "typescript-javascript", "go", "html", "css"}
 }

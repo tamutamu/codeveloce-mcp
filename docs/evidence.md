@@ -1,5 +1,7 @@
 # Evidence
 
+> **Version note (2026-11-22):** The current public catalog has six tools: `search_symbols`, `get_definition`, `find_references`, `get_incoming_calls`, `find_implementations`, `rename_symbol`. These tools were later removed from it: `get_document_symbols`, `list_workspace_symbols`, `get_hover`, `get_diagnostics`, `get_type_definition`, `get_declaration`, `get_outgoing_calls`, `get_supertypes`, `get_subtypes`, `get_code_actions`, `apply_code_action`, `format_document`, `inspect_symbol`, `preview_rename`, along with the `relation_view` / `source_limit` / `max_lines` options. Sections that mention them, including statements about what "current CI" tests, describe the older architecture.
+
 > **Version note (2026-10-24):** All composition-heavy tools and the 26-tool catalog described in earlier dated sections below are **historical evidence for v0.10.2**, not the current public API. The subsequent lean 18-tool bridge removed those experimental orchestration tools. The original measured results remain unchanged for reproducibility.
 
 
@@ -83,14 +85,14 @@ Representative results from fresh MCP/LSP processes:
 - `rename_symbol(authenticate -> authenticate_user)` previewed five LSP-computed edits across the definition, login route, and tests, and
 - a TypeScript path-alias case (`useTheme`) exposed an initialization gap: low-level references initially saw only the declaration. The resulting semantic-prime fix made standalone references return eight locations and rename preview eight edits across four files; a real-LSP regression test now covers this pattern.
 
-Literal `rg` searches on this repository were effectively instantaneous, so `simple-lsp-mcp` should not claim to beat grep for raw string lookup. Its demonstrated value is semantic disambiguation, bounded context, call/impact relationships, and LSP-calculated changes. The timings above include fresh MCP and language-server startup and therefore are not interactive-session latency measurements.
+Literal `rg` searches on this repository were effectively instantaneous, so `codeveloce-mcp` should not claim to beat grep for raw string lookup. Its demonstrated value is semantic disambiguation, bounded context, call/impact relationships, and LSP-calculated changes. The timings above include fresh MCP and language-server startup and therefore are not interactive-session latency measurements.
 
 ## Reproduce the mixed-language proof
 
 Install the TypeScript Language Server, TypeScript 6, and Pyright, then run:
 
 ```sh
-SIMPLE_LSP_REAL_LSP=1 go test ./internal/tools \
+CODEVELOCE_REAL_LSP=1 go test ./internal/tools \
   -run '^TestRealReactFastAPIMonorepoExample$' -count=1 -v
 ```
 
@@ -125,7 +127,7 @@ Example proven using **real gopls**, not a mock: `TaxRate` in `config.go` has LS
 
 The implementation is bounded to 128 reference locations, 16 distinct ownership-inspection files, 24 output owner symbols (ranked by reference count), 12 caller-expansion roots, and the existing overall 64-LSP-request/60-second limits. Results are marked partial or truncated when limits/capabilities prevent coverage. `analysis_mode:"reference_usage_graph"` indicates that an indirect caller was actually found; `references_only` is preserved if none was found. No static call graph is ever invented from text matching, and a `test_candidate` is not a claim of test coverage. **This validates richer semantic data in one model-visible call, not an A/B-proven improvement in agent editing success.**
 
-Runnable tests: `TestRealGoImpactForNonCallable`, `TestRealImpactForDataSymbolsAcrossLanguages`, and the existing callable `TestImpactAnalysisWithGopls`, with `SIMPLE_LSP_REAL_LSP=1`.
+Runnable tests: `TestRealGoImpactForNonCallable`, `TestRealImpactForDataSymbolsAcrossLanguages`, and the existing callable `TestImpactAnalysisWithGopls`, with `CODEVELOCE_REAL_LSP=1`.
 
 ### Real application verification (not only synthetic fixtures)
 
@@ -134,7 +136,7 @@ On a fresh, unmodified checkout of `fastapi/full-stack-fastapi-template` pinned 
 
 ## Zero-config startup and managed LSPs
 
-`TestRealAutoDetectedLanguageServers` creates a Go + FastAPI/Python + TypeScript workspace **without `.simple-lsp.yaml`**, calls `config.Load`, and then requests real `documentSymbol` results through gopls, Pyright and TypeScript Language Server. It verifies that all three project roots are selected, no config is written and no package is downloaded. CI includes this test in the opt-in real-LSP suite.
+`TestRealAutoDetectedLanguageServers` creates a Go + FastAPI/Python + TypeScript workspace **without `.codeveloce.yaml`**, calls `config.Load`, and then requests real `documentSymbol` results through gopls, Pyright and TypeScript Language Server. It verifies that all three project roots are selected, no config is written and no package is downloaded. CI includes this test in the opt-in real-LSP suite.
 
 The CLI was also tested manually against an isolated real [`fastapi/full-stack-fastapi-template`](https://github.com/fastapi/full-stack-fastapi-template) checkout at `b1125d8` **without YAML**. `doctor --auto-install-lsp` found the Python, TypeScript, HTML and CSS profiles in their project roots, and `doctor --probe` returned `probe_ok=true` for `backend/app/crud.py` and `frontend/src/hooks/useAuth.ts`. Missing optional HTML/CSS executables were reported as missing without opt-in; with opt-in, the doctor selected managed `npx` launchers instead.
 
@@ -144,18 +146,18 @@ To verify the actual download path rather than merely previewing the command, th
 
 The optional managed mode was revised from `npx`/`go run` launchers to a separate `internal/managedlsp` installer. This is a **distribution improvement**, not a new MCP tool: each pinned language server is installed once into the user's own versioned cache using `npm install --prefix ... --ignore-scripts` or `go install` with a private `GOBIN`; the managed launcher subsequently starts the cached file using its absolute path. The managed configuration does **not** inspect or require language-server executables on PATH. Go and Node toolchains remain prerequisites.
 
-An isolated five-language workspace was used with `SIMPLE_LSP_CACHE_DIR` redirected to a disposable test directory. After downloading and installing all pinned packages, `doctor --auto-install-lsp --probe <source>` passed for Go, Python, TypeScript, HTML and CSS. The tested cached executables were:
+An isolated five-language workspace was used with `CODEVELOCE_CACHE_DIR` redirected to a disposable test directory. After downloading and installing all pinned packages, `doctor --auto-install-lsp --probe <source>` passed for Go, Python, TypeScript, HTML and CSS. The tested cached executables were:
 
 - `go/0.24.0/gopls`
 - `python/1.1.413/node_modules/pyright/langserver.index.js`
 - `typescript-javascript/5.3.0/node_modules/typescript-language-server/lib/cli.mjs`
 - `html-css/4.10.0/node_modules/vscode-langservers-extracted/bin/{vscode-html-language-server,vscode-css-language-server}`
 
-Then **every LSP executable was removed from PATH**, `npm_config_offline=true` was set, and all five `doctor --probe` requests succeeded again using only the managed cache. Go itself remained on PATH for gopls workspace analysis: removing the Go toolchain produced `lsp error 0: no views`, confirming that bundling the LSP does not eliminate the language toolchain prerequisite. The probes did not modify source files or create `.simple-lsp.yaml`.
+Then **every LSP executable was removed from PATH**, `npm_config_offline=true` was set, and all five `doctor --probe` requests succeeded again using only the managed cache. Go itself remained on PATH for gopls workspace analysis: removing the Go toolchain produced `lsp error 0: no views`, confirming that bundling the LSP does not eliminate the language toolchain prerequisite. The probes did not modify source files or create `.codeveloce.yaml`.
 
 Unit tests additionally use an isolated fake `npm` / `go` installer to verify absolute-path launch commands, cached reuse after removing npm, concurrent requests causing a single installation, PATH independence, correct `GOBIN` override, and HTML/CSS package sharing. The entire install path is opt-in via `--auto-install-lsp` and the plugin's `.mcp.json`; the un-managed default still uses installed LSP commands.
 
-These are runtime setup smoke tests, **not** proof that simple-lsp improves an agent's development success rate.
+These are runtime setup smoke tests, **not** proof that codeveloce improves an agent's development success rate.
 
 ## Exploratory Claude Code comparison (2026-10-23)
 
@@ -167,7 +169,7 @@ One **read-only code-review task** asked Claude Code (Sonnet, medium effort) to 
 | Read/Grep calls | 8 | 5 |
 | Elapsed time, as reported by CLI | 28.7 seconds | 18.4 seconds |
 | Estimated API cost, as reported by CLI | $0.153 | $0.125 |
-| Calls to simple-lsp-mcp | n/a | **0** |
+| Calls to codeveloce-mcp | n/a | **0** |
 
 **This does not establish an MCP speed or cost benefit.** Claude did not call the MCP in the enabled condition, and a single stochastic run per condition cannot isolate model variance. The initial trial was discarded because permissions differed and MCP calls were denied. Both valid-condition reviews independently identified the direct `os.WriteFile` implementation, best-effort multi-file rollback, and residual race/crash risks. The review is useful as a correctness investigation, not product-impact evidence.
 
@@ -175,7 +177,7 @@ A separate, **prompted real-repository** experiment against `fastapi/full-stack-
 
 ## Not proven yet
 
-The next evidence layer is agent-level A/B testing. We still need controlled tasks comparing Claude Code and Codex with and without `simple-lsp-mcp`, measuring at least:
+The next evidence layer is agent-level A/B testing. We still need controlled tasks comparing Claude Code and Codex with and without `codeveloce-mcp`, measuring at least:
 
 - task success / correctness,
 - agent-visible tool calls,
@@ -187,9 +189,9 @@ Until those experiments exist, the project should claim **verified semantic navi
 
 ## Coding-agent outcome A/B pilot (2026-10-24)
 
-**Question:** does giving a *coding agent* simple-lsp-mcp produce better actual code changes, not just better LSP responses? Unlike the real-LSP integration tests above, the following trials used Claude Code to **edit separate, identical source checkouts** and then independently inspected the produced Git diffs and ran acceptance checks. In each pair the agent was given the same task and model; the baseline had no external MCP server, and the treatment had this project's MCP server and short semantic-tool guidance. The setup is therefore a comparison of the *usable integration*, not an isolation of tool access from tool instructions.
+**Question:** does giving a *coding agent* codeveloce-mcp produce better actual code changes, not just better LSP responses? Unlike the real-LSP integration tests above, the following trials used Claude Code to **edit separate, identical source checkouts** and then independently inspected the produced Git diffs and ran acceptance checks. In each pair the agent was given the same task and model; the baseline had no external MCP server, and the treatment had this project's MCP server and short semantic-tool guidance. The setup is therefore a comparison of the *usable integration*, not an isolation of tool access from tool instructions.
 
-| Actual source and task | Agent outcome, no MCP | Agent outcome, simple-lsp-mcp | Interpretation |
+| Actual source and task | Agent outcome, no MCP | Agent outcome, codeveloce-mcp | Interpretation |
 | --- | --- | --- | --- |
 | `fastapi/full-stack-fastapi-template` at `f45203ff`: rename `app.crud.authenticate` to `authenticate_user` and update real Python callers | Success; 3 changed files, 6 tool calls, 16 s, estimated $0.118694 | Success; **identical Git diff**, 4 tool calls, 13 s, estimated $0.121009 | Fewer calls and seconds in this run, but **higher API cost**; no correctness win |
 | This repository at `8d76608`: rename only `(*symbol.Registry).Register` to `Store` and update Go callers and tests | Success; 4 changed files, 18 tool calls, 32 s, estimated $0.134215 | Success; **identical Git diff**, 4 tool calls, 22 s, estimated $0.075861 | In this run: 78% fewer tool calls, 31% faster, 43% cheaper; no correctness win |
@@ -219,13 +221,13 @@ The text below is the original English user prompt for each pair, not a retrospe
 
 > Refactor the Go codebase: rename only the method `(*symbol.Registry).Register` in `internal/symbol/registry.go` to `Store` and update all its real callers across the project, including tests. Avoid changing any unrelated `Register` methods or SDK names. Do not add wrappers, aliases, dependencies, or unrelated edits. Run `go test ./...` when possible and report the result.
 
-The MCP-specific system prompt appended only for treatment was: *When useful, use the simple-lsp MCP for semantic navigation and rename, and confirm its actual results before finishing.* We used `claude -p` with `--model sonnet --effort low --strict-mcp-config --no-session-persistence --output-format stream-json --verbose --permission-mode dontAsk`, `--max-turns 14` for Python / `16` for Go, and the same basic editing and shell-tool permissions. A fresh temporary `--mcp-config` pointed the treatment at the repository's locally built `simple-lsp-mcp` binary; the control ran with **no MCP config**. The Go task used the source at the `8d76608` revision, independent of later release metadata edits. Repeat the trials on clean identical Git source snapshots; never run them in a user's working tree.
+The MCP-specific system prompt appended only for treatment was: *When useful, use the codeveloce MCP for semantic navigation and rename, and confirm its actual results before finishing.* We used `claude -p` with `--model sonnet --effort low --strict-mcp-config --no-session-persistence --output-format stream-json --verbose --permission-mode dontAsk`, `--max-turns 14` for Python / `16` for Go, and the same basic editing and shell-tool permissions. A fresh temporary `--mcp-config` pointed the treatment at the repository's locally built `codeveloce-mcp` binary; the control ran with **no MCP config**. The Go task used the source at the `8d76608` revision, independent of later release metadata edits. Repeat the trials on clean identical Git source snapshots; never run them in a user's working tree.
 
 ### How success was checked
 
 - Python task: independently parse the files with Python's AST parser; confirm the old declaration has disappeared, `authenticate_user` exists, all three `crud.authenticate_user` call sites remain (and no `crud.authenticate` calls), only the three expected files changed, and `python3 -I -m compileall -q backend/app backend/tests` succeeds. No end-to-end HTTP test/database integration was exercised.
 - Go task: check that `(*Registry).Store` exists in `internal/symbol/registry.go`, no old `Register` method remains, compare the two complete `git diff` outputs byte-for-byte, run `go test ./...` **independently of the agent**, and check `git diff --check`. The changes affected the registry, its tests, and callers in `internal/tools/helpers.go` and `internal/tools/hierarchy.go`.
-- For both tasks the *actual MCP invocation* `mcp__simple-lsp__rename_symbol` appears in the agent's tool-use trace, and changes were applied, not merely previewed. Control traces instead show `Grep`/`Edit` calls. The two groups used the same `claude-sonnet-5-5` model (Claude Code 2.1.301), low effort, an identical user task, independent initial checkouts, `--strict-mcp-config`, `--no-session-persistence`, and the same basic file/shell tools. Each agent process started fresh.
+- For both tasks the *actual MCP invocation* `mcp__codeveloce__rename_symbol` appears in the agent's tool-use trace, and changes were applied, not merely previewed. Control traces instead show `Grep`/`Edit` calls. The two groups used the same `claude-sonnet-5-5` model (Claude Code 2.1.301), low effort, an identical user task, independent initial checkouts, `--strict-mcp-config`, `--no-session-persistence`, and the same basic file/shell tools. Each agent process started fresh.
 - Wall time is process elapsed time, not cumulative tool execution time; API costs are Claude's own reported estimated `total_cost_usd`. Tool-call count includes discovery tool calls such as `ToolSearch`, not just writes. These are observed figures, not statistical estimates.
 
 ### Interpretation and acceptance criteria
@@ -236,14 +238,14 @@ For a general performance claim, preregister representative tasks with independe
 
 ## Complex coding-agent A/B pilot (2026-10-24)
 
-To test whether a coding agent is *actually* better at substantial development tasks, not simply faster at symbol rename, two independent checkout pairs of `simple-lsp-mcp` at commit `5f3382a` were given the **same** tasks and the same generic system instructions. The only tool-availability difference was the project's MCP server in one checkout. Both used Claude Code 2.1.301, Sonnet, medium effort, fresh sessions, the same source tree, no preexisting project agent instructions, and the same tool/permission settings. All changes were graded *outside* the agent session. This is a small diagnostic pilot, not a statistically representative benchmark.
+To test whether a coding agent is *actually* better at substantial development tasks, not simply faster at symbol rename, two independent checkout pairs of `codeveloce-mcp` at commit `5f3382a` were given the **same** tasks and the same generic system instructions. The only tool-availability difference was the project's MCP server in one checkout. Both used Claude Code 2.1.301, Sonnet, medium effort, fresh sessions, the same source tree, no preexisting project agent instructions, and the same tool/permission settings. All changes were graded *outside* the agent session. This is a small diagnostic pilot, not a statistically representative benchmark.
 
 | Task, measured against real source | No MCP | MCP available | Independent quality gate |
 | --- | --- | --- | --- |
 | **Feature/bug fix:** `impact_analysis` fails when targeting the use-site of a non-callable Go symbol in another file; resolve the actual declaration using LSP and preserve callers | 92 s / 16 tool calls / $0.371492 | 86 s / 15 calls / $0.316936 | Both passed a previously written failing real-gopls regression, and `go test ./...` |
 | **Behavior-preserving refactoring:** split ~250-line `ImpactAnalysis` into private responsibilities, coordinator ≤120 nonblank lines | 79 s / 6 tool calls / $0.325430; coordinator 102 lines | 81 s / 5 calls / $0.329739; coordinator 80 lines | Both passed standalone Go package tests and real gopls callable/non-callable impact tests; changes were confined to `internal/tools/impact.go` |
 
-**Critical finding: both MCP-enabled agents invoked ZERO `mcp__simple-lsp__*` tools during these complex tasks.** Even though the refactoring trial explicitly instructed both agents to consult semantic tools *if available*, the treatment only discovered `mcp__simple-lsp__get_symbol_context` / `verify_change` through `ToolSearch`, then chose ordinary file reading and edits. The observed duration, call-count and cost differences therefore **cannot be attributed to MCP**. The improvement hypothesis is **unproven for these tasks**. This negative result is as important as the earlier positive rename result, where the agent actually invoked `rename_symbol`.
+**Critical finding: both MCP-enabled agents invoked ZERO `mcp__codeveloce__*` tools during these complex tasks.** Even though the refactoring trial explicitly instructed both agents to consult semantic tools *if available*, the treatment only discovered `mcp__codeveloce__get_symbol_context` / `verify_change` through `ToolSearch`, then chose ordinary file reading and edits. The observed duration, call-count and cost differences therefore **cannot be attributed to MCP**. The improvement hypothesis is **unproven for these tasks**. This negative result is as important as the earlier positive rename result, where the agent actually invoked `rename_symbol`.
 
 Both refactoring agents also reported their shell tests were denied by the experiment's `dontAsk` permission mode; tests were later independently executed on the produced code. Thus these runs are evidence of successful generated changes under an independent grader, **not** of successful self-verification by either coding agent. That permission choice should be corrected in follow-up trials. The feature acceptance test was written *before* the agents ran and was confirmed to fail on the original revision with `TaxRate is not a function`.
 
@@ -273,4 +275,4 @@ The trial revealed a genuine omission: in non-callable symbol impact analysis, a
 
 ## Independent official FastAPI template A/B study (2026-10-24)
 
-The [six-task, 36-run A/B evaluation](benchmarks/fastapi-template-2026-10-24.md) compared the same Claude Code model on a pinned official FastAPI template checkout with **no MCP** vs **only simple-lsp MCP**; Claude's native LSP was disabled in both. Both conditions passed 18/18 independently graded tasks. MCP increased mean elapsed time from 17.90 s to 22.73 s and reported API cost from $0.0560 to $0.0945 in these comparatively localized tasks. The treatment actually invoked MCP 47 times. These **negative** results are published alongside the favorable one-task Go rename pilot so claims of a general productivity improvement are not cherry-picked. See the complete report and the 36-row CSV for acceptance-test and grader corrections, limitations and reproducibility.
+The [six-task, 36-run A/B evaluation](benchmarks/fastapi-template-2026-10-24.md) compared the same Claude Code model on a pinned official FastAPI template checkout with **no MCP** vs **only codeveloce MCP**; Claude's native LSP was disabled in both. Both conditions passed 18/18 independently graded tasks. MCP increased mean elapsed time from 17.90 s to 22.73 s and reported API cost from $0.0560 to $0.0945 in these comparatively localized tasks. The treatment actually invoked MCP 47 times. These **negative** results are published alongside the favorable one-task Go rename pilot so claims of a general productivity improvement are not cherry-picked. See the complete report and the 36-row CSV for acceptance-test and grader corrections, limitations and reproducibility.

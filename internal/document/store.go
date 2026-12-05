@@ -4,14 +4,15 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"net/url"
 	"os"
-	"reflect"
+	"path/filepath"
 	"sync"
+	"time"
 	"unicode/utf8"
 
-	"github.com/tamutamu/simple-lsp-mcp/internal/core"
-	"github.com/tamutamu/simple-lsp-mcp/internal/lsp/protocol"
-	"github.com/tamutamu/simple-lsp-mcp/internal/normalize"
+	"github.com/tamutamu/codeveloce-mcp/internal/core"
+	"github.com/tamutamu/codeveloce-mcp/internal/lsp/protocol"
 )
 
 // Notifier sends document lifecycle messages to an LSP server.
@@ -25,93 +26,148 @@ type Document struct {
 	Version                     int32
 	Text                        []byte
 	Opened                      bool
+	// ContentAt is when the server was last sent different content. A push
+	// without a version that arrived after it describes the current text.
+	ContentAt time.Time
+}
+
+type entry struct {
+	Document
+	owner   Notifier
+	modTime time.Time
+	size    int64
 }
 
 // Store tracks files that have been opened in an LSP session.
-type documentState struct {
-	value      Document
-	generation uint64
-}
-
 type Store struct {
 	mu   sync.Mutex
-	// Document-open state belongs to an individual LSP connection, not
-	// globally to a path. Two sessions may legitimately open the same file.
-	docs map[Notifier]map[string]*documentState
+	docs map[string]*entry
 }
 
 // NewStore creates an empty document store.
 func NewStore() *Store {
-	return &Store{docs: map[Notifier]map[string]*documentState{}}
+	return &Store{docs: map[string]*entry{}}
 }
 
-// Sync opens a document once per LSP connection and sends changes only when
-// source bytes change. A restarted server has a new generation and must
-// receive didOpen again even if the file's content is identical.
-func (s *Store) Sync(ctx context.Context, n Notifier, path, languageID string) (Document, error) {
-	b, err := os.ReadFile(path)
+// Sync opens a new document or sends its latest content to the language server.
+// Other documents the same server has open are resent first when they changed on
+// disk, because the server answers from its open copy rather than the file.
+func (s *Store) Sync(_ context.Context, n Notifier, path, languageID string) (Document, error) {
+	b, info, err := read(path)
 	if err != nil {
 		return Document{}, err
 	}
-	return s.SyncBytes(ctx, n, path, languageID, b)
-}
-
-// SyncBytes sends the caller's already-read source snapshot to the LSP.
-// Project discovery has just read each candidate to search for its symbol;
-// rereading it here doubles disk IO without adding semantic information.
-// The caller transfers ownership of b and must not mutate it after this call.
-func (s *Store) SyncBytes(_ context.Context, n Notifier, path, languageID string, b []byte) (Document, error) {
 	if !utf8.Valid(b) {
 		return Document{}, core.NewError(core.InvalidArgument, "file is not valid UTF-8")
-	}
-	if n == nil || !reflect.TypeOf(n).Comparable() {
-		return Document{}, core.NewError(core.InvalidArgument, "document notifier must have a comparable identity")
-	}
-	hash := fmt.Sprintf("%x", sha256.Sum256(b))
-	uri := fileURI(path)
-	generation := uint64(0)
-	if versioned, ok := n.(interface{ Generation() uint64 }); ok {
-		generation = versioned.Generation()
 	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	sessionDocs := s.docs[n]
-	if sessionDocs == nil {
-		sessionDocs = make(map[string]*documentState)
-		s.docs[n] = sessionDocs
+	if err := s.refreshOthers(n, path); err != nil {
+		return Document{}, err
 	}
-	state := sessionDocs[path]
-	if state == nil || state.generation != generation {
-		// A didOpen must be delivered to the new server, regardless of
-		// content hash. Never commit local state after a failed notify.
-		item := protocol.TextDocumentItem{URI: uri, LanguageID: languageID, Version: 1, Text: string(b)}
-		if err := n.Notify("textDocument/didOpen", map[string]any{"textDocument": item}); err != nil {
+	d := s.docs[path]
+	if d == nil {
+		uri := fileURI(path)
+		d = &entry{Document: Document{Path: path, URI: uri, LanguageID: languageID, Version: 1, Text: b, Hash: hashOf(b), ContentAt: time.Now()}, owner: n}
+		if err := n.Notify("textDocument/didOpen", map[string]any{"textDocument": protocol.TextDocumentItem{URI: uri, LanguageID: languageID, Version: 1, Text: string(b)}}); err != nil {
 			return Document{}, err
 		}
-		d := Document{Path: path, URI: uri, LanguageID: languageID, Version: 1, Text: b, Hash: hash, Opened: true}
-		sessionDocs[path] = &documentState{value: d, generation: generation}
-		return d, nil
+		d.Opened = true
+		s.docs[path] = d
+	} else if err := d.update(n, b); err != nil {
+		return Document{}, err
 	}
-	if state.value.LanguageID != languageID {
-		return Document{}, core.NewError(core.InvalidArgument, "document language changed within a language-server session")
+	d.modTime, d.size = info.ModTime(), info.Size()
+	return d.Document, nil
+}
+
+// Touch syncs the document and, when Sync sent nothing because the content
+// is unchanged, sends a didChange with a new version anyway. The returned
+// Version is the one the server's next diagnostics push will carry.
+func (s *Store) Touch(ctx context.Context, n Notifier, path, languageID string) (Document, error) {
+	s.mu.Lock()
+	var before int32
+	known := false
+	if d := s.docs[path]; d != nil {
+		before, known = d.Version, true
 	}
-	if state.value.Hash != hash {
-		version := state.value.Version + 1
-		// Do not mutate Version before the transport accepts the message.
-		if err := n.Notify("textDocument/didChange", map[string]any{
-			"textDocument": protocol.VersionedTextDocumentIdentifier{URI: uri, Version: version},
-			"contentChanges": []map[string]string{{"text": string(b)}},
-		}); err != nil {
-			return Document{}, err
+	s.mu.Unlock()
+	d, err := s.Sync(ctx, n, path, languageID)
+	if err != nil || !known || d.Version != before {
+		return d, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e := s.docs[path]
+	e.Version++
+	if err := n.Notify("textDocument/didChange", map[string]any{"textDocument": protocol.VersionedTextDocumentIdentifier{URI: e.URI, Version: e.Version}, "contentChanges": []map[string]string{{"text": string(e.Text)}}}); err != nil {
+		return Document{}, err
+	}
+	return e.Document, nil
+}
+
+// refreshOthers resends open documents of n whose file changed since the last
+// sync and closes those whose file is gone, so the server reads them from disk.
+func (s *Store) refreshOthers(n Notifier, except string) error {
+	for path, d := range s.docs {
+		if path == except || d.owner != n {
+			continue
 		}
-		state.value.Version = version
-		state.value.Text = b
-		state.value.Hash = hash
+		info, err := os.Stat(path)
+		if err != nil {
+			if !os.IsNotExist(err) {
+				continue
+			}
+			if err := n.Notify("textDocument/didClose", map[string]any{"textDocument": protocol.TextDocumentIdentifier{URI: d.URI}}); err != nil {
+				return err
+			}
+			delete(s.docs, path)
+			continue
+		}
+		if info.ModTime().Equal(d.modTime) && info.Size() == d.size {
+			continue
+		}
+		b, err := os.ReadFile(path)
+		if err != nil || !utf8.Valid(b) {
+			continue
+		}
+		if err := d.update(n, b); err != nil {
+			return err
+		}
+		d.modTime, d.size = info.ModTime(), info.Size()
 	}
-	return state.value, nil
+	return nil
+}
+
+func (d *entry) update(n Notifier, b []byte) error {
+	hash := hashOf(b)
+	if d.Hash == hash {
+		return nil
+	}
+	d.Version++
+	if err := n.Notify("textDocument/didChange", map[string]any{"textDocument": protocol.VersionedTextDocumentIdentifier{URI: d.URI, Version: d.Version}, "contentChanges": []map[string]string{{"text": string(b)}}}); err != nil {
+		return err
+	}
+	d.Text = b
+	d.Hash = hash
+	d.ContentAt = time.Now()
+	return nil
+}
+
+func read(path string) ([]byte, os.FileInfo, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	b, err := os.ReadFile(path)
+	return b, info, err
+}
+
+func hashOf(b []byte) string {
+	return fmt.Sprintf("%x", sha256.Sum256(b))
 }
 
 func fileURI(path string) string {
-	return normalize.FileURI(path)
+	return (&url.URL{Scheme: "file", Path: filepath.ToSlash(path)}).String()
 }
