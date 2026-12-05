@@ -30,50 +30,13 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  # Publishes the npm packages built from goreleaser's binaries (npm/build.mjs).
-  # Runs only when the repository has an NPM_TOKEN secret; without it the
-  # release stays GitHub-only.
+  # npm packages (npm/build.mjs) are staged by npm.yml; see that file.
   npm:
     needs: goreleaser
-    runs-on: ubuntu-latest
     permissions:
       contents: read
       id-token: write
-    env:
-      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
-    steps:
-      - if: env.NPM_TOKEN == ''
-        run: echo "NPM_TOKEN is not set; skipping npm publish."
-      - if: env.NPM_TOKEN != ''
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - if: env.NPM_TOKEN != ''
-        uses: actions/setup-go@v5
-        with:
-          go-version: "1.26.x"
-      - if: env.NPM_TOKEN != ''
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          registry-url: "https://registry.npmjs.org"
-      - if: env.NPM_TOKEN != ''
-        uses: goreleaser/goreleaser-action@v6
-        with:
-          distribution: goreleaser
-          version: "~> v2"
-          args: build --clean
-      - if: env.NPM_TOKEN != ''
-        run: node npm/build.mjs --version "${GITHUB_REF_NAME#v}" --dist dist --out npm/out
-      - if: env.NPM_TOKEN != ''
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: |
-          # Platform packages first: the main package's optionalDependencies
-          # must resolve when it is installed.
-          for dir in npm/out/*/; do
-            name=$(node -p "require('./$dir/package.json').name")
-            [ "$name" = "$(node -p "require('./npm/config.json').name")" ] && continue
-            npm publish "$dir" --access public --provenance
-          done
-          npm publish "npm/out/$(node -p "require('./npm/config.json').name")" --access public --provenance
+    uses: ./.github/workflows/npm.yml
+    with:
+      tag: ${{ github.ref_name }}
+    secrets: inherit
