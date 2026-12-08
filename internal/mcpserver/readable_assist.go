@@ -3,6 +3,8 @@ package mcpserver
 import (
 	"encoding/json"
 	"fmt"
+	"path"
+	"sort"
 	"strings"
 )
 
@@ -84,6 +86,22 @@ func renderCheckErrors(data map[string]any) string {
 		fmt.Fprintf(&b, "No errors in the %d changed file(s) or the %d file(s) that import them.\n", num(data["changed"]), num(data["dependents"]))
 	case len(diags) == 0:
 		fmt.Fprintf(&b, "No errors in: %s.\n", strings.Join(names, ", "))
+	}
+	if tagged, _ := data["build_tagged"].([]any); len(tagged) > 0 {
+		dirs := map[string]bool{}
+		var list []string
+		for _, t := range tagged {
+			d := path.Dir(fmt.Sprint(t))
+			if !dirs[d] {
+				dirs[d] = true
+				list = append(list, "./"+d+"/")
+			}
+		}
+		sort.Strings(list)
+		fmt.Fprintf(&b, "Not checked, behind build tags the language server does not load: %d edited file(s). To compile them build only their package with the tag (go build -tags <tag> %s), not ./...\n", len(tagged), strings.Join(list, " "))
+	}
+	if n := num(data["build_tagged_dependents"]); n > 0 {
+		fmt.Fprintf(&b, "%d importing file(s) behind build tags were not checked.\n", n)
 	}
 	if n := num(data["warnings_omitted"]); n > 0 {
 		fmt.Fprintf(&b, "%d warning(s) in importing files you did not edit are not listed.\n", n)

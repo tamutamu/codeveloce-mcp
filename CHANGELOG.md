@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - `check_errors` missed Go files that break without importing the changed package, such as a method call through a field declared in another file of the same package (7 of 26 call sites on Hugo). Every file of each importing package is now checked.
+- `check_errors` reported false errors for Go files behind build tags (`No packages found for open file`, undefined names), because gopls does not load them; the agent then ran `go vet -tags … ./...` for minutes. Those files are skipped and named, with the package-only build command for the ones the agent edited.
 - The readable `check_errors` summary could print a negative number of changed files when the file list was capped.
 
 ## [0.12.2] - 2026-12-09

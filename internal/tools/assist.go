@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
 	"regexp"
 	"slices"
@@ -93,6 +94,12 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 	var found []core.Diagnostic
 	var warnings []string
 	var pull, push []job
+	var buildTagged []string
+	taggedDependents := 0
+	isDependentFile := make(map[string]bool, len(dependents))
+	for _, dep := range dependents {
+		isDependentFile[dep] = true
+	}
 	for _, rel := range checkable {
 		p, err := language.FromPath(rel)
 		if err != nil {
@@ -109,6 +116,19 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 		if err != nil {
 			warnings = append(warnings, rel+": "+err.Error())
 			continue
+		}
+		if p.SessionKey == "go" {
+			// gopls does not load a file behind a build tag it was not
+			// configured with; its diagnostics for one are false errors
+			// ("No packages found for open file", undefined names).
+			if content, err := os.ReadFile(full); err == nil && goBuildConstrained(content) {
+				if isDependentFile[rel] {
+					taggedDependents++
+				} else {
+					buildTagged = append(buildTagged, rel)
+				}
+				continue
+			}
 		}
 		j := job{rel: rel, full: full, languageID: p.LanguageID, s: s}
 		if s.Capabilities().Diagnostics {
@@ -231,15 +251,17 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 		warnings = append(warnings, "not every file was checked: the list was longer than the limit")
 	}
 	return map[string]any{
-		"files":            checkable,
-		"skipped":          skipped,
-		"from_git":         fromGit,
-		"dependents":       len(dependents),
-		"diagnostics":      kept,
-		"meta":             core.Meta{Complete: len(warnings) == 0, Truncated: truncated, Warnings: warnings},
-		"files_checked":    len(checkable),
-		"changed":          changedCount,
-		"warnings_omitted": omitted,
+		"files":                   checkable,
+		"skipped":                 skipped,
+		"build_tagged":            buildTagged,
+		"build_tagged_dependents": taggedDependents,
+		"from_git":                fromGit,
+		"dependents":              len(dependents),
+		"diagnostics":             kept,
+		"meta":                    core.Meta{Complete: len(warnings) == 0, Truncated: truncated, Warnings: warnings},
+		"files_checked":           len(checkable),
+		"changed":                 changedCount,
+		"warnings_omitted":        omitted,
 	}, nil
 }
 
