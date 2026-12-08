@@ -168,7 +168,7 @@ func TestSimpleServerInstructions(t *testing.T) {
 	}
 	for _, wanted := range []string{
 		"Missing imports: resolve_imports",
-		"Type errors: check_errors",
+		"Verify an edit: check_errors",
 		"Members: describe_symbol",
 	} {
 		if !strings.Contains(serverInstructions, wanted) {

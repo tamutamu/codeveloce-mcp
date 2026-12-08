@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -23,7 +24,11 @@ import (
 )
 
 const (
-	checkErrorsMaxFiles = 50
+	// A pull server checks hundreds of files in seconds; a push server needs
+	// each file re-sent and waited for, so it keeps the smaller bound.
+	checkErrorsMaxFiles     = 1000
+	checkErrorsMaxPushFiles = 50
+	checkErrorsParallel     = 8
 	// A push server (tsserver, Pyright) may publish syntax errors first and
 	// semantic errors a moment later for the same version.
 	diagnosticsSettle  = 400 * time.Millisecond
@@ -61,6 +66,7 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 	// With no paths, also check the files that import the changed ones:
 	// that is where an interface or signature change breaks the build.
 	var dependents []string
+	changedCount := len(checkable)
 	if fromGit && len(checkable) > 0 {
 		dependents = e.dependentFiles(checkable)
 		for _, dep := range dependents {
@@ -79,9 +85,14 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 		d    document.Document
 		sent time.Time
 	}
+	type job struct {
+		rel, full, languageID string
+		s                     *session.Session
+	}
 	var waiting []pending
 	var found []core.Diagnostic
 	var warnings []string
+	var pull, push []job
 	for _, rel := range checkable {
 		p, err := language.FromPath(rel)
 		if err != nil {
@@ -99,24 +110,70 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 			warnings = append(warnings, rel+": "+err.Error())
 			continue
 		}
-		sent := time.Now()
-		d, err := e.Docs.Touch(ctx, s, full, p.LanguageID)
-		if err != nil {
-			return nil, err
-		}
+		j := job{rel: rel, full: full, languageID: p.LanguageID, s: s}
 		if s.Capabilities().Diagnostics {
+			pull = append(pull, j)
+		} else {
+			push = append(push, j)
+		}
+	}
+	// Pull servers (gopls) answer for the current text, so a file only needs
+	// to be synced, not re-sent: re-sending makes gopls re-type-check its
+	// package and every importer, once per file. Every file is synced first,
+	// so the requests, sent in parallel, all read one final snapshot instead of
+	// racing a new snapshot per opened file.
+	type synced struct {
+		job
+		d document.Document
+	}
+	var ready []synced
+	for _, j := range pull {
+		d, err := e.Docs.Sync(ctx, j.s, j.full, j.languageID)
+		if err != nil {
+			push = append(push, j)
+			continue
+		}
+		ready = append(ready, synced{j, d})
+	}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, checkErrorsParallel)
+	for _, j := range ready {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
 			var report struct {
 				Items []protocol.Diagnostic `json:"items"`
 			}
 			callCtx, cancel := e.callContext(ctx)
-			err := s.Request(callCtx, "textDocument/diagnostic", map[string]any{"textDocument": protocol.TextDocumentIdentifier{URI: d.URI}, "previousResultId": nil}, &report)
+			err := j.s.Request(callCtx, "textDocument/diagnostic", map[string]any{"textDocument": protocol.TextDocumentIdentifier{URI: j.d.URI}, "previousResultId": nil}, &report)
 			cancel()
-			if err == nil {
-				found = append(found, e.diagnostics(rel, report.Items, s.Capabilities().PositionEncoding)...)
-				continue
+			mu.Lock()
+			defer mu.Unlock()
+			if err != nil {
+				push = append(push, j.job)
+				return
 			}
+			found = append(found, e.diagnostics(j.rel, report.Items, j.s.Capabilities().PositionEncoding)...)
+		}()
+	}
+	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(push) > checkErrorsMaxPushFiles {
+		push = push[:checkErrorsMaxPushFiles]
+		truncated = true
+	}
+	for _, j := range push {
+		sent := time.Now()
+		d, err := e.Docs.Touch(ctx, j.s, j.full, j.languageID)
+		if err != nil {
+			return nil, err
 		}
-		waiting = append(waiting, pending{rel: rel, s: s, d: d, sent: sent})
+		waiting = append(waiting, pending{rel: j.rel, s: j.s, d: d, sent: sent})
 	}
 	deadline := time.Now().Add(max(diagnosticsTimeout, e.DiagnosticsWait))
 	for len(waiting) > 0 {
@@ -146,9 +203,21 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
+	// Importing files are checked for what the change broke, i.e. errors;
+	// their warnings predate the change and only cost tokens.
+	isDependent := make(map[string]bool, len(dependents))
+	for _, dep := range dependents {
+		isDependent[dep] = true
+	}
 	var kept []core.Diagnostic
+	omitted := 0
 	for _, d := range found {
-		if d.Severity == "error" || d.Severity == "warning" {
+		switch {
+		case d.Severity == "error":
+			kept = append(kept, d)
+		case d.Severity == "warning" && isDependent[d.Path]:
+			omitted++
+		case d.Severity == "warning":
 			kept = append(kept, d)
 		}
 	}
@@ -159,16 +228,18 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 		return kept[i].Range.Start.Line < kept[j].Range.Start.Line
 	})
 	if truncated {
-		warnings = append(warnings, fmt.Sprintf("only the first %d files were checked", checkErrorsMaxFiles))
+		warnings = append(warnings, "not every file was checked: the list was longer than the limit")
 	}
 	return map[string]any{
-		"files":         checkable,
-		"skipped":       skipped,
-		"from_git":      fromGit,
-		"dependents":    len(dependents),
-		"diagnostics":   kept,
-		"meta":          core.Meta{Complete: len(warnings) == 0, Truncated: truncated, Warnings: warnings},
-		"files_checked": len(checkable),
+		"files":            checkable,
+		"skipped":          skipped,
+		"from_git":         fromGit,
+		"dependents":       len(dependents),
+		"diagnostics":      kept,
+		"meta":             core.Meta{Complete: len(warnings) == 0, Truncated: truncated, Warnings: warnings},
+		"files_checked":    len(checkable),
+		"changed":          changedCount,
+		"warnings_omitted": omitted,
 	}, nil
 }
 

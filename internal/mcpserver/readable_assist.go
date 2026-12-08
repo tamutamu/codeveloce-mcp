@@ -81,11 +81,20 @@ func renderCheckErrors(data map[string]any) string {
 	case errors > 0:
 		b.WriteString("refactor(path, line) lists the language server's fixes for an error line.\n")
 	case len(diags) == 0 && num(data["dependents"]) > 0:
-		fmt.Fprintf(&b, "No errors in the %d changed file(s) or the %d file(s) that import them.\n", len(names)-num(data["dependents"]), num(data["dependents"]))
+		fmt.Fprintf(&b, "No errors in the %d changed file(s) or the %d file(s) that import them.\n", num(data["changed"]), num(data["dependents"]))
 	case len(diags) == 0:
 		fmt.Fprintf(&b, "No errors in: %s.\n", strings.Join(names, ", "))
 	}
-	b.WriteString("Only these files were checked; run the tests before finishing.\n")
+	if n := num(data["warnings_omitted"]); n > 0 {
+		fmt.Fprintf(&b, "%d warning(s) in importing files you did not edit are not listed.\n", n)
+	}
+	if num(data["dependents"]) > 0 && metaIndicatesComplete(data) {
+		// Repository-wide build/vet runs took minutes per session on Hugo
+		// and found nothing this check had not.
+		b.WriteString("This covers the compile and vet errors a repository-wide build (go build/vet ./..., tsc) would report for this change; do not run one. Run the tests of the changed packages.\n")
+	} else {
+		b.WriteString("Only these files were checked; run the tests before finishing.\n")
+	}
 	if skipped, _ := data["skipped"].([]any); len(skipped) > 0 {
 		fmt.Fprintf(&b, "Not source files of a configured language: %d skipped.\n", len(skipped))
 	}

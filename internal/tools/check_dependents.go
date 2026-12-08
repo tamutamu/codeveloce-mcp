@@ -76,6 +76,8 @@ func (e *Engine) dependentFiles(changed []string) []string {
 		return nil
 	}
 	var out []string
+	goFiles := map[string][]string{}
+	goHitDirs := map[string]bool{}
 	scanned := 0
 	_ = filepath.WalkDir(root, func(full string, entry fs.DirEntry, err error) error {
 		if err != nil {
@@ -112,8 +114,15 @@ func (e *Engine) dependentFiles(changed []string) []string {
 				hit = importsTSTarget(full, rel, tsTargets)
 			}
 		case "go":
-			// Files of the same package see the change without an import.
-			hit = goDirs[path.Dir(rel)] || len(goPackages) > 0 && importsGoPackage(full, goPackages)
+			// Go type-checks a package as a whole: a file that calls a
+			// changed method through a field of another file's type breaks
+			// without importing the changed package. So every file of the
+			// changed packages and of each importing package is a dependent.
+			dir := path.Dir(rel)
+			goFiles[dir] = append(goFiles[dir], rel)
+			if goDirs[dir] || len(goPackages) > 0 && importsGoPackage(full, goPackages) {
+				goHitDirs[dir] = true
+			}
 		case "python":
 			if len(pyModules) > 0 {
 				hit = importsPyModule(full, pyModules)
@@ -124,6 +133,9 @@ func (e *Engine) dependentFiles(changed []string) []string {
 		}
 		return nil
 	})
+	for dir := range goHitDirs {
+		out = append(out, goFiles[dir]...)
+	}
 	sort.Strings(out)
 	return out
 }

@@ -8,6 +8,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **`check_errors` replaces a repository-wide build for Go.** gopls is started with pull diagnostics, so `check_errors` syncs each file once and asks for its diagnostics in parallel instead of re-sending every file (which made gopls re-type-check the package and its importers once per file) and waiting for a push. The 50-file cap is 1000 files for pull servers (TypeScript and Python servers only push and keep 50). On Hugo after renaming `Partition.GetOrCreate` (13 edited files, 217 importing files): 7.6 s for the first 50 files, incomplete → 25 s for all 230 files on the first call and 4 s after. The readable result tells the agent the check covers what `go build/vet ./...` or `tsc` would report.
+- Warnings in importing files the change did not touch are counted, not listed (17 lines of unrelated vet hints on Hugo; 3264 → 371 characters).
+- **`rename_symbol` renames Go uses behind build tags.** gopls does not load files such as `//go:build withdeploy`, so a rename left their calls behind; on Hugo the agent then sed-edited them and ran `go vet -tags withdeploy` for 390 s. For a package-level function, type, variable or constant, uses in those files (`alias.Old` in files importing the package, `Old` in files of the package) are now rewritten with the rest of the rename and reported as `build_tag_edits`. Method uses still need the receiver type and stay in `not_renamed`.
+- The applied-rename text now says to verify with `check_errors()` and the changed packages' tests instead of "the test command named in the task", and explains that a `not_renamed` line behind a build tag may be a real use.
+- Server instructions and the `setup` guidance name `check_errors` as the way to verify an edit instead of `go vet ./...` or `tsc`.
+
+### Fixed
+
+- `check_errors` missed Go files that break without importing the changed package, such as a method call through a field declared in another file of the same package (7 of 26 call sites on Hugo). Every file of each importing package is now checked.
+- The readable `check_errors` summary could print a negative number of changed files when the file list was capped.
+
 ## [0.12.2] - 2026-12-09
 
 ### Fixed
