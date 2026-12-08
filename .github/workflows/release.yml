@@ -30,13 +30,67 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  # npm packages (npm/build.mjs) are staged by npm.yml; see that file.
+  # npm packages (npm/build.mjs): one per platform holding the goreleaser
+  # binary, then the launcher package. Authentication is npm Trusted Publishing
+  # (GitHub OIDC): each of the seven packages lists this repository and
+  # release.yml as its trusted publisher on npmjs.com, so no token is stored and
+  # provenance is attached automatically. Retry a failed run with
+  # `gh run rerun <run-id> --failed`.
   npm:
     needs: goreleaser
+    runs-on: ubuntu-latest
     permissions:
       contents: read
       id-token: write
-    uses: ./.github/workflows/npm.yml
-    with:
-      tag: ${{ github.ref_name }}
-    secrets: inherit
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+      # Trusted Publishing needs npm 11.5.1 or later.
+      - run: npm install -g npm@12
+      - uses: goreleaser/goreleaser-action@v6
+        with:
+          distribution: goreleaser
+          version: "~> v2"
+          args: build --clean
+      - run: node npm/build.mjs --version "${GITHUB_REF_NAME#v}" --dist dist --out npm/out
+      # Platform packages first: the launcher's optionalDependencies must
+      # resolve when it is installed.
+      - run: |
+          main=$(node -p "require('./npm/config.json').name")
+          for dir in npm/out/*/; do
+            [ "$(node -p "require('./$dir/package.json').name")" = "$main" ] && continue
+            npm publish "$dir" --access public
+          done
+          npm publish "npm/out/$main" --access public
+
+  # MCP Registry entry (server.json). The registry checks that the npm package
+  # exists and carries the matching mcpName, so this runs after npm. GitHub OIDC
+  # proves ownership of the io.github.tamutamu namespace; no secret is needed.
+  mcp-registry:
+    needs: npm
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install mcp-publisher
+        run: |
+          curl -fsSL https://github.com/modelcontextprotocol/registry/releases/download/v1.8.23/mcp-publisher_linux_amd64.tar.gz | tar xz mcp-publisher
+      - name: Set the release version in server.json
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          v="${TAG#v}"
+          jq --arg v "$v" '.version = $v | .packages |= map(.version = $v)' server.json > server.json.tmp
+          mv server.json.tmp server.json
+      - run: ./mcp-publisher login github-oidc
+      - run: ./mcp-publisher publish
