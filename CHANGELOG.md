@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-08
+
 ### Changed
 
 - Releases publish the npm packages with npm Trusted Publishing (GitHub OIDC, no token or manual approval) and register `server.json` in the MCP Registry from the same workflow.
@@ -321,7 +323,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   exposing symbol search, definitions, references, implementations, type
   definitions, declarations, call hierarchy, type hierarchy, and diagnostics.
 
-[Unreleased]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.12.1...HEAD
+[0.12.1]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.10.2...v0.12.0
 [0.8.0]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.7.0...v0.7.1
