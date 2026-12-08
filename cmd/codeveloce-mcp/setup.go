@@ -6,16 +6,88 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strconv"
+	"strings"
 )
 
 // setupCommand uses each client's own MCP CLI, not direct edits to JSON/TOML.
 // The generated command is displayed first; --apply is an explicit opt-in.
 func setupCommand(client, binary string) (string, []string, error) {
-	return setupCommandOptions(client, binary, false)
+	return setupCommandOptions(client, []string{binary}, false)
 }
 
-func setupCommandOptions(client, binary string, autoInstall bool) (string, []string, error) {
+// npm's launcher (npm/launcher.js) sets these when it runs the binary.
+const (
+	npmLauncherEnv = "CODEVELOCE_NPM_LAUNCHER"
+	npmPackageEnv  = "CODEVELOCE_NPM_PACKAGE"
+)
+
+// serverCommand is the command the client should start, and the path the
+// running binary must first be copied to ("" when nothing is copied). A binary
+// run through `npx` lives in npx's cache, which npm may delete at any time, and
+// starting the server through npx costs one to several seconds per session, so
+// that case copies the binary to a stable per-user directory and registers the
+// copy. A global npm install registers the package's shim on PATH. Anything
+// else registers the running binary.
+func serverCommand(executable, goos, home string, getenv func(string) string, lookPath func(string) (string, error)) ([]string, string) {
+	launcher := getenv(npmLauncherEnv)
+	pkg := getenv(npmPackageEnv)
+	if launcher == "" || pkg == "" {
+		return []string{executable}, ""
+	}
+	if !strings.Contains(strings.ReplaceAll(launcher, `\`, "/"), "/_npx/") {
+		if shim, err := lookPath(pkg); err == nil {
+			return []string{shim}, ""
+		}
+	}
+	target := filepath.Join(stableBinDir(goos, home, getenv), filepath.Base(executable))
+	return []string{target}, target
+}
+
+// stableBinDir is where setup keeps a copy of a binary that npx started.
+func stableBinDir(goos, home string, getenv func(string) string) string {
+	switch {
+	case goos == "windows" && getenv("LOCALAPPDATA") != "":
+		return filepath.Join(getenv("LOCALAPPDATA"), "codeveloce-mcp", "bin")
+	case getenv("XDG_DATA_HOME") != "":
+		return filepath.Join(getenv("XDG_DATA_HOME"), "codeveloce-mcp", "bin")
+	default:
+		return filepath.Join(home, ".local", "share", "codeveloce-mcp", "bin")
+	}
+}
+
+// copyBinary installs src at dst atomically, replacing an older copy.
+func copyBinary(src, dst string) error {
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	tmp, err := os.CreateTemp(filepath.Dir(dst), ".codeveloce-mcp-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := io.Copy(tmp, in); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(0o755); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), dst)
+}
+
+func setupCommandOptions(client string, server []string, autoInstall bool) (string, []string, error) {
 	switch client {
 	case "claude", "codex":
 		args := []string{"mcp", "add"}
@@ -24,7 +96,8 @@ func setupCommandOptions(client, binary string, autoInstall bool) (string, []str
 			// a surprising local-only entry tied to the current repository.
 			args = append(args, "--scope", "user")
 		}
-		args = append(args, "codeveloce", "--", binary)
+		args = append(args, "codeveloce", "--")
+		args = append(args, server...)
 		// Both supported coding agents benefit from unescaped code and
 		// compact, human-readable semantic relationships. Avoid changing
 		// the client-wide defaults for structured MCP integrations.
@@ -60,12 +133,17 @@ func runSetup(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	var copyFrom, copyTo string
 	binary, command, err := func() (string, []string, error) {
 		bin, err := exec.LookPath(executable)
 		if err != nil {
 			return "", nil, err
 		}
-		name, argv, err := setupCommandOptions(args[0], bin, *autoInstall)
+		home, _ := os.UserHomeDir()
+		var server []string
+		server, copyTo = serverCommand(bin, runtime.GOOS, home, os.Getenv, exec.LookPath)
+		copyFrom = bin
+		name, argv, err := setupCommandOptions(args[0], server, *autoInstall)
 		return name, argv, err
 	}()
 	if err != nil {
@@ -76,6 +154,9 @@ func runSetup(args []string, out io.Writer) error {
 		fmt.Fprint(out, " ", strconv.Quote(arg))
 	}
 	fmt.Fprintln(out)
+	if copyTo != "" {
+		fmt.Fprintf(out, "Binary: started through npx, so it is copied to %s and registered there (upgrade with: npx -y codeveloce-mcp@latest setup ... --apply).\n", copyTo)
+	}
 	if *autoInstall {
 		fmt.Fprintln(out, "Managed LSP mode: the first LSP request may download pinned packages using npx or go; no packages are downloaded by setup itself.")
 	}
@@ -93,14 +174,26 @@ func runSetup(args []string, out io.Writer) error {
 	if _, err := exec.LookPath(binary); err != nil {
 		return fmt.Errorf("%s is not on PATH: %w", binary, err)
 	}
-	// Never silently overwrite a previous registration.
-	if err := exec.Command(binary, "mcp", "get", "codeveloce").Run(); err == nil {
+	registered := exec.Command(binary, "mcp", "get", "codeveloce").Run() == nil
+	// Never silently overwrite a previous registration. An npx-started setup
+	// may still refresh its own copy: the registration points at that path,
+	// so this is how such an install is upgraded.
+	if registered && copyTo == "" {
 		return fmt.Errorf("codeveloce is already registered with %s; refusing to overwrite", binary)
 	}
-	action := exec.Command(binary, command...)
-	action.Stdin, action.Stdout, action.Stderr = os.Stdin, out, os.Stderr
-	if err := action.Run(); err != nil {
-		return fmt.Errorf("%s setup failed: %w", binary, err)
+	if copyTo != "" {
+		if err := copyBinary(copyFrom, copyTo); err != nil {
+			return fmt.Errorf("copying the binary to %s failed: %w", copyTo, err)
+		}
+	}
+	if registered {
+		fmt.Fprintf(out, "codeveloce is already registered with %s; left the registration unchanged and updated %s.\n", binary, copyTo)
+	} else {
+		action := exec.Command(binary, command...)
+		action.Stdin, action.Stdout, action.Stderr = os.Stdin, out, os.Stderr
+		if err := action.Run(); err != nil {
+			return fmt.Errorf("%s setup failed: %w", binary, err)
+		}
 	}
 	if guidancePath != "" {
 		if err := writeGuidance(guidancePath); err != nil {

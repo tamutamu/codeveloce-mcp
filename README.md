@@ -27,9 +27,10 @@ rename safely           â†’ rename_symbol            add the missing imports  â†
 ## Quick start
 
 ```sh
-go install github.com/tamutamu/codeveloce-mcp/cmd/codeveloce-mcp@latest   # or download a release binary
-codeveloce-mcp setup claude --apply --auto-install-lsp                       # or: setup codex
+npx -y codeveloce-mcp setup claude --apply --auto-install-lsp   # or: setup codex
 ```
+
+Without Node.js: `go install github.com/tamutamu/codeveloce-mcp/cmd/codeveloce-mcp@latest` (or a [release binary](https://github.com/tamutamu/codeveloce-mcp/releases)), then `codeveloce-mcp setup claude --apply --auto-install-lsp`. Run through `npx`, `setup` copies the binary to `~/.local/share/codeveloce-mcp/bin` (`%LOCALAPPDATA%\codeveloce-mcp\bin` on Windows) and registers that copy, so the server starts in milliseconds instead of going through npx each session and keeps working when npm clears its cache. To upgrade, run `npx -y codeveloce-mcp@latest setup claude --apply` again: it replaces that copy and keeps the registration.
 
 `setup` registers the server through the client's own CLI (with `--result-format readable --shared`) and adds a short usage block to `~/.claude/CLAUDE.md` or `~/.codex/AGENTS.md`. Restart the agent session. `codeveloce-mcp doctor --workspace .` shows which language servers were detected. Plugin installs for both agents are described [below](#codex-configuration).
 

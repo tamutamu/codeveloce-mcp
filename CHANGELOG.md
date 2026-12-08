@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.2] - 2026-12-09
+
+### Fixed
+
+- `npx codeveloce-mcp setup … --apply` registered the binary inside npx's cache, which npm may delete; it also would have started every session through npx (1–5 s). It now copies the binary to `~/.local/share/codeveloce-mcp/bin` (`$XDG_DATA_HOME`, `%LOCALAPPDATA%` on Windows) and registers the copy. A global npm install registers the package's command on PATH. Running the npx setup again (`npx -y codeveloce-mcp@latest setup … --apply`) replaces the copy and keeps the registration, so that is the upgrade path.
+
 ## [0.12.1] - 2026-12-08
 
 ### Changed
@@ -323,7 +329,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   exposing symbol search, definitions, references, implementations, type
   definitions, declarations, call hierarchy, type hierarchy, and diagnostics.
 
-[Unreleased]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.12.1...HEAD
+[Unreleased]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.12.2...HEAD
+[0.12.2]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.12.1...v0.12.2
 [0.12.1]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.10.2...v0.12.0
 [0.8.0]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.7.1...v0.8.0
