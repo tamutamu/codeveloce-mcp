@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Releases publish the npm packages with npm Trusted Publishing (GitHub OIDC, no token or manual approval) and register `server.json` in the MCP Registry from the same workflow.
+
 ## [0.12.0] - 2026-12-05
 
 ### Added
