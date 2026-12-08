@@ -21,7 +21,10 @@ try {
   process.exit(1);
 }
 
-const result = spawnSync(binPath, process.argv.slice(2), { stdio: "inherit", windowsHide: true });
+// Tells `setup` how it was started, so it registers a command that survives
+// npx's cache being cleared (see serverCommand in cmd/codeveloce-mcp/setup.go).
+const env = { ...process.env, CODEVELOCE_NPM_LAUNCHER: __filename, CODEVELOCE_NPM_PACKAGE: NAME };
+const result = spawnSync(binPath, process.argv.slice(2), { stdio: "inherit", windowsHide: true, env });
 if (result.error) {
   console.error(`${NAME}: ${result.error.message}`);
   process.exit(1);
