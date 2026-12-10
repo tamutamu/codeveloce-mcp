@@ -141,3 +141,14 @@ All 13 tasks, 26 sessions per arm: **818 s → 520 s (−36%)**, $1.90 → $1.72
 | rename | 20.9 s | 32.4 s (+55%) |
 
 The rename slowed because `check_errors`, now called after it, listed four errors that predate the change (`Cannot find module 'mitata'` in `benchmarks/query-param`), and the agent spent a turn confirming they were unrelated. Raw data: `~/.local/share/codeveloce-ab/claude-hono-v6`.
+
+## Run 10: Hono rename and contract with the 0.14 build (interleaved, 3 laps, 2026-12-10)
+
+`check_errors` asks tsserver directly (`typescript.tsserverRequest` → `semanticDiagnosticsSync`) and skips importers in npm packages without installed dependencies.
+
+| Task (median of 3) | Without MCP | With MCP | 0.13 with MCP |
+| --- | ---: | ---: | ---: |
+| rename | 21 s, $0.060 | 22 s, $0.060 | 32.4 s |
+| contract | 28 s, $0.085 | 32 s, $0.098 | (MCP not called) |
+
+`check_errors` after the rename answered in under a second with no errors (it listed the four `benchmarks/query-param` errors before); the remaining time is the agent's test runs, as in the baseline. In one `contract` run the agent's `sed` broke a `for` header in `linear-router/router.ts`; `check_errors` reported the 14 syntax errors and the agent fixed them before running tests (50 s). All 12 sessions passed on the first attempt. Raw data: `~/.local/share/codeveloce-ab/claude-hono-v7`.

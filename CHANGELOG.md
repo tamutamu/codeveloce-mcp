@@ -8,6 +8,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-10
+
+### Changed
+
+- **`check_errors` asks tsserver directly for TypeScript/JavaScript.** typescript-language-server's `typescript.tsserverRequest` command reaches tsserver's synchronous syntactic and semantic diagnostics, so the result describes the current text without waiting for debounced pushes, and the 50-file cap no longer applies (1000, as for gopls). Hono after a rename, 21 files: 1.7 s → 0.11 s once the project is loaded. Servers without the command keep the push path.
+- Importing files in an npm package whose dependencies are not installed (a `package.json` without `node_modules`, other than the edited files' package) are counted, not checked. Hono's `benchmarks/query-param` reported 4 errors (`Cannot find module 'mitata'`, implicit `any`) after every edit, and the agent stopped to rule them out. With both changes the Hono rename task takes 22 s with the MCP (32 s with 0.13; 21 s without the MCP).
+
+### Fixed
+
+- After an edit, `check_errors` on TypeScript could return before tsserver re-published the importers' diagnostics: on Hono, an export rename that broke 2 importers reported only the edited file's error, and undoing it still showed a stale error.
+
 ## [0.13.1] - 2026-12-10
 
 ### Changed
@@ -352,7 +363,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   exposing symbol search, definitions, references, implementations, type
   definitions, declarations, call hierarchy, type hierarchy, and diagnostics.
 
-[Unreleased]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.13.1...HEAD
+[Unreleased]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.13.1...v0.14.0
 [0.13.1]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.12.2...v0.13.0
 [0.12.2]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.12.1...v0.12.2

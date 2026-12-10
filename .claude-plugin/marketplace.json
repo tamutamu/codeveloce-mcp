@@ -10,7 +10,7 @@
       "name": "codeveloce-mcp",
       "source": "./",
       "description": "Compiler-grade code intelligence for coding agents from local language servers, shared warm.",
-      "version": "0.13.1",
+      "version": "0.14.0",
       "author": {
         "name": "tamutamu",
         "url": "https://github.com/tamutamu"

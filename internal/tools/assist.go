@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
@@ -67,14 +69,34 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 	// With no paths, also check the files that import the changed ones:
 	// that is where an interface or signature change breaks the build.
 	var dependents []string
+	uninstalled := map[string]int{} // npm package dir -> importing files not checked
 	changedCount := len(checkable)
 	if fromGit && len(checkable) > 0 {
 		dependents = e.dependentFiles(checkable)
-		for _, dep := range dependents {
-			if p, err := language.FromPath(dep); err == nil && e.Sessions.Configured(p.SessionKey) {
-				checkable = append(checkable, dep)
+		root := e.WS.Root()
+		changedPackages := map[string]bool{}
+		pkgCache := map[string]string{}
+		for _, rel := range checkable {
+			if p, err := language.FromPath(rel); err == nil && p.SessionKey == "typescript-javascript" {
+				changedPackages[tsPackageDir(root, path.Dir(filepath.ToSlash(rel)))] = true
 			}
 		}
+		kept := dependents[:0]
+		for _, dep := range dependents {
+			p, err := language.FromPath(dep)
+			if err != nil || !e.Sessions.Configured(p.SessionKey) {
+				continue
+			}
+			if p.SessionKey == "typescript-javascript" {
+				if pkg := tsUninstalledPackage(root, dep, changedPackages, pkgCache); pkg != "" {
+					uninstalled[pkg]++
+					continue
+				}
+			}
+			kept = append(kept, dep)
+			checkable = append(checkable, dep)
+		}
+		dependents = kept
 	}
 	truncated := len(checkable) > checkErrorsMaxFiles
 	if truncated {
@@ -87,8 +109,8 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 		sent time.Time
 	}
 	type job struct {
-		rel, full, languageID string
-		s                     *session.Session
+		rel, full, languageID, key string
+		s                          *session.Session
 	}
 	var waiting []pending
 	var found []core.Diagnostic
@@ -130,7 +152,7 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 				continue
 			}
 		}
-		j := job{rel: rel, full: full, languageID: p.LanguageID, s: s}
+		j := job{rel: rel, full: full, languageID: p.LanguageID, key: p.SessionKey, s: s}
 		if s.Capabilities().Diagnostics {
 			pull = append(pull, j)
 		} else {
@@ -195,6 +217,47 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 				return
 			}
 			found = append(found, e.diagnostics(j.rel, report.Items, j.s.Capabilities().PositionEncoding)...)
+		}()
+	}
+	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	// TypeScript: ask tsserver directly instead of waiting for pushes. The
+	// files are synced first so tsserver answers for the text on disk.
+	var tsJobs, rest []job
+	for _, j := range push {
+		if j.key == "typescript-javascript" {
+			tsJobs = append(tsJobs, j)
+		} else {
+			rest = append(rest, j)
+		}
+	}
+	push = rest
+	var tsReady []job
+	for _, j := range tsJobs {
+		if _, err := e.Docs.Sync(ctx, j.s, j.full, j.languageID); err != nil {
+			warnings = append(warnings, j.rel+": "+err.Error())
+			continue
+		}
+		tsReady = append(tsReady, j)
+	}
+	for _, j := range tsReady {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			callCtx, cancel := e.callContext(ctx)
+			items, err := tsserverDiagnostics(callCtx, j.s, j.full)
+			cancel()
+			mu.Lock()
+			defer mu.Unlock()
+			if err != nil {
+				push = append(push, j)
+				return
+			}
+			found = append(found, e.diagnostics(j.rel, items, j.s.Capabilities().PositionEncoding)...)
 		}()
 	}
 	wg.Wait()
@@ -280,6 +343,7 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 		"files_checked":           len(checkable),
 		"changed":                 changedCount,
 		"warnings_omitted":        omitted,
+		"uninstalled_dependents":  uninstalled,
 	}, nil
 }
 
