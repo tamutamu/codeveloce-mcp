@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-10
+
+### Changed
+
+- README: Hono measured with the 0.13 build (818 s → 520 s over 13 tasks; −12% time and −15% cost over the 9 tasks that called the MCP).
+
 ## [0.13.0] - 2026-12-10
 
 ### Changed
@@ -346,7 +352,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   exposing symbol search, definitions, references, implementations, type
   definitions, declarations, call hierarchy, type hierarchy, and diagnostics.
 
-[Unreleased]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.13.1...HEAD
+[0.13.1]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.12.2...v0.13.0
 [0.12.2]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.12.1...v0.12.2
 [0.12.1]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.12.0...v0.12.1

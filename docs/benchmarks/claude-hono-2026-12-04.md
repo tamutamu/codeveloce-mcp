@@ -123,3 +123,21 @@ Same eleven tasks as run 6 with the build that adds pull-diagnostic `check_error
 | `rename-logger-plain` | 506 s, 600 s (timeout), 600 s (timeout) | 233 s, 142 s, 430 s |
 
 Totals: **3412 s → 1133 s (−67%)**, $0.57 → $0.46, passed **3/6 → 6/6**; timeouts count as 600 s. Without the MCP the agent ran `go vet ./...` or `go build ./...` with `go test` over many packages; with it, `rename_symbol` then `check_errors`, then the tests of a few packages. Raw data: `~/.local/share/codeveloce-ab/claude-hugo-plain-v5`.
+
+## Run 9: Hono with the 0.13 build (interleaved, 2 laps, 2026-12-10)
+
+All 13 tasks, 26 sessions per arm: **818 s → 520 s (−36%)**, $1.90 → $1.72 (−9%), first-attempt pass **24/26 → 26/26**. The MCP was not called in `contract`, `decode`, `search` and `symptom`; two baseline runs there (`decode` 190 s, `symptom` 105 s) explain most of the total. Over the nine tasks that called it: **404 s → 353 s (−12%)**, **$1.40 → $1.19 (−15%)**, first-attempt **16/18 → 18/18**.
+
+| Task (median) | Without MCP | With MCP |
+| --- | ---: | ---: |
+| implementers (`impl`) | 22.0 s | 9.1 s (−59%) |
+| every use (`refs`) | 18.0 s | 10.6 s (−41%) |
+| callers | 15.2 s | 11.1 s (−27%) |
+| outline | 11.8 s | 9.1 s (−23%) |
+| members (`describe`) | 11.5 s | 9.4 s (−18%) |
+| add an interface method (`iface`) | 53.9 s | 44.9 s (−17%) |
+| declaration (`def`) | 12.4 s | 12.3 s |
+| imports | 36.1 s | 37.7 s (+5%) |
+| rename | 20.9 s | 32.4 s (+55%) |
+
+The rename slowed because `check_errors`, now called after it, listed four errors that predate the change (`Cannot find module 'mitata'` in `benchmarks/query-param`), and the agent spent a turn confirming they were unrelated. Raw data: `~/.local/share/codeveloce-ab/claude-hono-v6`.
