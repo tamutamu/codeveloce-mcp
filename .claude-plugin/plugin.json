@@ -1,7 +1,7 @@
 {
   "name": "codeveloce-mcp",
   "displayName": "codeveloce-mcp",
-  "version": "0.13.0",
+  "version": "0.13.1",
   "description": "Compiler-grade code intelligence for coding agents from local language servers, shared warm.",
   "author": {
     "name": "tamutamu",

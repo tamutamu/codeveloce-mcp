@@ -35,7 +35,7 @@ Claude Code (`claude-sonnet-5-5`) with and without the MCP, on ordinary requests
 
 | Repository | Sessions per arm | Time | Cost | Correct on first try |
 | --- | ---: | ---: | ---: | ---: |
-| [Hono](https://github.com/honojs/hono) (TypeScript), 13 tasks, 0.12 build | 39 | 823 s → 589 s (**−28%**) | −18% | 34 → 38 of 39 |
+| [Hono](https://github.com/honojs/hono) (TypeScript), 13 tasks | 26 | 818 s → 520 s (**−36%**) | −9% | 24 → 26 of 26 |
 | [Hugo](https://github.com/gohugoio/hugo) (Go), 11 tasks | 22 | 1237 s → 896 s (**−28%**) | −40% | 20 → 22 of 22 |
 | Hugo, renames across 13 and 31 files, "keep it compiling" | 6 | 3412 s → 1133 s (**−67%**) | −19% | 3 → 6 of 6 |
 
@@ -46,10 +46,10 @@ Largest gains per task (median):
 | List the direct callers of a method (Hugo) | 57 s → 16 s, $0.38 → $0.07 |
 | List every type implementing an interface (Hugo) | 30 s → 10 s |
 | Rename a method used across 13 files, keep it compiling (Hugo) | 558 s → 105 s |
-| List callers (Hono) | 20.6 s → 8.4 s |
-| List every implementer (Hono) | 12.3 s → 6.7 s |
+| List every implementer of an interface (Hono) | 22.0 s → 9.1 s, $0.11 → $0.05 |
+| List every use, tests included (Hono) | 18.0 s → 10.6 s |
 
-In the rename rows, three runs without the MCP hit the 600 s session limit while `go vet ./...` was still running; their time counts as 600 s. Tasks where the agent did not call the MCP (symptom-only bug fixes, a text search) stayed within run-to-run noise. Per-task tables, traces and the bugs these runs exposed: [Claude Code report](docs/benchmarks/claude-hono-2026-12-04.md), [older Codex runs](docs/benchmarks/history.md).
+In the rename rows, three runs without the MCP hit the 600 s session limit while `go vet ./...` was still running; their time counts as 600 s. On Hono the agent did not call the MCP in 4 of the 13 tasks (symptom-only bug fixes, a contract change, a text search); two slow baseline runs there (190 s, 105 s) account for much of the −36%. Over the 9 tasks where it did call the MCP: 404 s → 353 s (−12%), −15% cost, first-try 16 → 18 of 18. A rename got slower (21 s → 32 s) because `check_errors` reported 4 pre-existing errors in Hono's benchmark folder. Per-task tables, traces and the bugs these runs exposed: [Claude Code report](docs/benchmarks/claude-hono-2026-12-04.md), [older Codex runs](docs/benchmarks/history.md).
 
 `check_errors` alone, Hugo after renaming `Partition.GetOrCreate` with only the declaration changed (26 broken calls in 12 files):
 
