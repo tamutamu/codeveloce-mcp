@@ -137,23 +137,41 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 			push = append(push, j)
 		}
 	}
-	// Pull servers (gopls) answer for the current text, so a file only needs
-	// to be synced, not re-sent: re-sending makes gopls re-type-check its
-	// package and every importer, once per file. Every file is synced first,
-	// so the requests, sent in parallel, all read one final snapshot instead of
-	// racing a new snapshot per opened file.
+	// Pull servers (gopls) answer for the current text. A file this store has
+	// open is answered from the store's copy, so that copy is synced first; any
+	// other file is read from disk by the server and needs no didOpen at all.
+	// Opening hundreds of files one by one made gopls build a new snapshot per
+	// file (60 s for 467 Hugo files; unopened, the same check takes seconds).
 	type synced struct {
 		job
-		d document.Document
+		uri string
 	}
 	var ready []synced
 	for _, j := range pull {
+		if !e.Docs.IsOpen(j.full) {
+			ready = append(ready, synced{j, document.FileURI(j.full)})
+			continue
+		}
 		d, err := e.Docs.Sync(ctx, j.s, j.full, j.languageID)
 		if err != nil {
 			push = append(push, j)
 			continue
 		}
-		ready = append(ready, synced{j, d})
+		ready = append(ready, synced{j, d.URI})
+	}
+	// No file watcher tells the server about edits the agent made with its own
+	// tools, so the files read from disk are announced as changed, in one
+	// notification per server: one new snapshot instead of one per file.
+	changes := map[*session.Session][]map[string]any{}
+	for _, j := range ready {
+		if !e.Docs.IsOpen(j.full) {
+			changes[j.s] = append(changes[j.s], map[string]any{"uri": j.uri, "type": 2})
+		}
+	}
+	for s, list := range changes {
+		if err := s.Notify("workspace/didChangeWatchedFiles", map[string]any{"changes": list}); err != nil {
+			return nil, err
+		}
 	}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
@@ -168,7 +186,7 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 				Items []protocol.Diagnostic `json:"items"`
 			}
 			callCtx, cancel := e.callContext(ctx)
-			err := j.s.Request(callCtx, "textDocument/diagnostic", map[string]any{"textDocument": protocol.TextDocumentIdentifier{URI: j.d.URI}, "previousResultId": nil}, &report)
+			err := j.s.Request(callCtx, "textDocument/diagnostic", map[string]any{"textDocument": protocol.TextDocumentIdentifier{URI: j.uri}, "previousResultId": nil}, &report)
 			cancel()
 			mu.Lock()
 			defer mu.Unlock()

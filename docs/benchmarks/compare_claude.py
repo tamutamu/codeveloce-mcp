@@ -218,6 +218,26 @@ def main() -> None:
         if t not in m.TASKS:
             raise SystemExit(f"unknown task {t}")
     (OUT / "results").mkdir(parents=True, exist_ok=True)
+    try:
+        run_laps(args)
+    finally:
+        # Every session builds Hugo from its own clone path, so the shared
+        # GOCACHE never reuses an entry and grew to 40-68 GB per run.
+        remove_cache(OUT / "cache")
+
+
+def remove_cache(cache: Path) -> None:
+    if not cache.exists():
+        return
+    for p in cache.rglob("*"):
+        try:
+            p.chmod(0o700 if p.is_dir() else 0o600)
+        except OSError:
+            pass
+    shutil.rmtree(cache, ignore_errors=True)
+
+
+def run_laps(args) -> None:
     for lap in range(args.first_lap, args.first_lap + args.laps):
         for task_id in args.tasks:
             # Alternate which arm goes first so drift does not favor one arm.
