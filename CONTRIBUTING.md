@@ -45,7 +45,7 @@ CODEVELOCE_REAL_LSP=go go test ./internal/tools -run '^TestReal' -count=1 -v
 
 CI installs `gopls`, TypeScript Language Server, and Pyright and runs the full
 integration suite. For manual MCP client testing, install the binary and follow
-the [client setup instructions](README.md#one-command-setup-and-diagnostics).
+the [client setup instructions](docs/usage.md#one-command-setup-and-diagnostics).
 
 ## Adding a language
 

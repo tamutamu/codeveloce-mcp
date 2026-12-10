@@ -8,8 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-10
+
 ### Changed
 
+- README cut to what the tools do, their measured effect and installation; the rest moved to `docs/usage.md`.
 - **`check_errors` replaces a repository-wide build for Go.** gopls is started with pull diagnostics, so `check_errors` asks for each file's diagnostics in parallel, without opening files it has not opened (one `didChangeWatchedFiles` tells gopls to re-read them from disk), instead of re-sending every file (which made gopls re-type-check the package and its importers once per file) and waiting for a push. The 50-file cap is 1000 files for pull servers (TypeScript and Python servers only push and keep 50). On Hugo after renaming `Partition.GetOrCreate` (13 edited files, 217 importing files): 7.6 s for the first 50 files, incomplete → 25 s for all 230 files on the first call and 4 s after. The readable result tells the agent the check covers what `go build/vet ./...` or `tsc` would report.
 - Warnings in importing files the change did not touch are counted, not listed (17 lines of unrelated vet hints on Hugo; 3264 → 371 characters).
 - **`rename_symbol` renames Go uses behind build tags.** gopls does not load files such as `//go:build withdeploy`, so a rename left their calls behind; on Hugo the agent then sed-edited them and ran `go vet -tags withdeploy` for 390 s. For a package-level function, type, variable or constant, uses in those files (`alias.Old` in files importing the package, `Old` in files of the package) are now rewritten with the rest of the rename and reported as `build_tag_edits`. Method uses still need the receiver type and stay in `not_renamed`.
@@ -343,7 +346,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   exposing symbol search, definitions, references, implementations, type
   definitions, declarations, call hierarchy, type hierarchy, and diagnostics.
 
-[Unreleased]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.12.2...HEAD
+[Unreleased]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.12.2...v0.13.0
 [0.12.2]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.12.1...v0.12.2
 [0.12.1]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.10.2...v0.12.0
