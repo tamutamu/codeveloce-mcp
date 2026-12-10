@@ -32,11 +32,22 @@ func renderAppliedRename(data map[string]any) (string, bool) {
 		compact["mentions"] = map[string]any{"count": n, "paths": notRenamedPaths(data["mentions"])}
 		head += fmt.Sprintf(" Comments and strings naming it in the edited files were updated too (%d lines).", n)
 	}
+	if tagged, _ := data["build_tag_edits"].(map[string]any); tagged != nil {
+		// gopls does not load files behind build tags; their calls were
+		// rewritten as text (agents otherwise sed-edited them and ran
+		// `go vet -tags … ./...` for minutes).
+		compact["build_tag_edits"] = tagged
+		head += fmt.Sprintf(" Uses in files behind build tags, which the language server does not load, were rewritten too (%d).", notRenamedCount(tagged))
+	}
 	raw, err := json.Marshal(compact)
 	if err != nil {
 		return "", false
 	}
-	return head + " Same-named declarations in not_renamed stay. Run the test command named in the task. Do not open, sed, or search the edited files.\n" + string(raw), true
+	next := " Verify with check_errors(), then run the tests of the changed packages. Do not open, sed, or search the edited files.\n"
+	if notRenamedCount(data["not_renamed"]) > 0 {
+		next = " not_renamed lists lines still spelling the old name: same-named declarations stay; a line in a file behind a build tag may be a real use to edit by hand." + next
+	}
+	return head + next + string(raw), true
 }
 
 // renderRenamePreview withholds the edit list. Showing sample edits made the

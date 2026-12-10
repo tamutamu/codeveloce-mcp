@@ -205,7 +205,10 @@ func (s *Session) initializationParams() map[string]any {
 	sessionRoot := s.root
 
 	if s.key == "go" {
-		initOpts := map[string]any{"symbolMatcher": "CaseInsensitive"}
+		// pullDiagnostics: gopls answers textDocument/diagnostic only when
+		// asked to. Pulling lets check_errors read a package's errors without
+		// re-sending (and so re-type-checking) every file it checks.
+		initOpts := map[string]any{"symbolMatcher": "CaseInsensitive", "pullDiagnostics": true}
 		for k, v := range s.cfg.InitializationOptions {
 			initOpts[k] = v
 		}
@@ -216,6 +219,7 @@ func (s *Session) initializationParams() map[string]any {
 				"textDocument": map[string]any{
 					"documentSymbol": map[string]any{"hierarchicalDocumentSymbolSupport": true},
 					"hover":          map[string]any{"contentFormat": []string{"markdown", "plaintext"}},
+					"diagnostic":     map[string]any{},
 				},
 			},
 			"initializationOptions": initOpts,

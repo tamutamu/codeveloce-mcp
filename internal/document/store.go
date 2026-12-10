@@ -82,6 +82,15 @@ func (s *Store) Sync(_ context.Context, n Notifier, path, languageID string) (Do
 	return d.Document, nil
 }
 
+// IsOpen reports whether path is open on the server, i.e. the server answers
+// for this store's copy of it rather than for the file on disk.
+func (s *Store) IsOpen(path string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.docs[path]
+	return ok
+}
+
 // Touch syncs the document and, when Sync sent nothing because the content
 // is unchanged, sends a didChange with a new version anyway. The returned
 // Version is the one the server's next diagnostics push will carry.
@@ -171,3 +180,7 @@ func hashOf(b []byte) string {
 func fileURI(path string) string {
 	return (&url.URL{Scheme: "file", Path: filepath.ToSlash(path)}).String()
 }
+
+// FileURI is the URI this store uses for path, for requests about a file it
+// has not opened.
+func FileURI(path string) string { return fileURI(path) }

@@ -104,3 +104,22 @@ Same harness with `COMPARE_CORPUS=hugo`: [Hugo](https://github.com/gohugoio/hugo
 | Add a method to an interface and its implementers | 53.5s → 20.2s | ±0 | MCP not called |
 
 Totals over 22 sessions per arm: **2046 s → 1328 s (−35%)**, **$2.30 → $1.27 (−45%)**, first-attempt pass **19/22 → 22/22**, final pass **21/22 → 22/22**. The interface-method row never called the MCP, so its difference is not credited to it. Raw data: `~/.local/share/codeveloce-ab/claude-hugo-v1`.
+
+## Run 7: Hugo with the 0.13 build (interleaved, 2 laps, 2026-12-09)
+
+Same eleven tasks as run 6 with the build that adds pull-diagnostic `check_errors`. Totals over 22 sessions per arm: **1237 s → 896 s (−28%)**, **$2.25 → $1.35 (−40%)**, first-attempt pass **20/22 → 22/22**. Medians: callers 57.1 s → 16.0 s ($0.38 → $0.07), implementers 29.8 s → 10.2 s, declaration 18.3 s → 7.5 s, references 19.1 s → 9.7 s. `rename-method` stayed at about 250 s in both arms because its prompt says "`go vet -printf=false ./...` must pass" and the agent ran exactly that (210-330 s). Raw data: `~/.local/share/codeveloce-ab/claude-hugo-v2`.
+
+## Run 8: repository-wide renames without a named command (3 laps, 2026-12-10)
+
+`rename-method-plain` (26 calls in 13 files) and `rename-logger-plain` (51 calls in 31 files, two behind `//go:build withdeploy`) ask for the rename and "make sure everything still compiles, tests included", graded by the same `go vet`. Traces of earlier builds showed three problems, fixed before this run:
+
+1. `check_errors` re-sent every file, so gopls re-type-checked the package and its importers once per file, and it stopped at 50 files (`Incomplete`). It now pulls diagnostics in parallel without opening files: 230 files went from 50 checked in 7.6 s to all in 25 s, and 467 files take 9-15 s.
+2. `check_errors` checked only files with the import line, missing 7 of 26 broken calls made through fields of another file's type. Every file of an importing package is now checked.
+3. gopls does not load files behind build tags: the rename left them behind and `check_errors` reported false errors for them, after which the agent ran `go vet -tags withdeploy ./...` (270-390 s). The rename now rewrites package-level uses there, and `check_errors` skips and names those files.
+
+| Task | Without MCP | With MCP |
+| --- | ---: | ---: |
+| `rename-method-plain` | 558 s, 547 s, 600 s (timeout) | 124 s, 105 s, 100 s |
+| `rename-logger-plain` | 506 s, 600 s (timeout), 600 s (timeout) | 233 s, 142 s, 430 s |
+
+Totals: **3412 s → 1133 s (−67%)**, $0.57 → $0.46, passed **3/6 → 6/6**; timeouts count as 600 s. Without the MCP the agent ran `go vet ./...` or `go build ./...` with `go test` over many packages; with it, `rename_symbol` then `check_errors`, then the tests of a few packages. Raw data: `~/.local/share/codeveloce-ab/claude-hugo-plain-v5`.

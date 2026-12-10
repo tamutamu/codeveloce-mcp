@@ -238,6 +238,29 @@ func TestByteSizeUnits(t *testing.T) {
             "`go vet -printf=false ./...` must pass."
         ),
     },
+    # The same renames as a user would ask for them: the goal (everything still
+    # compiles, tests included) without naming the command. Graded by the same
+    # go vet run. Added 2026-12-09: with the command named, both arms spend
+    # minutes in `go vet ./...` whatever the MCP offers.
+    "rename-method-plain": {
+        "kind": "rename-method",
+        "prebuild": ["./..."],
+        "prompt": (
+            "Rename the method GetOrCreate of the generic type Partition in cache/dynacache to GetOrCompute. "
+            "Other types also have a GetOrCreate method; leave them unchanged. "
+            "Update every real call, including tests, and make sure everything still compiles, tests included."
+        ),
+    },
+    "rename-logger-plain": {
+        "kind": "rename-logger",
+        "prebuild": ["./..."],
+        "prompt": (
+            "Rename the function NewDefault in common/loggers to NewDefaultLogger. "
+            "Do not rename any other function named NewDefault. "
+            "Update every real call, including tests and files behind build tags, "
+            "and make sure everything still compiles, tests included."
+        ),
+    },
     "iface-filewatcher": {
         "kind": "iface",
         "group": "search",

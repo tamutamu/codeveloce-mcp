@@ -23,6 +23,7 @@ func TestDependentFilesFindsImporters(t *testing.T) {
 		"pkg/a/a.go":                "package a\n",
 		"pkg/a/b.go":                "package a\n",
 		"pkg/c/c.go":                "package c\n\nimport (\n\t\"fmt\"\n\t\"example.com/m/pkg/a\"\n)\n\nfunc F() {}\n",
+		"pkg/c/uses_field.go":       "package c\n\nfunc H(x T) { x.a.Method() }\n",
 		"pkg/d/d.go":                "package d\n\nfunc G() { _ = \"example.com/m/pkg/a\" }\n",
 		"py/lib/util.py":            "X = 1\n",
 		"py/main.py":                "from py.lib.util import X\n",
@@ -58,7 +59,7 @@ func TestDependentFilesFindsImporters(t *testing.T) {
 		t.Fatalf("index.ts dependents = %v", got)
 	}
 	got = e.dependentFiles([]string{"pkg/a/a.go"})
-	if !reflect.DeepEqual(got, []string{"pkg/a/b.go", "pkg/c/c.go"}) {
+	if !reflect.DeepEqual(got, []string{"pkg/a/b.go", "pkg/c/c.go", "pkg/c/uses_field.go"}) {
 		t.Fatalf("go dependents = %v", got)
 	}
 	got = e.dependentFiles([]string{"py/lib/util.py"})

@@ -5,12 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
 	"regexp"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -23,7 +25,11 @@ import (
 )
 
 const (
-	checkErrorsMaxFiles = 50
+	// A pull server checks hundreds of files in seconds; a push server needs
+	// each file re-sent and waited for, so it keeps the smaller bound.
+	checkErrorsMaxFiles     = 1000
+	checkErrorsMaxPushFiles = 50
+	checkErrorsParallel     = 8
 	// A push server (tsserver, Pyright) may publish syntax errors first and
 	// semantic errors a moment later for the same version.
 	diagnosticsSettle  = 400 * time.Millisecond
@@ -61,6 +67,7 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 	// With no paths, also check the files that import the changed ones:
 	// that is where an interface or signature change breaks the build.
 	var dependents []string
+	changedCount := len(checkable)
 	if fromGit && len(checkable) > 0 {
 		dependents = e.dependentFiles(checkable)
 		for _, dep := range dependents {
@@ -79,9 +86,20 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 		d    document.Document
 		sent time.Time
 	}
+	type job struct {
+		rel, full, languageID string
+		s                     *session.Session
+	}
 	var waiting []pending
 	var found []core.Diagnostic
 	var warnings []string
+	var pull, push []job
+	var buildTagged []string
+	taggedDependents := 0
+	isDependentFile := make(map[string]bool, len(dependents))
+	for _, dep := range dependents {
+		isDependentFile[dep] = true
+	}
 	for _, rel := range checkable {
 		p, err := language.FromPath(rel)
 		if err != nil {
@@ -99,24 +117,101 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 			warnings = append(warnings, rel+": "+err.Error())
 			continue
 		}
-		sent := time.Now()
-		d, err := e.Docs.Touch(ctx, s, full, p.LanguageID)
+		if p.SessionKey == "go" {
+			// gopls does not load a file behind a build tag it was not
+			// configured with; its diagnostics for one are false errors
+			// ("No packages found for open file", undefined names).
+			if content, err := os.ReadFile(full); err == nil && goBuildConstrained(content) {
+				if isDependentFile[rel] {
+					taggedDependents++
+				} else {
+					buildTagged = append(buildTagged, rel)
+				}
+				continue
+			}
+		}
+		j := job{rel: rel, full: full, languageID: p.LanguageID, s: s}
+		if s.Capabilities().Diagnostics {
+			pull = append(pull, j)
+		} else {
+			push = append(push, j)
+		}
+	}
+	// Pull servers (gopls) answer for the current text. A file this store has
+	// open is answered from the store's copy, so that copy is synced first; any
+	// other file is read from disk by the server and needs no didOpen at all.
+	// Opening hundreds of files one by one made gopls build a new snapshot per
+	// file (60 s for 467 Hugo files; unopened, the same check takes seconds).
+	type synced struct {
+		job
+		uri string
+	}
+	var ready []synced
+	for _, j := range pull {
+		if !e.Docs.IsOpen(j.full) {
+			ready = append(ready, synced{j, document.FileURI(j.full)})
+			continue
+		}
+		d, err := e.Docs.Sync(ctx, j.s, j.full, j.languageID)
 		if err != nil {
+			push = append(push, j)
+			continue
+		}
+		ready = append(ready, synced{j, d.URI})
+	}
+	// No file watcher tells the server about edits the agent made with its own
+	// tools, so the files read from disk are announced as changed, in one
+	// notification per server: one new snapshot instead of one per file.
+	changes := map[*session.Session][]map[string]any{}
+	for _, j := range ready {
+		if !e.Docs.IsOpen(j.full) {
+			changes[j.s] = append(changes[j.s], map[string]any{"uri": j.uri, "type": 2})
+		}
+	}
+	for s, list := range changes {
+		if err := s.Notify("workspace/didChangeWatchedFiles", map[string]any{"changes": list}); err != nil {
 			return nil, err
 		}
-		if s.Capabilities().Diagnostics {
+	}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, checkErrorsParallel)
+	for _, j := range ready {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
 			var report struct {
 				Items []protocol.Diagnostic `json:"items"`
 			}
 			callCtx, cancel := e.callContext(ctx)
-			err := s.Request(callCtx, "textDocument/diagnostic", map[string]any{"textDocument": protocol.TextDocumentIdentifier{URI: d.URI}, "previousResultId": nil}, &report)
+			err := j.s.Request(callCtx, "textDocument/diagnostic", map[string]any{"textDocument": protocol.TextDocumentIdentifier{URI: j.uri}, "previousResultId": nil}, &report)
 			cancel()
-			if err == nil {
-				found = append(found, e.diagnostics(rel, report.Items, s.Capabilities().PositionEncoding)...)
-				continue
+			mu.Lock()
+			defer mu.Unlock()
+			if err != nil {
+				push = append(push, j.job)
+				return
 			}
+			found = append(found, e.diagnostics(j.rel, report.Items, j.s.Capabilities().PositionEncoding)...)
+		}()
+	}
+	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(push) > checkErrorsMaxPushFiles {
+		push = push[:checkErrorsMaxPushFiles]
+		truncated = true
+	}
+	for _, j := range push {
+		sent := time.Now()
+		d, err := e.Docs.Touch(ctx, j.s, j.full, j.languageID)
+		if err != nil {
+			return nil, err
 		}
-		waiting = append(waiting, pending{rel: rel, s: s, d: d, sent: sent})
+		waiting = append(waiting, pending{rel: j.rel, s: j.s, d: d, sent: sent})
 	}
 	deadline := time.Now().Add(max(diagnosticsTimeout, e.DiagnosticsWait))
 	for len(waiting) > 0 {
@@ -146,9 +241,21 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
+	// Importing files are checked for what the change broke, i.e. errors;
+	// their warnings predate the change and only cost tokens.
+	isDependent := make(map[string]bool, len(dependents))
+	for _, dep := range dependents {
+		isDependent[dep] = true
+	}
 	var kept []core.Diagnostic
+	omitted := 0
 	for _, d := range found {
-		if d.Severity == "error" || d.Severity == "warning" {
+		switch {
+		case d.Severity == "error":
+			kept = append(kept, d)
+		case d.Severity == "warning" && isDependent[d.Path]:
+			omitted++
+		case d.Severity == "warning":
 			kept = append(kept, d)
 		}
 	}
@@ -159,16 +266,20 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 		return kept[i].Range.Start.Line < kept[j].Range.Start.Line
 	})
 	if truncated {
-		warnings = append(warnings, fmt.Sprintf("only the first %d files were checked", checkErrorsMaxFiles))
+		warnings = append(warnings, "not every file was checked: the list was longer than the limit")
 	}
 	return map[string]any{
-		"files":         checkable,
-		"skipped":       skipped,
-		"from_git":      fromGit,
-		"dependents":    len(dependents),
-		"diagnostics":   kept,
-		"meta":          core.Meta{Complete: len(warnings) == 0, Truncated: truncated, Warnings: warnings},
-		"files_checked": len(checkable),
+		"files":                   checkable,
+		"skipped":                 skipped,
+		"build_tagged":            buildTagged,
+		"build_tagged_dependents": taggedDependents,
+		"from_git":                fromGit,
+		"dependents":              len(dependents),
+		"diagnostics":             kept,
+		"meta":                    core.Meta{Complete: len(warnings) == 0, Truncated: truncated, Warnings: warnings},
+		"files_checked":           len(checkable),
+		"changed":                 changedCount,
+		"warnings_omitted":        omitted,
 	}, nil
 }
 

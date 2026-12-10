@@ -164,6 +164,21 @@ func (e *Engine) RenameSymbol(ctx context.Context, in map[string]any) (map[strin
 			result["mentions"] = map[string]any{"count": len(mentions), "lines": shown}
 		}
 	}
+	if p.SessionKey == "go" && oldName != "" {
+		var tagged []string
+		count := 0
+		for _, rw := range e.goBuildTagRewrites(s.Root(), oldName, newName, plan) {
+			plan = append(plan, rw.file)
+			tagged = append(tagged, rw.file.path)
+			for line, n := range rw.hits {
+				mentionHits[renameLineKey(rw.file.path, line)] += n
+				count += n
+			}
+		}
+		if len(tagged) > 0 {
+			result["build_tag_edits"] = map[string]any{"count": count, "paths": tagged}
+		}
+	}
 	if leftovers, ok := e.renameLeftovers(ctx, p, s.Root(), oldName, files, mentionHits); ok {
 		result["not_renamed"] = leftovers
 	}

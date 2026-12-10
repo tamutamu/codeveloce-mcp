@@ -24,7 +24,7 @@ import (
 // (2026-11-27). Keep them verbatim. The refactor phrase must stay inside the
 // preview: placed after it, refactor was never chosen for a missing-import fix
 // (2026-11-28).
-const serverInstructions = "Rename: rename_symbol first, not rg or sed. Who calls it: get_incoming_calls. Every use, tests included: find_references. Implementers: find_implementations. Declaration a call runs: get_definition. Missing imports: resolve_imports(apply=true). Type errors: check_errors. Members: describe_symbol. Outline: file_outline. Unknown file: search_symbols. Code a call really runs: follow_definition. Compiler quick fixes: refactor."
+const serverInstructions = "Rename: rename_symbol first, not rg or sed. Who calls it: get_incoming_calls. Every use, tests included: find_references. Implementers: find_implementations. Declaration a call runs: get_definition. Missing imports: resolve_imports(apply=true). Verify an edit: check_errors, not go vet or tsc. Members: describe_symbol. Outline: file_outline. Unknown file: search_symbols. Code a call really runs: follow_definition. Compiler quick fixes: refactor."
 
 func New(engine *tools.Engine, version string) *mcp.Server {
 	return NewWithOptions(engine, version, "both")
@@ -221,7 +221,7 @@ func definitions() []definition {
 		wrap("file_outline", "Declarations of one file with line ranges.", map[string]any{
 			"path": leanString("File."),
 		}, "path"),
-		wrap("check_errors", "Type errors after an edit: the changed files (git) and every file that imports them, tests included, from the language server, so a broken implementer or caller is not missed. Or pass paths.", map[string]any{
+		wrap("check_errors", "Verify an edit instead of a repository-wide go build/vet ./... or tsc: type and vet errors from the warm language server for the changed files (git) and every file of the packages/modules importing them, tests included, all at once and in seconds, so no broken implementer or caller is missed. Or pass paths.", map[string]any{
 			"paths": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Default: changed files."},
 		}),
 		wrap("refactor", "Language-server fixes: implement interface, extract, organize imports (missing imports: resolve_imports). No action: list for a line (no line: file). action: apply one.", map[string]any{

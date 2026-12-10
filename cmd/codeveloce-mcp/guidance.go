@@ -34,8 +34,9 @@ For TypeScript, JavaScript, Go and Python, the questions below have a one-call a
 - Where a name is declared when the file is unknown: search_symbols(query).
 - The code a call really runs, through getters, wrappers and aliases: follow_definition(path, name, line) returns the chain and the implementation body in one call.
 - Missing imports: resolve_imports(path, names, apply=true) finds the project module exporting each name and writes all the import lines in one call.
+- Whether an edit compiles: check_errors() checks the edited files and every file of the packages that import them with the warm language server, in seconds, and lists every break at once. Use it instead of a repository-wide go build ./..., go vet ./... or tsc (minutes on a large repository), then run the tests of the changed packages.
 
-Also available: check_errors() lists the language server's type errors in edited files; refactor(path) lists compiler quick fixes such as implementing an interface.
+Also available: refactor(path) lists compiler quick fixes such as implementing an interface.
 
 Do not use these tools to explore code broadly or file by file during an edit you can make by reading: rg and reading the files are faster there. When debugging, follow_definition is the one to use once you know which call misbehaves.
 ` + guidanceEnd + "\n"

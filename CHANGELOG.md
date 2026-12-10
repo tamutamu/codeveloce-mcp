@@ -8,6 +8,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-10
+
+### Changed
+
+- README cut to what the tools do, their measured effect and installation; the rest moved to `docs/usage.md`.
+- **`check_errors` replaces a repository-wide build for Go.** gopls is started with pull diagnostics, so `check_errors` asks for each file's diagnostics in parallel, without opening files it has not opened (one `didChangeWatchedFiles` tells gopls to re-read them from disk), instead of re-sending every file (which made gopls re-type-check the package and its importers once per file) and waiting for a push. The 50-file cap is 1000 files for pull servers (TypeScript and Python servers only push and keep 50). On Hugo after renaming `Partition.GetOrCreate` (13 edited files, 217 importing files): 7.6 s for the first 50 files, incomplete → 25 s for all 230 files on the first call and 4 s after. The readable result tells the agent the check covers what `go build/vet ./...` or `tsc` would report.
+- Warnings in importing files the change did not touch are counted, not listed (17 lines of unrelated vet hints on Hugo; 3264 → 371 characters).
+- **`rename_symbol` renames Go uses behind build tags.** gopls does not load files such as `//go:build withdeploy`, so a rename left their calls behind; on Hugo the agent then sed-edited them and ran `go vet -tags withdeploy` for 390 s. For a package-level function, type, variable or constant, uses in those files (`alias.Old` in files importing the package, `Old` in files of the package) are now rewritten with the rest of the rename and reported as `build_tag_edits`. Method uses still need the receiver type and stay in `not_renamed`.
+- The applied-rename text now says to verify with `check_errors()` and the changed packages' tests instead of "the test command named in the task", and explains that a `not_renamed` line behind a build tag may be a real use.
+- Server instructions and the `setup` guidance name `check_errors` as the way to verify an edit instead of `go vet ./...` or `tsc`.
+
+### Fixed
+
+- `check_errors` missed Go files that break without importing the changed package, such as a method call through a field declared in another file of the same package (7 of 26 call sites on Hugo). Every file of each importing package is now checked.
+- `check_errors` reported false errors for Go files behind build tags (`No packages found for open file`, undefined names), because gopls does not load them; the agent then ran `go vet -tags … ./...` for minutes. Those files are skipped and named, with the package-only build command for the ones the agent edited.
+- The readable `check_errors` summary could print a negative number of changed files when the file list was capped.
+
 ## [0.12.2] - 2026-12-09
 
 ### Fixed
@@ -329,7 +346,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   exposing symbol search, definitions, references, implementations, type
   definitions, declarations, call hierarchy, type hierarchy, and diagnostics.
 
-[Unreleased]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.12.2...HEAD
+[Unreleased]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.12.2...v0.13.0
 [0.12.2]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.12.1...v0.12.2
 [0.12.1]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.10.2...v0.12.0
