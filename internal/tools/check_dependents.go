@@ -206,3 +206,39 @@ func tsFileExists(root, base string) bool {
 	}
 	return false
 }
+
+// tsUninstalledPackage returns the directory of the npm package holding rel
+// when that package is not the one of any changed file and its dependencies
+// are not installed (a package.json without node_modules beside it), e.g.
+// Hono's benchmarks/query-param. Its files fail with "Cannot find module" and
+// implicit-any errors whatever the edit, so checking them only reported
+// errors the agent then had to rule out. "" means check the file.
+func tsUninstalledPackage(root, rel string, changedPackages map[string]bool, cache map[string]string) string {
+	dir := path.Dir(rel)
+	pkg, ok := cache[dir]
+	if !ok {
+		pkg = tsPackageDir(root, dir)
+		cache[dir] = pkg
+	}
+	if pkg == "" || pkg == "." || changedPackages[pkg] {
+		return ""
+	}
+	if info, err := os.Stat(filepath.Join(root, filepath.FromSlash(pkg), "node_modules")); err == nil && info.IsDir() {
+		return ""
+	}
+	return pkg
+}
+
+// tsPackageDir is the nearest directory at or above dir (workspace-relative)
+// that holds a package.json, "." for the root, or "" when none does.
+func tsPackageDir(root, dir string) string {
+	for {
+		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(dir), "package.json")); err == nil {
+			return dir
+		}
+		if dir == "." || dir == "/" || dir == "" {
+			return ""
+		}
+		dir = path.Dir(dir)
+	}
+}

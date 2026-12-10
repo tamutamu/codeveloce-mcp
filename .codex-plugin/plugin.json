@@ -1,6 +1,6 @@
 {
   "name": "codeveloce-mcp",
-  "version": "0.13.1",
+  "version": "0.14.0",
   "description": "Compiler-grade code intelligence for coding agents from local language servers, shared warm.",
   "mcpServers": "./.mcp.json",
   "author": {

@@ -103,6 +103,16 @@ func renderCheckErrors(data map[string]any) string {
 	if n := num(data["build_tagged_dependents"]); n > 0 {
 		fmt.Fprintf(&b, "%d importing file(s) behind build tags were not checked.\n", n)
 	}
+	if pkgs, _ := data["uninstalled_dependents"].(map[string]any); len(pkgs) > 0 {
+		var list []string
+		total := 0
+		for dir, n := range pkgs {
+			list = append(list, dir)
+			total += num(n)
+		}
+		sort.Strings(list)
+		fmt.Fprintf(&b, "%d importing file(s) in packages without installed dependencies (%s) were not checked; their errors would not come from this change.\n", total, strings.Join(list, ", "))
+	}
 	if n := num(data["warnings_omitted"]); n > 0 {
 		fmt.Fprintf(&b, "%d warning(s) in importing files you did not edit are not listed.\n", n)
 	}
