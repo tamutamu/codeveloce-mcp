@@ -41,6 +41,8 @@ COMPARE_CORPUS=hono COMPARE_MCP=/tmp/codeveloce-mcp \
   python3 docs/benchmarks/compare_session.py --tasks hono-plain-refs --laps 1
 ```
 
+`docs/benchmarks/compare_claude.py` is the Claude Code harness behind the README numbers (arms `baseline`, `lsp` = built-in LSP tool with the official plugin config, `mcp`, `mcp-warm`; corpora `hono`, `hugo`, `fastapi`); `docs/benchmarks/README.md` has the setup. `mcp-warm` runs `shared stop`, which stops every daemon of the user: do not run two harness processes or use `shared stop` yourself while one runs (set `CODEVELOCE_RUNTIME_DIR` to a short private directory for manual tests).
+
 `--tasks` takes task IDs (`hono-plain-refs`), not `GROUPS` keys (`plain-refs` → `unknown task`). Do not put tasks that touch the same files in one thread (`TASK_FILES`). Traces/CSVs land under `$SESSION_OUTPUT/logs` and `/sessions`.
 
 ## Architecture
@@ -61,6 +63,7 @@ Startup: with `--prewarm` (default), `tools.Engine.Prewarm` (`prewarm.go`) start
   - `warm.go` bounded project warm-up: TypeScript/Pyright only see opened files, so candidate files containing the symbol spelling are `didOpen`ed under limits (40000 files / 512 MiB / 512 matching files). The candidate list is cached per query and invalidated when any source file changes. For TS `find_references`, test files (`.test.ts`/`.spec.ts`…) are warmed explicitly because configs like Hono's `tsconfig.build` exclude them.
   - `relation_source.go` / source budgets: engine-level `limit`/`source_limit` (distinct enclosing bodies, repeats get `source_reused`). Not reachable from the public schemas, but still tested.
   - Result `meta.Complete` must be `!truncated` (engine.go, hierarchy.go).
+  - `check_errors` (`assist.go`): diagnostics are requested, not awaited, wherever the server allows it. gopls: pull, unopened files read from disk (`didChangeWatchedFiles` first). TypeScript: `typescript.tsserverRequest` → `syntactic/semanticDiagnosticsSync` (`check_tsserver.go`). Pyright: pull through dynamic registration, open documents only (`Capabilities().DiagnosticsOpenOnly`; the session waits for the registration at start because Pyright stops pushing). Other servers wait for pushes (50 files). Dependents (`check_dependents.go`) are direct importers plus importers of re-exporting files (`export … from`, `__init__.py`), nearest first. Errors in importing files that the committed tree also has are counted, not listed (`check_baseline.go`): the changed files are shown to the servers with `git show HEAD:` content under `Engine.OverlayMu` (every other tool holds the read lock in `wrap()`), cached per HEAD.
 - **`internal/language/profile.go`** — MCP `language` ↔ LSP profile ↔ extensions (e.g. `typescript` → `typescript-javascript`). **`internal/onboard`** — project detection and default server commands. Adding a language touches both (see CONTRIBUTING.md).
 - **`internal/managedlsp`** — `--auto-install-lsp`: pinned servers installed once into `~/.cache/codeveloce-mcp/servers/` (override `CODEVELOCE_CACHE_DIR`) and launched by absolute path.
 - **`internal/document`** (open-document store, UTF-16 positions), **`internal/symbol`** (session-local `symbol_id` registry), **`internal/normalize`** (LSP → core types).

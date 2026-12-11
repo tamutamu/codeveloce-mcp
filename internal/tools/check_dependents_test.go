@@ -27,6 +27,13 @@ func TestDependentFilesFindsImporters(t *testing.T) {
 		"pkg/d/d.go":                "package d\n\nfunc G() { _ = \"example.com/m/pkg/a\" }\n",
 		"py/lib/util.py":            "X = 1\n",
 		"py/main.py":                "from py.lib.util import X\n",
+		"py/lib/__init__.py":        "from .util import X as X\n",
+		"py/lib/sub/deep.py":        "from .. import (\n    other,  # first\n    util,\n)\n",
+		"py/lib/sub/unrelated.py":   "from . import util\nimport os, sys\n",
+		"py/via_init.py":            "from py.lib import X\n",
+		"py/tail.py":                "import lib.util as u\n",
+		"py/modname.py":             "from py.lib import util\n",
+		"py/other.py":               "from py.lib.utility import X\nimport utilx\n",
 		"node_modules/x/index.ts":   "import '../../src/router'\n",
 		"src/deep/nested/client.ts": "export { a } from \"../../router\"\n",
 	}
@@ -51,7 +58,8 @@ func TestDependentFilesFindsImporters(t *testing.T) {
 		t.Fatalf("router.ts dependents = %v, want %v", got, want)
 	}
 	got = e.dependentFiles([]string{"src/router/trie.ts"})
-	if !reflect.DeepEqual(got, []string{"src/router/index.ts"}) {
+	// index.ts re-exports trie.ts, so the importer of index.ts follows it.
+	if !reflect.DeepEqual(got, []string{"src/router/index.ts", "src/app.ts"}) {
 		t.Fatalf("trie.ts dependents = %v", got)
 	}
 	got = e.dependentFiles([]string{"src/router/index.ts"})
@@ -63,7 +71,7 @@ func TestDependentFilesFindsImporters(t *testing.T) {
 		t.Fatalf("go dependents = %v", got)
 	}
 	got = e.dependentFiles([]string{"py/lib/util.py"})
-	if !reflect.DeepEqual(got, []string{"py/main.py"}) {
+	if !reflect.DeepEqual(got, []string{"py/lib/__init__.py", "py/lib/sub/deep.py", "py/main.py", "py/modname.py", "py/tail.py", "py/via_init.py"}) {
 		t.Fatalf("python dependents = %v", got)
 	}
 }

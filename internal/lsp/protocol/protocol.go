@@ -146,18 +146,21 @@ type TypeHierarchyItem struct {
 	Data           any    `json:"data,omitempty"`
 }
 type Capabilities struct {
-	PositionEncoding     string
-	WorkspaceSymbol      bool
-	DocumentSymbol       bool
-	Hover                bool
-	Definition           bool
-	References           bool
-	Implementation       bool
-	TypeDefinition       bool
-	Declaration          bool
-	CallHierarchy        bool
-	TypeHierarchy        bool
-	Diagnostics          bool
+	PositionEncoding string
+	WorkspaceSymbol  bool
+	DocumentSymbol   bool
+	Hover            bool
+	Definition       bool
+	References       bool
+	Implementation   bool
+	TypeDefinition   bool
+	Declaration      bool
+	CallHierarchy    bool
+	TypeHierarchy    bool
+	Diagnostics      bool
+	// DiagnosticsOpenOnly: textDocument/diagnostic answers only for a
+	// document the client has opened (Pyright returns "unchanged" otherwise).
+	DiagnosticsOpenOnly  bool
 	WorkspaceDiagnostics bool
 	Rename               bool
 	PrepareRename        bool

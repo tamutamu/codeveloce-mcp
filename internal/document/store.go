@@ -82,6 +82,27 @@ func (s *Store) Sync(_ context.Context, n Notifier, path, languageID string) (Do
 	return d.Document, nil
 }
 
+// Overlay makes the server see text for path instead of the file on disk,
+// opening the document when needed. The next Sync of path sends the file's
+// content again. check_errors uses it to ask what the importers' errors were
+// before an edit.
+func (s *Store) Overlay(n Notifier, path, languageID string, text []byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d := s.docs[path]
+	if d == nil {
+		uri := fileURI(path)
+		d = &entry{Document: Document{Path: path, URI: uri, LanguageID: languageID, Version: 1, Text: text, Hash: hashOf(text), ContentAt: time.Now()}, owner: n}
+		if err := n.Notify("textDocument/didOpen", map[string]any{"textDocument": protocol.TextDocumentItem{URI: uri, LanguageID: languageID, Version: 1, Text: string(text)}}); err != nil {
+			return err
+		}
+		d.Opened = true
+		s.docs[path] = d
+		return nil
+	}
+	return d.update(n, text)
+}
+
 // IsOpen reports whether path is open on the server, i.e. the server answers
 // for this store's copy of it rather than for the file on disk.
 func (s *Store) IsOpen(path string) bool {

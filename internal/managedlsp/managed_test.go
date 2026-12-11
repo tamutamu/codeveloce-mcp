@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -177,5 +178,28 @@ func TestHTMLAndCSSReuseManagedPackageCache(t *testing.T) {
 	}
 	if htmlDir != cssDir {
 		t.Fatalf("HTML and CSS duplicate the same npm dependency: %s != %s", htmlDir, cssDir)
+	}
+}
+
+func TestLockIsStaleWhenOwnerIsGone(t *testing.T) {
+	lock := filepath.Join(t.TempDir(), "1.0.lock")
+	if err := os.Mkdir(lock, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if lockIsStale(lock) {
+		t.Fatal("a lock just created, before its pid is written, is not stale")
+	}
+	if err := os.WriteFile(filepath.Join(lock, "pid"), []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if lockIsStale(lock) {
+		t.Fatal("a lock held by a running process is not stale")
+	}
+	// A pid above the kernel's maximum never names a running process.
+	if err := os.WriteFile(filepath.Join(lock, "pid"), []byte("2147483646"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !lockIsStale(lock) {
+		t.Fatal("a lock whose owner is gone is stale")
 	}
 }

@@ -1,6 +1,11 @@
 package config
 
-import "sort"
+import (
+	"os/exec"
+	"sort"
+
+	"github.com/tamutamu/codeveloce-mcp/internal/managedlsp"
+)
 
 // automaticServers configures detected language roots in memory only. Installed
 // binaries are reused. Downloads are only possible when AutoInstallLSP was
@@ -55,6 +60,15 @@ func automaticServer(profile string, allowDownload bool) Server {
 	if allowDownload {
 		// The session manager resolves this to an absolute cached executable.
 		return Server{Managed: true, Command: "managed:" + profile}
+	}
+	// Without the flag nothing is downloaded, but a pinned server an earlier
+	// --auto-install-lsp run already put in the cache is used when PATH has
+	// none: `codeveloce-mcp call` after `setup --auto-install-lsp` answered
+	// "language server executable not found" although the server was installed.
+	if _, err := exec.LookPath(executable); err != nil {
+		if _, ready, missing, err := managedlsp.Status(profile); err == nil && ready && missing == "" {
+			return Server{Managed: true, Command: "managed:" + profile}
+		}
 	}
 	return Server{Command: executable, Args: args}
 }

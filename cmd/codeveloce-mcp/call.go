@@ -27,9 +27,9 @@ so repeated calls from a shell, script or git hook reuse warm language servers.
   codeveloce-mcp call                                   list tools
   codeveloce-mcp call get_incoming_calls path=src/a.ts symbol_path=parse
   codeveloce-mcp call check_errors                      type errors in changed files
-  codeveloce-mcp call resolve_imports path=x.ts names=A names=B apply=true
+  codeveloce-mcp call resolve_imports path=x.ts names=A,B apply=true
 
-Values are coerced to the parameter's schema type; repeat a key for arrays.
+Values are coerced to the parameter's schema type; for arrays repeat the key or separate values with commas.
 Exit status: 0 success, 1 tool error, 2 usage or connection error.`
 
 // errToolFailed is a tool-level error already printed to stdout.
@@ -130,7 +130,9 @@ func dialForCall(ctx context.Context, o serverOptions) (net.Conn, error) {
 	if infos, err := daemon.List(); err == nil {
 		bin := daemon.BinaryIdentity()
 		for _, info := range infos {
-			if info.Workspace == o.root && info.Format == o.resultFormat && info.Binary == bin {
+			// A daemon started without --auto-install-lsp cannot serve a
+			// call that asks for it; any daemon serves a call that does not.
+			if info.Workspace == o.root && info.Format == o.resultFormat && info.Binary == bin && (info.AutoInstall || !o.autoInstallLSP) {
 				var d net.Dialer
 				if conn, err := d.DialContext(ctx, "unix", info.Socket); err == nil {
 					return conn, nil
@@ -228,7 +230,12 @@ func parseCallArgs(t *mcp.Tool, pairs []string) (map[string]any, error) {
 			out[key] = b
 		case "array":
 			list, _ := out[key].([]any)
-			out[key] = append(list, value)
+			for _, item := range strings.Split(value, ",") {
+				if item = strings.TrimSpace(item); item != "" {
+					list = append(list, item)
+				}
+			}
+			out[key] = list
 		default:
 			out[key] = value
 		}

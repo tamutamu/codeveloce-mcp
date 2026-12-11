@@ -312,3 +312,18 @@ func TestMissingRequiredArgumentNamesParametersAndExample(t *testing.T) {
 		t.Fatal("complete arguments rejected")
 	}
 }
+
+func TestToolPanicBecomesAnError(t *testing.T) {
+	for _, d := range definitions() {
+		if d.name != "file_outline" {
+			continue
+		}
+		// A nil engine makes the call dereference nil.
+		_, err := d.call(context.Background(), nil, map[string]any{"path": "a.ts"})
+		if err == nil || !strings.Contains(err.Error(), "failed unexpectedly") {
+			t.Fatalf("err = %v", err)
+		}
+		return
+	}
+	t.Fatal("file_outline not defined")
+}

@@ -260,3 +260,26 @@ func TestManagedDefaultTimeoutRespectsCallerOverride(t *testing.T) {
 		t.Fatalf("explicit timeout was lost: %s", custom.RequestTimeout)
 	}
 }
+
+func TestDetectWorkspaceFindsPythonWithoutProjectFile(t *testing.T) {
+	root := t.TempDir()
+	for name, content := range map[string]string{
+		"tool.py":            "print(1)\n",
+		"web/package.json":   "{}",
+		"web/gen.py":         "print(2)\n",
+		"svc/pyproject.toml": "",
+		"svc/app/main.py":    "print(3)\n",
+	} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(root, name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := DetectWorkspace(root)
+	want := map[string][]string{".": {"python"}, "web": {"typescript-javascript"}, "svc": {"python"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("DetectWorkspace = %v, want %v", got, want)
+	}
+}

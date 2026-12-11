@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare Claude Code alone with Claude Code plus codeveloce-mcp on Hono or Hugo.
+"""Compare Claude Code alone with Claude Code plus codeveloce-mcp on Hono, Hugo or FastAPI.
 
 Each (task, lap, arm) is one fresh `claude -p` session on a fresh clone with the
 task's planted state. Both arms run with `--setting-sources project
@@ -11,6 +11,11 @@ from ~/.claude/CLAUDE.md). A wrong answer is sent back on the same session
 
 Tasks and graders come from hono_tasks.py (the hono-plain-* prompts name no
 tool and no answer).
+
+The lsp arm is Claude Code's built-in LSP tool with the official plugin's
+server config (docs/benchmarks/lsp-plugins, loaded with --plugin-dir). A
+(lap, task, arm) that already has a result CSV is skipped, so a stopped run
+resumes.
 
   COMPARE_MCP=/path/to/codeveloce-mcp python3 docs/benchmarks/compare_claude.py \
       --tasks hono-plain-callers hono-plain-refs --laps 3
@@ -35,22 +40,26 @@ os.environ["SESSION_OUTPUT"] = os.environ["CLAUDE_AB_OUTPUT"]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import compare_session as cs  # noqa: E402
 
-# COMPARE_CORPUS=hono (default) or hugo; compare_session picks the task module.
+# COMPARE_CORPUS=hono (default), hugo or fastapi; compare_session picks the task module.
 m = cs.m
 # One call that makes the shared daemon load the project before an mcp-warm
 # session. It names a file no task uses.
 WARM_CALL = {
     "hono": ["find_references", "path=src/compose.ts", "symbol_path=compose"],
     "hugo": ["find_references", "path=markup/rst/convert.go", "symbol_path=Supports"],
+    "fastapi": ["find_references", "path=fastapi/background.py", "symbol_path=BackgroundTasks"],
 }[cs.CORPUS]
 
 OUT = Path(os.environ["CLAUDE_AB_OUTPUT"]).resolve()
 MCP_BIN = os.environ.get("COMPARE_MCP") or str(Path.home() / "bench/bin/codeveloce-mcp")
 MCP_ARGS = os.environ.get("COMPARE_MCP_ARGS", "--result-format readable").split()
+# The official typescript-lsp / gopls-lsp plugins carry only this server config
+# (in the marketplace entry); a local copy loads without user settings.
+LSP_PLUGIN = Path(__file__).resolve().parent / "lsp-plugins" / {"hono": "typescript-lsp", "hugo": "gopls-lsp", "fastapi": "pyright-lsp"}[cs.CORPUS]
 MAX_ATTEMPTS = 3
 RETRY_PROMPT = "That is not correct yet. Look again and fix it."
 FIELDS = ["lap", "task", "arm", "attempts", "passed", "seconds", "api_seconds", "turns", "input_tokens",
-          "cache_read_tokens", "cache_creation_tokens", "output_tokens", "cost_usd", "mcp_calls", "tools", "error"]
+          "cache_read_tokens", "cache_creation_tokens", "output_tokens", "cost_usd", "mcp_calls", "lsp_calls", "tools", "error"]
 
 
 def guidance() -> str:
@@ -84,13 +93,15 @@ def run_claude(work: Path, arm: str, prompt: str, model: str, timeout: int, log:
             "--dangerously-skip-permissions"]
     if arm in ("mcp", "mcp-warm"):
         argv += ["--append-system-prompt", guidance()]
+    elif arm == "lsp":
+        argv += ["--plugin-dir", str(LSP_PLUGIN)]
     if resume:
         argv += ["--resume", resume]
     start = time.monotonic()
     with log.open("a") as trace:
         try:
             proc = subprocess.run(argv, cwd=work, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                  text=True, timeout=timeout)
+                                  text=True, timeout=timeout, stdin=subprocess.DEVNULL)
             out, err, timed_out = proc.stdout, proc.stderr, False
         except subprocess.TimeoutExpired as exc:
             out = exc.stdout.decode() if isinstance(exc.stdout, bytes) else (exc.stdout or "")
@@ -178,7 +189,8 @@ def run_one(task_id: str, lap: int, arm: str, model: str, timeout: int) -> dict:
         (log_dir / "final.diff").write_text(cs.git(work, "diff", "HEAD", ok=True))
         shutil.rmtree(work, ignore_errors=True)
     row = {"lap": lap, "task": task_id, "arm": arm, "attempts": attempts, "passed": passed, "error": error,
-           "mcp_calls": sum(1 for t in tools if t.startswith("mcp__codeveloce__")), "tools": " ".join(tools)}
+           "mcp_calls": sum(1 for t in tools if t.startswith("mcp__")),
+           "lsp_calls": sum(1 for t in tools if t == "LSP"), "tools": " ".join(tools)}
     row.update({k: round(v, 4) if isinstance(v, float) else v for k, v in total.items()})
     return row
 
@@ -193,12 +205,21 @@ def summarize() -> None:
     by = {}
     for r in rows:
         by.setdefault((r["task"], r["arm"]), []).append(r)
-    print(f"{'task':28} {'arm':8} {'n':>2} {'pass':>5} {'1st':>4} {'sec':>7} {'cost$':>7} {'out_tok':>8} {'turns':>5} {'mcp':>4}")
+    calls = lambda r: int(r["mcp_calls"] or 0) + int(r.get("lsp_calls") or 0)
+    first = lambda rs: sum(1 for r in rs if r["passed"] == "True" and r["attempts"] == "1")
+    print(f"{'task':28} {'arm':8} {'n':>2} {'pass':>5} {'1st':>4} {'sec':>7} {'cost$':>7} {'out_tok':>8} {'turns':>5} {'calls':>5}")
     for (task, arm), rs in sorted(by.items()):
         med = lambda k: statistics.median(float(r[k]) for r in rs)
-        first = sum(1 for r in rs if r["passed"] == "True" and r["attempts"] == "1")
-        print(f"{task:28} {arm:8} {len(rs):>2} {sum(r['passed'] == 'True' for r in rs):>5} {first:>4} "
-              f"{med('seconds'):>7.1f} {med('cost_usd'):>7.3f} {med('output_tokens'):>8.0f} {med('turns'):>5.0f} {med('mcp_calls'):>4.0f}")
+        print(f"{task:28} {arm:8} {len(rs):>2} {sum(r['passed'] == 'True' for r in rs):>5} {first(rs):>4} "
+              f"{med('seconds'):>7.1f} {med('cost_usd'):>7.3f} {med('output_tokens'):>8.0f} {med('turns'):>5.0f} {sum(calls(r) for r in rs):>5}")
+    # Totals per arm: every session's time and cost summed, and in how many
+    # sessions the agent called the MCP or the LSP tool at all.
+    print()
+    for arm in sorted({r["arm"] for r in rows}):
+        rs = [r for r in rows if r["arm"] == arm]
+        print(f"{arm:8} sessions={len(rs)} time={sum(float(r['seconds']) for r in rs):.0f}s cost=${sum(float(r['cost_usd']) for r in rs):.2f} "
+              f"first_try={first(rs)} passed={sum(r['passed'] == 'True' for r in rs)} "
+              f"tool_calls={sum(calls(r) for r in rs)} sessions_calling={sum(1 for r in rs if calls(r) > 0)}")
 
 
 def main() -> None:
@@ -243,14 +264,16 @@ def run_laps(args) -> None:
             # Alternate which arm goes first so drift does not favor one arm.
             arms = args.arms if lap % 2 else list(reversed(args.arms))
             for arm in arms:
-                row = run_one(task_id, lap, arm, args.model, args.timeout)
                 path = OUT / "results" / f"lap{lap}-{task_id}-{arm}.csv"
+                if path.exists():
+                    continue
+                row = run_one(task_id, lap, arm, args.model, args.timeout)
                 with path.open("w", newline="") as fh:
                     w = csv.DictWriter(fh, fieldnames=FIELDS)
                     w.writeheader()
                     w.writerow({k: row.get(k, "") for k in FIELDS})
                 print(f"lap {lap} {task_id} {arm}: passed={row['passed']} attempts={row['attempts']} "
-                      f"{row['seconds']:.0f}s ${row['cost_usd']:.3f} mcp={row['mcp_calls']} err={row['error']}", flush=True)
+                      f"{row['seconds']:.0f}s ${row['cost_usd']:.3f} mcp={row['mcp_calls']} lsp={row['lsp_calls']} err={row['error']}", flush=True)
 
 
 if __name__ == "__main__":

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
@@ -31,7 +32,13 @@ const (
 	// each file re-sent and waited for, so it keeps the smaller bound.
 	checkErrorsMaxFiles     = 1000
 	checkErrorsMaxPushFiles = 50
-	checkErrorsParallel     = 8
+	checkErrorsMaxOpenFiles = 300
+	// checkErrorsBudget: a server answers the queued diagnostics requests
+	// one after another (Pyright on FastAPI: 70 files, the 7000-line
+	// routing.py among them), so the per-request timeout of 15 s expired
+	// for requests that were only waiting their turn.
+	checkErrorsBudget   = 2 * time.Minute
+	checkErrorsParallel = 8
 	// A push server (tsserver, Pyright) may publish syntax errors first and
 	// semantic errors a moment later for the same version.
 	diagnosticsSettle  = 400 * time.Millisecond
@@ -48,6 +55,16 @@ const (
 // files, or for the files git reports as changed. Every file is re-sent with
 // a new version first, so a result is never a push from before the last edit.
 func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string]any, error) {
+	// Another session's check may be showing the servers the committed
+	// content of its changed files; this check reads only the real content.
+	// The read lock is released before errorsBefore takes the write lock.
+	e.OverlayMu.RLock()
+	locked := true
+	defer func() {
+		if locked {
+			e.OverlayMu.RUnlock()
+		}
+	}()
 	paths := stringList(in["paths"])
 	fromGit := len(paths) == 0
 	if fromGit {
@@ -57,9 +74,20 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 		}
 		paths = changed
 	}
-	var checkable, skipped []string
+	var checkable, skipped, missing []string
 	for _, path := range paths {
 		path = e.WS.Normalize(path)
+		if !fromGit {
+			// A path that names no file ("a.ts,b.ts" passed as one value)
+			// was counted as skipped and the result read "No errors".
+			if full, err := e.WS.Resolve(path); err != nil {
+				missing = append(missing, path)
+				continue
+			} else if _, err := os.Stat(full); err != nil {
+				missing = append(missing, path)
+				continue
+			}
+		}
 		if p, err := language.FromPath(path); err == nil && e.Sessions.Configured(p.SessionKey) {
 			checkable = append(checkable, path)
 		} else {
@@ -108,10 +136,7 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 		d    document.Document
 		sent time.Time
 	}
-	type job struct {
-		rel, full, languageID, key string
-		s                          *session.Session
-	}
+	type job = checkJob
 	var waiting []pending
 	var found []core.Diagnostic
 	var warnings []string
@@ -122,17 +147,34 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 	for _, dep := range dependents {
 		isDependentFile[dep] = true
 	}
+	jobs := map[string]checkJob{}
+	unavailable := map[string]string{} // session key -> why its server did not start
+	unchecked := map[string]int{}
+	uncheckedFiles := map[string]bool{}
 	for _, rel := range checkable {
 		p, err := language.FromPath(rel)
 		if err != nil {
 			continue
 		}
-		s, err := e.Sessions.ForPath(p.SessionKey, rel)
-		if err != nil {
-			return nil, err
+		// One language whose server cannot start (not installed) must not
+		// fail the check of the others: its files are named as unchecked.
+		if unavailable[p.SessionKey] != "" {
+			unchecked[p.SessionKey]++
+			uncheckedFiles[rel] = true
+			continue
 		}
-		if err := s.Ensure(ctx); err != nil {
-			return nil, err
+		s, err := e.Sessions.ForPath(p.SessionKey, rel)
+		if err == nil {
+			err = s.Ensure(ctx)
+		}
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, err
+			}
+			unavailable[p.SessionKey] = err.Error()
+			unchecked[p.SessionKey]++
+			uncheckedFiles[rel] = true
+			continue
 		}
 		full, err := e.WS.Resolve(rel)
 		if err != nil {
@@ -153,6 +195,7 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 			}
 		}
 		j := job{rel: rel, full: full, languageID: p.LanguageID, key: p.SessionKey, s: s}
+		jobs[rel] = j
 		if s.Capabilities().Diagnostics {
 			pull = append(pull, j)
 		} else {
@@ -169,7 +212,24 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 		uri string
 	}
 	var ready []synced
+	opened := 0
 	for _, j := range pull {
+		if j.s.Capabilities().DiagnosticsOpenOnly {
+			// Pyright answers only for open documents. Opening is cheap
+			// for it (no snapshot per file), but each one stays in memory.
+			if opened++; opened > checkErrorsMaxOpenFiles {
+				truncated = true
+				uncheckedFiles[j.rel] = true
+				continue
+			}
+			d, err := e.Docs.Sync(ctx, j.s, j.full, j.languageID)
+			if err != nil {
+				warnings = append(warnings, j.rel+": "+err.Error())
+				continue
+			}
+			ready = append(ready, synced{j, d.URI})
+			continue
+		}
 		if !e.Docs.IsOpen(j.full) {
 			ready = append(ready, synced{j, document.FileURI(j.full)})
 			continue
@@ -205,13 +265,24 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			var report struct {
+				Kind  string                `json:"kind"`
 				Items []protocol.Diagnostic `json:"items"`
 			}
-			callCtx, cancel := e.callContext(ctx)
+			callCtx, cancel := e.checkContext(ctx)
 			err := j.s.Request(callCtx, "textDocument/diagnostic", map[string]any{"textDocument": protocol.TextDocumentIdentifier{URI: j.uri}, "previousResultId": nil}, &report)
 			cancel()
 			mu.Lock()
 			defer mu.Unlock()
+			if err == nil && report.Kind == "unchanged" {
+				// No previousResultId was sent, so "unchanged" carries no
+				// items to fall back on: the file's state is unknown.
+				err = fmt.Errorf("the language server returned no diagnostics")
+			}
+			if err != nil && j.s.Capabilities().DiagnosticsOpenOnly {
+				// This server does not push while it offers pull.
+				warnings = append(warnings, j.rel+": "+err.Error())
+				return
+			}
 			if err != nil {
 				push = append(push, j.job)
 				return
@@ -248,7 +319,7 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			callCtx, cancel := e.callContext(ctx)
+			callCtx, cancel := e.checkContext(ctx)
 			items, err := tsserverDiagnostics(callCtx, j.s, j.full)
 			cancel()
 			mu.Lock()
@@ -265,6 +336,9 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 		return nil, err
 	}
 	if len(push) > checkErrorsMaxPushFiles {
+		for _, j := range push[checkErrorsMaxPushFiles:] {
+			uncheckedFiles[j.rel] = true
+		}
 		push = push[:checkErrorsMaxPushFiles]
 		truncated = true
 	}
@@ -310,10 +384,43 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 	for _, dep := range dependents {
 		isDependent[dep] = true
 	}
+	// Errors in importing files that the server also reports for the
+	// committed content of the changed files were there before the change.
+	preexisting := 0
+	var before map[string]bool
+	var errorsBefore map[string]int
+	if fromGit {
+		var changedJobs, suspects, changedWithErrors []checkJob
+		seen := map[string]bool{}
+		for _, d := range found {
+			j, ok := jobs[d.Path]
+			if !ok || d.Severity != "error" || seen[d.Path] {
+				continue
+			}
+			seen[d.Path] = true
+			if isDependent[d.Path] {
+				suspects = append(suspects, j)
+			} else {
+				changedWithErrors = append(changedWithErrors, j)
+			}
+		}
+		for rel, j := range jobs {
+			if !isDependent[rel] {
+				changedJobs = append(changedJobs, j)
+			}
+		}
+		if len(suspects)+len(changedWithErrors) > 0 {
+			e.OverlayMu.RUnlock()
+			locked = false
+			before, errorsBefore, _ = e.errorsBefore(ctx, changedJobs, suspects, changedWithErrors)
+		}
+	}
 	var kept []core.Diagnostic
 	omitted := 0
 	for _, d := range found {
 		switch {
+		case d.Severity == "error" && isDependent[d.Path] && before[diagnosticKey(d)]:
+			preexisting++
 		case d.Severity == "error":
 			kept = append(kept, d)
 		case d.Severity == "warning" && isDependent[d.Path]:
@@ -331,20 +438,42 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 	if truncated {
 		warnings = append(warnings, "not every file was checked: the list was longer than the limit")
 	}
+	if len(uncheckedFiles) > 0 {
+		checkable = slices.DeleteFunc(checkable, func(rel string) bool { return uncheckedFiles[rel] })
+	}
+	checkedDependents := 0
+	for _, rel := range checkable {
+		if isDependent[rel] {
+			checkedDependents++
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(unavailable)) {
+		warnings = append(warnings, fmt.Sprintf("%d %s file(s) not checked: %s", unchecked[key], key, unavailable[key]))
+	}
+	if len(missing) > 0 {
+		warnings = append(warnings, "no such file: "+strings.Join(missing, ", ")+" (pass each path as its own list item)")
+	}
 	return map[string]any{
 		"files":                   checkable,
 		"skipped":                 skipped,
 		"build_tagged":            buildTagged,
 		"build_tagged_dependents": taggedDependents,
 		"from_git":                fromGit,
-		"dependents":              len(dependents),
+		"dependents":              checkedDependents,
 		"diagnostics":             kept,
 		"meta":                    core.Meta{Complete: len(warnings) == 0, Truncated: truncated, Warnings: warnings},
 		"files_checked":           len(checkable),
 		"changed":                 changedCount,
 		"warnings_omitted":        omitted,
 		"uninstalled_dependents":  uninstalled,
+		"preexisting_errors":      preexisting,
+		"errors_before":           errorsBefore,
 	}, nil
+}
+
+// checkContext bounds one diagnostics request of a check_errors batch.
+func (e *Engine) checkContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, max(e.Timeout, checkErrorsBudget))
 }
 
 // diagnosticsReady reports whether the last push for d describes its current
@@ -403,7 +532,7 @@ func (e *Engine) freshDiagnostics(ctx context.Context, s *session.Session, path,
 func (e *Engine) changedFiles(ctx context.Context) ([]string, error) {
 	seen := map[string]bool{}
 	var out []string
-	for _, args := range [][]string{{"diff", "--name-only", "HEAD"}, {"ls-files", "--others", "--exclude-standard"}} {
+	for _, args := range [][]string{{"diff", "--name-only", "--relative", "HEAD"}, {"ls-files", "--others", "--exclude-standard"}} {
 		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", e.WS.Root()}, args...)...)
 		b, err := cmd.Output()
 		if err != nil {

@@ -29,10 +29,15 @@ import (
 
 // Engine coordinates MCP tool requests with workspace, document, and LSP state.
 type Engine struct {
-	WS              *workspace.Workspace
-	runtime         config.Runtime
-	Sessions        *session.Manager
-	Docs            *document.Store
+	WS       *workspace.Workspace
+	runtime  config.Runtime
+	Sessions *session.Manager
+	Docs     *document.Store
+	// OverlayMu: check_errors write-locks it while the changed files
+	// temporarily show their committed content to the language servers;
+	// every other tool call holds the read lock.
+	OverlayMu       sync.RWMutex
+	baseline        baseline
 	Symbols         *symbol.Registry
 	Timeout         time.Duration
 	DiagnosticsWait time.Duration
