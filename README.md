@@ -39,7 +39,7 @@ Claude Code (`claude-sonnet-5-5`) on ordinary requests that name no tool, a fres
 | [Hono](https://github.com/honojs/hono) (TypeScript), 13 tasks | 26 | 539 s, $1.90, 24/26 | 622 s, $2.30, 22/26 | **476 s (−12%), $1.71 (−10%), 26/26** |
 | [FastAPI](https://github.com/fastapi/fastapi) (Python), 5 tasks | 10 | 104 s, $0.54, 10/10 | 113 s, $0.56, 10/10 | 115 s, $0.56, 10/10 |
 
-Hugo and Hono were measured with 0.14.0, FastAPI with 0.15.0. Time and cost are sums over all sessions; the last number is answers right on the first try. The agent called the built-in `LSP` tool in 5 of 58 sessions and codeveloce-mcp in 37 of 58. The FastAPI tasks turned out to be solvable with `grep` in 6–20 s, so they show no difference either way.
+Hugo and Hono were measured with 0.14.0, FastAPI with 0.15. Time and cost are sums over all sessions; the last number is answers right on the first try. The agent called the built-in `LSP` tool in 5 of 58 sessions and codeveloce-mcp in 37 of 58. The FastAPI tasks turned out to be solvable with `grep` in 6–20 s, so they show no difference either way.
 
 Largest gains per task (median, Claude Code alone → with codeveloce-mcp):
 

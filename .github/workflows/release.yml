@@ -63,13 +63,30 @@ jobs:
       - run: node npm/build.mjs --version "${GITHUB_REF_NAME#v}" --dist dist --out npm/out
       # Platform packages first: the launcher's optionalDependencies must
       # resolve when it is installed.
+      # A rerun skips packages already on npm (npm refuses to publish a version
+      # twice), and a publish is retried because the Sigstore transparency log
+      # behind provenance sometimes answers 500 (v0.15.0 stopped there).
       - run: |
+          publish() {
+            name=$(node -p "require('./$1/package.json').name")
+            version=$(node -p "require('./$1/package.json').version")
+            if npm view "$name@$version" version >/dev/null 2>&1; then
+              echo "$name@$version is already published"
+              return 0
+            fi
+            for attempt in 1 2 3 4 5; do
+              npm publish "$1" --access public && return 0
+              sleep $((attempt * 20))
+              if npm view "$name@$version" version >/dev/null 2>&1; then return 0; fi
+            done
+            return 1
+          }
           main=$(node -p "require('./npm/config.json').name")
           for dir in npm/out/*/; do
             [ "$(node -p "require('./$dir/package.json').name")" = "$main" ] && continue
-            npm publish "$dir" --access public
+            publish "$dir"
           done
-          npm publish "npm/out/$main" --access public
+          publish "npm/out/$main"
 
   # MCP Registry entry (server.json). The registry checks that the npm package
   # exists and carries the matching mcpName, so this runs after npm. GitHub OIDC

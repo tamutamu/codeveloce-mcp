@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.1] - 2026-12-11
+
+### Fixed
+
+- Release: the npm job of 0.15.0 stopped after two of seven packages when the Sigstore transparency log answered 500, and a rerun could not publish over them. The job now skips versions already on npm and retries a failed publish. 0.15.1 has the same code as 0.15.0, which is on GitHub Releases and the Go module proxy but not complete on npm.
+
 ## [0.15.0] - 2026-12-11
 
 ### Changed
@@ -393,7 +399,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   exposing symbol search, definitions, references, implementations, type
   definitions, declarations, call hierarchy, type hierarchy, and diagnostics.
 
-[Unreleased]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.15.1...HEAD
+[0.15.1]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.15.0...v0.15.1
 [0.15.0]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.13.1...v0.14.0
 [0.13.1]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.13.0...v0.13.1
