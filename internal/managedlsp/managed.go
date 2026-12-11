@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -178,9 +179,12 @@ func provision(ctx context.Context, spec Spec) error {
 		if !errors.Is(err, os.ErrExist) {
 			return err
 		}
-		// Crashed installers leave a lock. Remove only after a generous expiry.
-		if info, statErr := os.Stat(lock); statErr == nil && time.Since(info.ModTime()) > 15*time.Minute {
-			_ = os.Remove(lock)
+		// An installer that was killed (the agent session closed during the
+		// first download) leaves its lock. Waiting for a 15-minute expiry made
+		// every later request time out; the lock names its owner, and a dead
+		// owner or one older than any install can run releases it at once.
+		if lockIsStale(lock) {
+			_ = os.RemoveAll(lock)
 		}
 		select {
 		case <-ctx.Done():
@@ -188,16 +192,22 @@ func provision(ctx context.Context, spec Spec) error {
 		case <-time.After(250 * time.Millisecond):
 		}
 	}
-	defer os.Remove(lock)
+	defer os.RemoveAll(lock)
+	_ = os.WriteFile(filepath.Join(lock, "pid"), []byte(strconv.Itoa(os.Getpid())), 0600)
 	if _, ready, _ := cached(spec); ready {
 		return nil
+	}
+	// Stage directories of killed installers of this server are garbage now.
+	if old, _ := filepath.Glob(filepath.Join(filepath.Dir(dest), ".codeveloce-stage-*")); len(old) > 0 {
+		for _, dir := range old {
+			_ = os.RemoveAll(dir)
+		}
 	}
 	stage, err := os.MkdirTemp(filepath.Dir(dest), ".codeveloce-stage-*")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(stage)
-	installerTimeout := 3 * time.Minute
 	installCtx, cancel := context.WithTimeout(ctx, installerTimeout)
 	defer cancel()
 	var cmd *exec.Cmd
@@ -241,4 +251,26 @@ func provision(ctx context.Context, spec Spec) error {
 		return err
 	}
 	return nil
+}
+
+const installerTimeout = 3 * time.Minute
+
+// lockIsStale reports whether the installer holding lock is gone: its recorded
+// process no longer runs, or the lock is older than an install may take.
+func lockIsStale(lock string) bool {
+	info, err := os.Stat(lock)
+	if err != nil {
+		return false
+	}
+	age := time.Since(info.ModTime())
+	if age > installerTimeout+time.Minute {
+		return true
+	}
+	data, err := os.ReadFile(filepath.Join(lock, "pid"))
+	if err != nil {
+		// The owner writes its pid right after creating the lock.
+		return age > 5*time.Second
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	return err != nil || !processAlive(pid)
 }

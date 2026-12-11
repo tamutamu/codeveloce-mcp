@@ -1,0 +1,1 @@
+{"name":"gopls-lsp","version":"1.0.0","description":"Go language server (official plugin config)","lspServers":{"gopls":{"command":"gopls","extensionToLanguage":{".go":"go"}}}}

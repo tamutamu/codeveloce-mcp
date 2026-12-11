@@ -22,7 +22,7 @@ npx -y codeveloce-mcp setup claude --apply --auto-install-lsp   # or: setup code
 | Every implementer of an interface | `find_implementations` |
 | Which declaration does this call run? | `get_definition`, `follow_definition` (through wrappers and re-exports to the body) |
 | Members and signature of a type | `describe_symbol` |
-| Does my edit still compile? | `check_errors`: the changed files and every file of the packages that import them, all errors at once, in seconds |
+| Does my edit still compile? | `check_errors`: the changed files and every file that imports them (through re-exports too), all errors at once, in seconds; errors that were there before the edit are counted, not listed |
 | Rename everywhere, not the same-named ones | `rename_symbol` (also comments, test titles and Go files behind build tags) |
 | Add the missing imports | `resolve_imports` |
 | Outline, declarations by name, quick fixes | `file_outline`, `search_symbols`, `refactor` |
@@ -31,25 +31,28 @@ Every list is complete and sorted, or says `Incomplete:`; that wording stops age
 
 ## Measured effect
 
-Claude Code (`claude-sonnet-5-5`) with and without the MCP, on ordinary requests that name no tool, a fresh clone per session, arms alternated. Answers are graded against the compiler, edits by tests and `go vet`.
+Claude Code (`claude-sonnet-5-5`) on ordinary requests that name no tool, a fresh clone per session, arms alternated, graded against the compiler, tests and `go vet`. Three arms: Claude Code alone, Claude Code with its built-in `LSP` tool (the official `typescript-lsp` / `gopls-lsp` plugin's server config), and Claude Code with codeveloce-mcp (its shared daemon already running, as a second session in a repository finds it).
 
-| Repository | Sessions per arm | Time | Cost | Correct on first try |
+| Repository | Sessions per arm | Claude Code alone | + built-in LSP | + codeveloce-mcp |
 | --- | ---: | ---: | ---: | ---: |
-| [Hono](https://github.com/honojs/hono) (TypeScript), 13 tasks | 26 | 818 s → 520 s (**−36%**) | −9% | 24 → 26 of 26 |
-| [Hugo](https://github.com/gohugoio/hugo) (Go), 11 tasks | 22 | 1237 s → 896 s (**−28%**) | −40% | 20 → 22 of 22 |
-| Hugo, renames across 13 and 31 files, "keep it compiling" | 6 | 3412 s → 1133 s (**−67%**) | −19% | 3 → 6 of 6 |
+| [Hugo](https://github.com/gohugoio/hugo) (Go), 11 tasks | 22 | 1508 s, $2.04, 20/22 | 1441 s, $1.82, 21/22 | **1014 s (−33%), $1.37 (−33%), 22/22** |
+| [Hono](https://github.com/honojs/hono) (TypeScript), 13 tasks | 26 | 539 s, $1.90, 24/26 | 622 s, $2.30, 22/26 | **476 s (−12%), $1.71 (−10%), 26/26** |
+| [FastAPI](https://github.com/fastapi/fastapi) (Python), 5 tasks | 10 | 104 s, $0.54, 10/10 | 113 s, $0.56, 10/10 | 115 s, $0.56, 10/10 |
 
-Largest gains per task (median):
+Hugo and Hono were measured with 0.14.0, FastAPI with 0.15.0. Time and cost are sums over all sessions; the last number is answers right on the first try. The agent called the built-in `LSP` tool in 5 of 58 sessions and codeveloce-mcp in 37 of 58. The FastAPI tasks turned out to be solvable with `grep` in 6–20 s, so they show no difference either way.
 
-| Task | Without → with |
+Largest gains per task (median, Claude Code alone → with codeveloce-mcp):
+
+| Task | Time |
 | --- | ---: |
-| List the direct callers of a method (Hugo) | 57 s → 16 s, $0.38 → $0.07 |
-| List every type implementing an interface (Hugo) | 30 s → 10 s |
-| Rename a method used across 13 files, keep it compiling (Hugo) | 558 s → 105 s |
-| List every implementer of an interface (Hono) | 22.0 s → 9.1 s, $0.11 → $0.05 |
-| List every use, tests included (Hono) | 18.0 s → 10.6 s |
+| Which declaration does this call run? (Hugo) | 32.0 s → 7.0 s |
+| Every type implementing an interface (Hugo) | 35.5 s → 10.3 s |
+| Every use of a method, not the same-named ones (Hugo) | 28.8 s → 11.2 s |
+| Direct callers of a method (Hugo) | 47.7 s → 24.5 s, $0.21 → $0.07 |
+| Rename a method used across 13 files, keep it compiling (Hugo) | 558 s → 105 s (earlier run) |
+| Every implementer of an interface (Hono) | 18.2 s → 11.4 s, $0.11 → $0.05 |
 
-In the rename rows, three runs without the MCP hit the 600 s session limit while `go vet ./...` was still running; their time counts as 600 s. On Hono the agent did not call the MCP in 4 of the 13 tasks (symptom-only bug fixes, a contract change, a text search); two slow baseline runs there (190 s, 105 s) account for much of the −36%. Over the 9 tasks where it did call the MCP: 404 s → 353 s (−12%), −15% cost, first-try 16 → 18 of 18. A rename there got slower (21 s → 32 s) because `check_errors` listed 4 errors from Hono's benchmark folder, whose dependencies are not installed; 0.14 skips such packages and asks tsserver directly, and the rename is back to 22 s (baseline 21 s, 3 runs each). Per-task tables, traces and the bugs these runs exposed: [Claude Code report](docs/benchmarks/claude-hono-2026-12-04.md), [older Codex runs](docs/benchmarks/history.md).
+Two laps per task is a small sample, and single slow runs move the sums; the per-task tables, traces and the bugs these runs exposed are in the [Claude Code report](docs/benchmarks/claude-hono-2026-12-04.md) (Runs 11 and 12 here). To rerun: [docs/benchmarks/README.md](docs/benchmarks/README.md). Older Codex runs: [history](docs/benchmarks/history.md).
 
 `check_errors` alone, Hugo after renaming `Partition.GetOrCreate` with only the declaration changed (26 broken calls in 12 files):
 

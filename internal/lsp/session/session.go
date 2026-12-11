@@ -21,19 +21,22 @@ import (
 )
 
 type Session struct {
-	key, root   string
-	cfg         config.Server
-	mu          sync.RWMutex
-	ready       chan struct{}
-	starting    bool
-	cmd         *exec.Cmd
-	t           *transport.Transport
-	caps        protocol.Capabilities
-	crashed     error
-	diagnostics map[string]Published
-	lastPublish time.Time
-	capturing   bool
-	captured    []protocol.WorkspaceEdit
+	key, root string
+	cfg       config.Server
+	mu        sync.RWMutex
+	ready     chan struct{}
+	starting  bool
+	cmd       *exec.Cmd
+	t         *transport.Transport
+	caps      protocol.Capabilities
+	// pullRegistered: the server registered textDocument/diagnostic
+	// dynamically (Pyright); set by the request handler, cleared per launch.
+	pullRegistered bool
+	crashed        error
+	diagnostics    map[string]Published
+	lastPublish    time.Time
+	capturing      bool
+	captured       []protocol.WorkspaceEdit
 }
 
 // Published is the last publishDiagnostics for one document. Version is -1
@@ -97,6 +100,9 @@ func (s *Session) Ensure(ctx context.Context) error {
 	return err
 }
 func (s *Session) start(ctx context.Context) error {
+	s.mu.Lock()
+	s.pullRegistered = false
+	s.mu.Unlock()
 	cmd, transport, err := s.launch(ctx)
 	if err != nil {
 		return err
@@ -106,6 +112,22 @@ func (s *Session) start(ctx context.Context) error {
 	caps, err := s.initialize(ctx, cmd, transport)
 	if err != nil {
 		return err
+	}
+
+	if s.key == "python" && !caps.Diagnostics {
+		// Pyright registers pull diagnostics right after "initialized" and
+		// then never pushes. A check that started before the registration
+		// waited 20 s for a push; give the registration a moment to arrive.
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) && ctx.Err() == nil {
+			s.mu.RLock()
+			registered := s.pullRegistered
+			s.mu.RUnlock()
+			if registered {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
 	}
 
 	s.mu.Lock()
@@ -230,7 +252,7 @@ func (s *Session) initializationParams() map[string]any {
 		"clientInfo":       map[string]string{"name": "codeveloce-mcp"},
 		"rootUri":          fileURI(sessionRoot),
 		"workspaceFolders": []map[string]string{{"uri": fileURI(sessionRoot), "name": "workspace"}},
-		"capabilities":     clientCapabilities(),
+		"capabilities":     s.clientCapabilities(),
 		"general":          map[string]any{"positionEncodings": []string{"utf-8", "utf-16", "utf-32"}},
 	}
 	if len(s.cfg.InitializationOptions) > 0 {
@@ -264,7 +286,11 @@ func (s *Session) Notify(method string, params any) error {
 func (s *Session) Capabilities() protocol.Capabilities {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.caps
+	caps := s.caps
+	if s.pullRegistered && !caps.Diagnostics {
+		caps.Diagnostics, caps.DiagnosticsOpenOnly = true, true
+	}
+	return caps
 }
 func (s *Session) Diagnostics(uri string) []protocol.Diagnostic {
 	s.mu.RLock()
@@ -347,8 +373,28 @@ func (s *Session) serverRequest(_ context.Context, m transport.Message) (any, *t
 		}
 		s.captured = append(s.captured, p.Edit)
 		return map[string]any{"applied": true}, nil
-	case "client/registerCapability", "client/unregisterCapability", "window/workDoneProgress/create":
+	case "client/registerCapability":
+		var p struct {
+			Registrations []struct {
+				Method string `json:"method"`
+			} `json:"registrations"`
+		}
+		if json.Unmarshal(m.Params, &p) == nil {
+			for _, r := range p.Registrations {
+				if r.Method == "textDocument/diagnostic" {
+					s.mu.Lock()
+					s.pullRegistered = true
+					s.mu.Unlock()
+				}
+			}
+		}
 		return map[string]any{}, nil
+	case "client/unregisterCapability", "window/workDoneProgress/create":
+		return map[string]any{}, nil
+	case "workspace/diagnostic/refresh", "workspace/semanticTokens/refresh", "workspace/inlayHint/refresh", "workspace/codeLens/refresh":
+		// Nothing is cached here to refresh. Pyright exits when its
+		// diagnostic refresh request is answered with an error.
+		return nil, nil
 	default:
 		return nil, &transport.ResponseError{Code: -32601, Message: "method not supported"}
 	}
@@ -374,6 +420,18 @@ func (s *Session) notification(m transport.Message) {
 	}
 }
 func fileURI(path string) string { return "file://" + path }
+
+// clientCapabilities adds what one server needs on top of the common set.
+// Pyright offers pull diagnostics only through dynamic registration; with it
+// check_errors asks for each file's diagnostics instead of waiting for pushes
+// to settle (and stops at 300 files instead of 50).
+func (s *Session) clientCapabilities() map[string]any {
+	caps := clientCapabilities()
+	if s.key == "python" {
+		caps["textDocument"].(map[string]any)["diagnostic"] = map[string]any{"dynamicRegistration": true}
+	}
+	return caps
+}
 func clientCapabilities() map[string]any {
 	return map[string]any{
 		"workspace": map[string]any{

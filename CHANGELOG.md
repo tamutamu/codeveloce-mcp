@@ -8,6 +8,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-11
+
+### Changed
+
+- README: measured against Claude Code alone and Claude Code with its built-in `LSP` tool on Hugo, Hono and FastAPI (Hugo −33% time and cost, Hono −12% time and −10% cost, FastAPI no difference; the built-in tool was called in 5 of 58 sessions).
+
+- **`check_errors` lists only the errors the change caused.** Importing files often carry errors of their own (Hono's benchmarks, FastAPI's examples: 107 errors and 21 000 characters after a one-line edit). When an importing file has errors, the servers are asked once more with the changed files showing their committed content (`git show HEAD:…`, in memory only); an error reported both times is counted as `preexisting_errors` and not listed. Other tool calls wait while the committed content is shown. Skipped for more than 40 changed files or 200 importing files with errors.
+- The comparison with the committed tree is kept per `HEAD` commit, so a second check after another edit asks the servers once, not twice. For changed files that have errors, the result says how many errors each already had before the change (`errors_before`); their lines and names differ from the committed ones, so they stay listed.
+- **`check_errors` follows re-exports.** A file that re-exports from a changed file (`export … from './x'`, a Python package `__init__.py`) passes the change on, so its importers are checked too, up to four hops; direct importers are checked first when the list exceeds a limit. Before, only direct importers were checked.
+- **`check_errors` pulls diagnostics from Pyright.** Pyright registers pull diagnostics dynamically; the session now accepts that, and `check_errors` asks for each open file's diagnostics instead of waiting for pushes to settle. FastAPI, 4 files: 1.45 s → 0.2 s warm; the limit is 300 files instead of 50.
+- `get_incoming_calls` names a Python method caller `Class.method` (Pyright gives the bare name: FastAPI's four `__call__` callers read as one caller four times) and no longer counts each Pyright call site twice ("+1 more call in this caller" for a single call).
+- A panic inside a tool fails that call with `INTERNAL_ERROR` instead of ending the shared daemon and disconnecting every session of the workspace.
+- Benchmark harness: FastAPI tasks for Python (`fastapi_tasks.py`, answer keys from `ast`), and `docs/benchmarks/README.md` describes how to reproduce the runs.
+- `check_errors` reports how many importing files it checked, not how many it found, when a limit cut the list.
+- Python files are detected without a `pyproject.toml`, `requirements.txt`, `Pipfile` or `setup.py`: a `.py` file outside any Python project root makes its nearest project root (or the workspace root) a Python root. `setup.cfg`, `uv.lock` and `poetry.lock` also mark a Python project.
+- A pinned language server already installed in the cache is used when `PATH` has none, without `--auto-install-lsp` (the flag still gates downloads). `codeveloce-mcp call` after `setup --auto-install-lsp` answered "language server executable not found".
+- `codeveloce-mcp call` accepts comma-separated values for list parameters (`paths=a.ts,b.ts`), and `call --auto-install-lsp` no longer reuses a daemon that was started without the flag.
+- The shared daemon falls back to `/tmp/codeveloce-mcp-<uid>` when `XDG_RUNTIME_DIR` or `TMPDIR` is too long for a Unix socket path, instead of running every session unshared and failing `call`.
+- Benchmark harness: an `lsp` arm runs Claude Code's built-in LSP tool with the official plugin's server configuration, and a stopped run resumes.
+
+### Fixed
+
+- **`check_errors` missed Python importers that use relative imports.** `from .module import name`, `from . import module`, `from package import module` and src-layout imports (`pkg.mod` for `src/pkg/mod.py`) were not matched, so renaming a function FastAPI's `__init__.py` re-exports reported "No errors".
+- `check_errors` without paths listed changed files relative to the git root, so a workspace in a subdirectory of the repository checked nothing (`git diff --relative` now).
+- `check_errors` on many Python or TypeScript files reported `REQUEST_TIMEOUT` for files that were only waiting their turn: the 15 s request timeout started when the request was queued. A batch now has two minutes.
+- Pyright exited when its `workspace/diagnostic/refresh` request was answered with "method not supported"; refresh requests are acknowledged.
+- **A language server install that was interrupted blocked every later request for up to 15 minutes.** Closing the agent during the first `--auto-install-lsp` download left the install lock behind and later calls timed out waiting for it. The lock now records its owner; a lock whose owner is gone is released at once, and leftover staging directories are removed.
+- `check_errors` failed entirely when one of the languages among the files had no language server installed. Those files are now reported as not checked and the other languages are checked.
+- `check_errors` with a path that does not exist answered "No source files to check"; it now names the missing path.
+
 ## [0.14.0] - 2026-12-10
 
 ### Changed
@@ -363,7 +393,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   exposing symbol search, definitions, references, implementations, type
   definitions, declarations, call hierarchy, type hierarchy, and diagnostics.
 
-[Unreleased]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.13.1...v0.14.0
 [0.13.1]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.12.2...v0.13.0

@@ -20,8 +20,10 @@ var tsImportSpecifier = regexp.MustCompile(`(?:\bfrom\s*|\bimport\s*\(\s*|\brequ
 // goImportPath matches a quoted import path inside a Go import block or line.
 var goImportPath = regexp.MustCompile(`"([^"\n]+)"`)
 
-// pyImport matches `from a.b import …` and `import a.b`.
-var pyImport = regexp.MustCompile(`(?m)^\s*(?:from\s+([\w.]+)\s+import|import\s+([\w.]+))`)
+// pyImport matches `from a.b import x, y` (also relative: `from . import x`,
+// `from ..a import (x,\n y)`) with the module in group 1 and the names in
+// group 2, and `import a.b, c as d` with the modules in group 3.
+var pyImport = regexp.MustCompile(`(?m)^[ \t]*(?:from[ \t]+(\.*[\w.]*)[ \t]+import[ \t]+(\([^)]*\)|[^\n]+)|import[ \t]+([^\n]+))`)
 
 // dependentFiles lists the project files that import one of changed, so that
 // check_errors also reports the errors an edit causes in its importers: a
@@ -79,6 +81,33 @@ func (e *Engine) dependentFiles(changed []string) []string {
 	goFiles := map[string][]string{}
 	goHitDirs := map[string]bool{}
 	scanned := 0
+	// Files that pass on what they import (a TypeScript `export … from`, a
+	// Python package __init__) carry a change to their own importers: Hono's
+	// index.ts and FastAPI's __init__.py re-export most of the API, and the
+	// files importing those were never checked. Their importers are found in
+	// further rounds over the file lists of the first walk.
+	var tsFiles, pyFiles []string
+	nextTS, nextPy := map[string]bool{}, map[string]bool{}
+	hitSet := map[string]bool{}
+	record := func(rel, key string, reexports bool) {
+		hitSet[rel] = true
+		out = append(out, rel)
+		if !reexports {
+			return
+		}
+		switch key {
+		case "typescript-javascript":
+			base := strings.TrimSuffix(rel, path.Ext(rel))
+			nextTS[base] = true
+			if dir := path.Dir(base); path.Base(base) == "index" && !tsFileExists(root, dir) {
+				nextTS[dir] = true
+			}
+		case "python":
+			if path.Base(rel) == "__init__.py" && path.Dir(rel) != "." {
+				nextPy[strings.ReplaceAll(path.Dir(rel), "/", ".")] = true
+			}
+		}
+	}
 	_ = filepath.WalkDir(root, func(full string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
@@ -107,11 +136,13 @@ func (e *Engine) dependentFiles(changed []string) []string {
 		if scanned++; scanned > projectWarmMaxFiles {
 			return filepath.SkipAll
 		}
-		var hit bool
 		switch p.SessionKey {
 		case "typescript-javascript":
+			tsFiles = append(tsFiles, rel)
 			if len(tsTargets) > 0 {
-				hit = importsTSTarget(full, rel, tsTargets)
+				if hit, reexports := importsTSTarget(full, rel, tsTargets); hit {
+					record(rel, p.SessionKey, reexports)
+				}
 			}
 		case "go":
 			// Go type-checks a package as a whole: a file that calls a
@@ -124,26 +155,56 @@ func (e *Engine) dependentFiles(changed []string) []string {
 				goHitDirs[dir] = true
 			}
 		case "python":
-			if len(pyModules) > 0 {
-				hit = importsPyModule(full, pyModules)
+			pyFiles = append(pyFiles, rel)
+			if len(pyModules) > 0 && importsPyModule(full, rel, pyModules) {
+				record(rel, p.SessionKey, true)
 			}
-		}
-		if hit {
-			out = append(out, rel)
 		}
 		return nil
 	})
-	for dir := range goHitDirs {
-		out = append(out, goFiles[dir]...)
-	}
+	// Direct importers first, then each re-export hop: when the list is
+	// longer than a limit, the files nearest to the change are the ones checked.
 	sort.Strings(out)
-	return out
+	for round := 0; round < dependentRounds && len(nextTS)+len(nextPy) > 0; round++ {
+		start := len(out)
+		ts, py := nextTS, nextPy
+		nextTS, nextPy = map[string]bool{}, map[string]bool{}
+		if len(ts) > 0 {
+			for _, rel := range tsFiles {
+				if hitSet[rel] {
+					continue
+				}
+				if hit, reexports := importsTSTarget(filepath.Join(root, filepath.FromSlash(rel)), rel, ts); hit {
+					record(rel, "typescript-javascript", reexports)
+				}
+			}
+		}
+		if len(py) > 0 {
+			for _, rel := range pyFiles {
+				if !hitSet[rel] && importsPyModule(filepath.Join(root, filepath.FromSlash(rel)), rel, py) {
+					record(rel, "python", true)
+				}
+			}
+		}
+		sort.Strings(out[start:])
+	}
+	var goOut []string
+	for dir := range goHitDirs {
+		goOut = append(goOut, goFiles[dir]...)
+	}
+	sort.Strings(goOut)
+	return append(out, goOut...)
 }
 
-func importsTSTarget(full, rel string, targets map[string]bool) bool {
+// dependentRounds bounds how many re-export hops are followed.
+const dependentRounds = 4
+
+// importsTSTarget reports whether the file imports one of targets, and whether
+// it also re-exports from one (`export * from './x'`, `export { a } from`).
+func importsTSTarget(full, rel string, targets map[string]bool) (hit, reexports bool) {
 	content, err := os.ReadFile(full)
 	if err != nil || !bytes.Contains(content, []byte("./")) && !bytes.Contains(content, []byte("../")) {
-		return false
+		return false, false
 	}
 	dir := path.Dir(rel)
 	for _, line := range bytes.Split(content, []byte("\n")) {
@@ -157,11 +218,14 @@ func importsTSTarget(full, rel string, targets map[string]bool) bool {
 			}
 			resolved := path.Clean(path.Join(dir, spec))
 			if targets[resolved] || targets[strings.TrimSuffix(resolved, path.Ext(resolved))] {
-				return true
+				hit = true
+				if bytes.HasPrefix(bytes.TrimSpace(line), []byte("export")) {
+					return true, true
+				}
 			}
 		}
 	}
-	return false
+	return hit, false
 }
 
 func importsGoPackage(full string, packages map[string]bool) bool {
@@ -181,17 +245,85 @@ func importsGoPackage(full string, packages map[string]bool) bool {
 	return false
 }
 
-func importsPyModule(full string, modules map[string]bool) bool {
+// importsPyModule reports whether the Python file rel imports one of the
+// changed modules (dotted paths from the workspace root). Relative imports
+// are resolved against the file's package; `from pkg import mod` names the
+// module pkg.mod; and a changed src/pkg/mod.py is matched by `pkg.mod`,
+// because the import root is often a subdirectory. A relative-only matcher
+// reported "No errors" for FastAPI after a function its __init__ re-exports
+// was renamed.
+func importsPyModule(full, rel string, modules map[string]bool) bool {
 	content, err := os.ReadFile(full)
-	if err != nil {
+	if err != nil || !bytes.Contains(content, []byte("import")) {
 		return false
 	}
+	pkg := strings.Split(path.Dir(rel), "/")
+	if path.Dir(rel) == "." {
+		pkg = nil
+	}
 	for _, m := range pyImport.FindAllSubmatch(content, -1) {
-		mod := string(m[1])
-		if mod == "" {
-			mod = string(m[2])
+		if len(m[3]) > 0 {
+			for _, name := range pyNames(m[3]) {
+				if pyModuleChanged(name, modules) {
+					return true
+				}
+			}
+			continue
 		}
-		if modules[mod] {
+		from := string(m[1])
+		dots := len(from) - len(strings.TrimLeft(from, "."))
+		base := strings.TrimLeft(from, ".")
+		if dots > 0 {
+			if dots-1 > len(pkg) {
+				continue
+			}
+			parts := append([]string{}, pkg[:len(pkg)-(dots-1)]...)
+			if base != "" {
+				parts = append(parts, base)
+			}
+			base = strings.Join(parts, ".")
+		}
+		if base != "" && pyModuleChanged(base, modules) {
+			return true
+		}
+		for _, name := range pyNames(m[2]) {
+			candidate := name
+			if base != "" {
+				candidate = base + "." + name
+			}
+			if pyModuleChanged(candidate, modules) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// pyNames splits the name list of an import statement, dropping parentheses,
+// comments and `as` aliases.
+func pyNames(list []byte) []string {
+	var out []string
+	for _, line := range strings.Split(string(list), "\n") {
+		if i := strings.Index(line, "#"); i >= 0 {
+			line = line[:i]
+		}
+		for _, item := range strings.Split(strings.Trim(strings.TrimSpace(line), "()\\"), ",") {
+			if fields := strings.Fields(strings.Trim(item, "() ")); len(fields) > 0 && fields[0] != "*" {
+				out = append(out, fields[0])
+			}
+		}
+	}
+	return out
+}
+
+// pyModuleChanged matches an imported dotted name against the changed modules,
+// also as the tail of one (src/pkg/mod.py imported as pkg.mod).
+func pyModuleChanged(name string, modules map[string]bool) bool {
+	if modules[name] {
+		return true
+	}
+	for module := range modules {
+		if strings.HasSuffix(module, "."+name) {
 			return true
 		}
 	}

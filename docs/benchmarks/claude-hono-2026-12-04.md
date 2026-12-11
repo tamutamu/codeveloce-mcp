@@ -152,3 +152,53 @@ The rename slowed because `check_errors`, now called after it, listed four error
 | contract | 28 s, $0.085 | 32 s, $0.098 | (MCP not called) |
 
 `check_errors` after the rename answered in under a second with no errors (it listed the four `benchmarks/query-param` errors before); the remaining time is the agent's test runs, as in the baseline. In one `contract` run the agent's `sed` broke a `for` header in `linear-router/router.ts`; `check_errors` reported the 14 syntax errors and the agent fixed them before running tests (50 s). All 12 sessions passed on the first attempt. Raw data: `~/.local/share/codeveloce-ab/claude-hono-v7`.
+
+## Run 11: three arms, with Claude Code's built-in LSP tool (0.14.0, 2 laps, 2026-12-11)
+
+Arms: `baseline` (Claude Code alone), `lsp` (Claude Code's `LSP` tool with the official `typescript-lsp` / `gopls-lsp` plugin's server config, via `--plugin-dir`), `mcp-warm` (codeveloce-mcp 0.14.0, shared daemon started for the clone). Same tasks and graders as Runs 7 and 9; arms alternate order per lap. Setup and commands: [README](README.md).
+
+| Corpus | Arm | Time (sum) | Cost (sum) | First try | Sessions that called the tool |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Hono, 13 tasks × 2 | baseline | 539 s | $1.90 | 24/26 | – |
+| | lsp | 622 s (+15%) | $2.30 (+21%) | 22/26 (one failed after 3 attempts) | 3/26 |
+| | codeveloce-mcp | **476 s (−12%)** | **$1.71 (−10%)** | **26/26** | 19/26 |
+| Hugo, 11 tasks × 2 | baseline | 1508 s | $2.04 | 20/22 | – |
+| | lsp | 1441 s (−4%) | $1.82 (−11%) | 21/22 | 2/22 |
+| | codeveloce-mcp | **1014 s (−33%)** | **$1.37 (−33%)** | **22/22** | 14/22 |
+
+Per task (median of 2, seconds):
+
+| Task | baseline | lsp | codeveloce-mcp |
+| --- | ---: | ---: | ---: |
+| Hono callers | 18.1 | 13.3 | 10.8 |
+| Hono declaration | 14.7 | 13.1 | 8.0 |
+| Hono describe a type | 13.0 | 30.3 | 9.1 |
+| Hono implementers | 18.2 | 35.6 | 11.4 |
+| Hono outline | 12.9 | 13.5 | 8.5 |
+| Hugo callers | 47.7 | 47.5 | 24.5 |
+| Hugo declaration | 32.0 | 18.4 | 7.0 |
+| Hugo implementers | 35.5 | 28.2 | 10.3 |
+| Hugo references | 28.8 | 27.4 | 11.2 |
+| Hugo rename a method across 13 files | 442.6 | 437.5 | 284.7 |
+
+- The agent called the built-in `LSP` tool in 5 of 48 sessions. In the rest the `lsp` arm worked like the baseline; its differences are run-to-run variation plus the slower sessions where it answered wrongly (Hono `impl` and `describe` each needed retries in both laps).
+- Where the agent did call `LSP`, it got the bare server answer: on Hono `findReferences` before the project was loaded returned only the declaration.
+- Hugo's method rename still takes 285 s with the MCP because the prompt requires `go vet -printf=false ./...` and the agent runs it after `check_errors` (Run 8 measures the same rename without that line: 105 s).
+
+Raw data: `~/.local/share/codeveloce-ab/claude-hono-v8`, `~/.local/share/codeveloce-ab/claude-hugo-v8`.
+
+## Run 12: FastAPI (Python), three arms (build after 0.14.0, 2 laps, 2026-12-11)
+
+Five tasks in `fastapi_tasks.py` on FastAPI `db70c3c`: references to the class `SecurityBase` of `fastapi/security/base.py` (an unrelated class of the same name is in `fastapi/openapi/models.py`), callers of `HTTPBase.make_not_authenticated_error` (three other classes declare one), the declaration an `isinstance(…, SecurityBase)` refers to, renaming that class, and updating the calls of `create_model_field` after a parameter rename. Answer keys from `ast` (`fastapi_tasks.py --verify`).
+
+| Arm | Time (sum) | Cost (sum) | First try | Sessions that called the tool |
+| --- | ---: | ---: | ---: | ---: |
+| baseline | 104 s | $0.54 | 10/10 | – |
+| lsp | 113 s | $0.56 | 10/10 | 0/10 |
+| codeveloce-mcp | 115 s | $0.56 | 10/10 | 4/10 |
+
+No difference. Every task took 6–20 s and every arm answered right the first time: in these files a `grep -w` plus reading the hit lines is enough, and the agent used the MCP only for references (8.0 s against 9.7 s) and the rename (20.3 s against 13.7 s; it ran the tests and a confirming `grep` after `rename_symbol`, as the baseline did after `sed`). These tasks do not separate the arms; a Python corpus where text search misleads is still needed.
+
+The first run of the `create_model_field` task failed in all three arms because the planted change left one `type_` in `fastapi/utils.py`; the task was fixed and that task rerun.
+
+Raw data: `~/.local/share/codeveloce-ab/claude-fastapi-v1`.

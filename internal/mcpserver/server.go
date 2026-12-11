@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"runtime/debug"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -153,7 +155,15 @@ func definitions() []definition {
 	calls := engineCalls()
 	wrap := func(name, description string, schema map[string]any, required ...string) definition {
 		base := definition{name: name, call: calls[name]}
-		return definition{name: name, description: description, schema: leanSchema(schema, required...), call: func(c context.Context, e *tools.Engine, in map[string]any) (map[string]any, error) {
+		return definition{name: name, description: description, schema: leanSchema(schema, required...), call: func(c context.Context, e *tools.Engine, in map[string]any) (out map[string]any, err error) {
+			// One daemon serves every session of a workspace: a panic in a
+			// tool must fail that call, not disconnect all of them.
+			defer func() {
+				if r := recover(); r != nil {
+					slog.Error("tool panicked", "tool", name, "panic", r, "stack", string(debug.Stack()))
+					out, err = nil, core.NewError(core.InternalError, fmt.Sprintf("%s failed unexpectedly (%v); the server keeps running", name, r))
+				}
+			}()
 			if err := requireArguments(name, required, in); err != nil {
 				return nil, err
 			}
@@ -166,10 +176,12 @@ func definitions() []definition {
 			if name != "rename_symbol" && name != "refactor" {
 				c, finish = tools.WithWarmReport(c)
 			}
-			var (
-				out map[string]any
-				err error
-			)
+			// check_errors briefly shows the servers the committed content
+			// of the changed files; no other tool may read through that.
+			if name != "check_errors" && e != nil {
+				e.OverlayMu.RLock()
+				defer e.OverlayMu.RUnlock()
+			}
 			if name == "find_references" {
 				out, err = referenceLines(c, e, base, in)
 			} else {

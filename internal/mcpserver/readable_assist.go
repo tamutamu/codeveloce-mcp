@@ -62,7 +62,13 @@ func renderCheckErrors(data map[string]any) string {
 	fmt.Fprintf(&b, "## check_errors — %d error(s), %d warning(s) in %d file(s)\n", errors, warnings, len(files))
 	metaWarnings(data, &b)
 	if len(files) == 0 {
-		b.WriteString("No source files to check. Pass paths, or edit files first.\n")
+		if skipped, _ := data["skipped"].([]any); len(skipped) > 0 {
+			fmt.Fprintf(&b, "Nothing checked: %d file(s) are not source files of a configured language.\n", len(skipped))
+		} else if !metaIndicatesComplete(data) {
+			b.WriteString("Nothing checked.\n")
+		} else {
+			b.WriteString("No source files to check. Pass paths, or edit files first.\n")
+		}
 		return b.String()
 	}
 	for _, d := range diags {
@@ -112,6 +118,19 @@ func renderCheckErrors(data map[string]any) string {
 		}
 		sort.Strings(list)
 		fmt.Fprintf(&b, "%d importing file(s) in packages without installed dependencies (%s) were not checked; their errors would not come from this change.\n", total, strings.Join(list, ", "))
+	}
+	if prior, _ := data["errors_before"].(map[string]any); len(prior) > 0 {
+		// A changed file's line numbers and names differ from the committed
+		// ones, so its old errors cannot be told from new ones one by one.
+		var list []string
+		for file, n := range prior {
+			list = append(list, fmt.Sprintf("%s (%d)", file, num(n)))
+		}
+		sort.Strings(list)
+		fmt.Fprintf(&b, "Errors these changed files already had before the change: %s. That many of the errors listed for them may be old ones; compare before fixing.\n", strings.Join(list, ", "))
+	}
+	if n := num(data["preexisting_errors"]); n > 0 {
+		fmt.Fprintf(&b, "%d error(s) in importing files were already there before this change and are not listed.\n", n)
 	}
 	if n := num(data["warnings_omitted"]); n > 0 {
 		fmt.Fprintf(&b, "%d warning(s) in importing files you did not edit are not listed.\n", n)

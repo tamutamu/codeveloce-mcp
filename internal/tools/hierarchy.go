@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -76,7 +77,11 @@ func (e *Engine) callItemIn(c *fileCache, p language.Profile, s *session.Session
 		if err != nil {
 			continue
 		}
-		callSites = append(callSites, converted)
+		// Pyright reports every call site twice; the readable result then
+		// said "+1 more call in this caller" for a single call.
+		if !slices.Contains(callSites, converted) {
+			callSites = append(callSites, converted)
+		}
 	}
 	name, kind := x.Name, normalize.Kind(x.Kind)
 	if p.SessionKey == "typescript-javascript" {
@@ -86,6 +91,13 @@ func (e *Engine) callItemIn(c *fileCache, p language.Profile, s *session.Session
 				if method {
 					kind = "method"
 				}
+			}
+		}
+	}
+	if p.SessionKey == "python" {
+		if text, err := c.read(e.WS, path); err == nil {
+			if qualified := pyQualifiedName(text, sr.Start.Line, x.Name); qualified != "" {
+				name, kind = qualified, "method"
 			}
 		}
 	}
@@ -232,6 +244,36 @@ func tsQualifiedName(text []byte, line int, name string) (string, bool) {
 	}
 	return "", false
 }
+
+// pyQualifiedName returns Class.method for a def directly inside a class
+// body (line is one-based). Pyright names a method by its bare name, and four
+// security classes of FastAPI each have a __call__: the list read as the same
+// caller four times.
+func pyQualifiedName(text []byte, line int, name string) string {
+	lines := bytes.Split(text, []byte("\n"))
+	if line < 1 || line > len(lines) {
+		return ""
+	}
+	indent := func(row []byte) int { return len(row) - len(bytes.TrimLeft(row, " \t")) }
+	own := indent(lines[line-1])
+	if own == 0 {
+		return ""
+	}
+	for i := line - 2; i >= 0; i-- {
+		row := lines[i]
+		trimmed := bytes.TrimSpace(row)
+		if len(trimmed) == 0 || trimmed[0] == '#' || trimmed[0] == '@' || trimmed[0] == ')' || indent(row) >= own {
+			continue
+		}
+		if m := pyClassLine.FindSubmatch(trimmed); m != nil {
+			return string(m[1]) + "." + name
+		}
+		return ""
+	}
+	return ""
+}
+
+var pyClassLine = regexp.MustCompile(`^class\s+(\w+)`)
 
 func goQualifiedName(text []byte, line int, name string) (string, bool) {
 	lines := bytes.Split(text, []byte("\n"))

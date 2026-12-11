@@ -48,6 +48,8 @@ if CORPUS == "typeorm":
     import typeorm_tasks as m  # noqa: E402
 elif CORPUS == "hono":
     import hono_tasks as m  # noqa: E402
+elif CORPUS == "fastapi":
+    import fastapi_tasks as m  # noqa: E402
 else:
     m = hugo
 
@@ -363,7 +365,7 @@ def make_workspace(name: str, arm: str = "baseline") -> tuple[Path, str]:
     while dest.exists():
         suffix += 1
         dest = OUT / "work" / f"{name}-{suffix}"
-    if CORPUS in ("typeorm", "hono"):
+    if CORPUS in ("typeorm", "hono", "fastapi"):
         m.make_workspace(dest)
     else:
         head = m.run(["git", "rev-parse", "HEAD"], m.HUGO).stdout.strip()

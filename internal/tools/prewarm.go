@@ -70,6 +70,10 @@ func (e *Engine) prewarmServer(ctx context.Context, p language.Profile, s *sessi
 	if err != nil {
 		return
 	}
+	// Syncing a file check_errors is showing with its committed content
+	// would replace that content in the middle of the comparison.
+	e.OverlayMu.RLock()
+	defer e.OverlayMu.RUnlock()
 	d, err := e.Docs.Sync(ctx, s, path, fileProfile.LanguageID)
 	if err != nil {
 		return

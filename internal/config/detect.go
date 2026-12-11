@@ -44,7 +44,7 @@ func DetectWorkspace(root string) map[string][]string {
 			return nil
 		}
 		switch d.Name() {
-		case "pyproject.toml", "requirements.txt", "Pipfile", "setup.py":
+		case "pyproject.toml", "requirements.txt", "Pipfile", "setup.py", "setup.cfg", "uv.lock", "poetry.lock":
 			add(dir, "python")
 		case "package.json", "tsconfig.json", "jsconfig.json":
 			add(dir, "typescript-javascript")
@@ -56,12 +56,32 @@ func DetectWorkspace(root string) map[string][]string {
 			assets["html\x00"+dir] = true
 		case ".css":
 			assets["css\x00"+dir] = true
+		case ".py":
+			// Scripts and small tools often have no pyproject.toml or
+			// requirements.txt; without this their files were not checked
+			// and the tools answered "not a configured language".
+			assets["python\x00"+dir] = true
 		}
 		return nil
 	})
+	// Shallow directories first, so a .py file at the root claims the root
+	// before one in a nested package is placed (map order made this vary).
+	keys := make([]string, 0, len(assets))
 	for key := range assets {
+		keys = append(keys, key)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if len(keys[i]) != len(keys[j]) {
+			return len(keys[i]) < len(keys[j])
+		}
+		return keys[i] < keys[j]
+	})
+	for _, key := range keys {
 		pair := strings.SplitN(key, "\x00", 2)
 		profile, dir := pair[0], pair[1]
+		if profile == "python" && coveredBy(projects, dir, "python") {
+			continue
+		}
 		nearest := "."
 		for candidate := range projects {
 			if candidate == "." || dir == candidate || strings.HasPrefix(dir, candidate+string(filepath.Separator)) {
@@ -80,4 +100,17 @@ func DetectWorkspace(root string) map[string][]string {
 		sort.Strings(result[dir])
 	}
 	return result
+}
+
+// coveredBy reports whether dir is inside a project root that already has profile.
+func coveredBy(projects map[string]map[string]bool, dir, profile string) bool {
+	for candidate, profiles := range projects {
+		if !profiles[profile] {
+			continue
+		}
+		if candidate == "." || dir == candidate || strings.HasPrefix(dir, candidate+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
 }

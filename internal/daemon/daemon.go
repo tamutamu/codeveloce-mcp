@@ -45,6 +45,8 @@ type Info struct {
 	Started   time.Time `json:"started"`
 	Socket    string    `json:"socket"`
 	Log       string    `json:"log"`
+	// AutoInstall: the daemon may download pinned language servers.
+	AutoInstall bool `json:"auto_install_lsp"`
 }
 
 // WriteInfo records the running daemon; RemoveInfo deletes the record.
@@ -139,7 +141,13 @@ func runtimeDir() (string, error) {
 	}
 	// Unix socket paths are limited to ~104 bytes; a key is 20 characters.
 	if len(dir) > 80 {
-		return "", fmt.Errorf("runtime directory path too long for a unix socket: %s", dir)
+		// A long XDG_RUNTIME_DIR or TMPDIR made `call` fail and every
+		// session run unshared; /tmp is short on every Unix.
+		short := fmt.Sprintf("/tmp/codeveloce-mcp-%d", os.Getuid())
+		if os.Getenv("CODEVELOCE_RUNTIME_DIR") != "" || len(short) > 80 {
+			return "", fmt.Errorf("runtime directory path too long for a unix socket: %s", dir)
+		}
+		dir = short
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err

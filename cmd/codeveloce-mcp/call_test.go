@@ -22,11 +22,11 @@ func callTestTool() *mcp.Tool {
 }
 
 func TestParseCallArgsCoercesBySchema(t *testing.T) {
-	got, err := parseCallArgs(callTestTool(), []string{"path=a=b.ts", "line=12", "apply=true", "names=A", "names=B"})
+	got, err := parseCallArgs(callTestTool(), []string{"path=a=b.ts", "line=12", "apply=true", "names=A", "names=B, C"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]any{"path": "a=b.ts", "line": 12, "apply": true, "names": []any{"A", "B"}}
+	want := map[string]any{"path": "a=b.ts", "line": 12, "apply": true, "names": []any{"A", "B", "C"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %#v want %#v", got, want)
 	}

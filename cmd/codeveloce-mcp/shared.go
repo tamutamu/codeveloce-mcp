@@ -75,7 +75,7 @@ func runDaemon(ctx context.Context, ws *workspace.Workspace, o serverOptions, ve
 		engine.Prewarm(ctx)
 	}
 	server := mcpserver.NewWithOptions(engine, ver, o.resultFormat)
-	if err := daemon.WriteInfo(paths, daemon.Info{PID: os.Getpid(), Workspace: ws.Root(), Version: ver, Format: o.resultFormat, Binary: daemon.BinaryIdentity(), Started: time.Now(), Socket: paths.Socket, Log: paths.Log}); err != nil {
+	if err := daemon.WriteInfo(paths, daemon.Info{PID: os.Getpid(), Workspace: ws.Root(), Version: ver, Format: o.resultFormat, Binary: daemon.BinaryIdentity(), Started: time.Now(), Socket: paths.Socket, Log: paths.Log, AutoInstall: o.autoInstallLSP}); err != nil {
 		slog.Warn("write daemon info", "error", err)
 	}
 	defer daemon.RemoveInfo(paths)
