@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Flush pending Go file changes before checking diagnostics with gopls 0.25 so new implementations and repaired callers are visible immediately.
+
 - `rename_symbol` no longer rewrites comments and strings for a plain lower-case name. Renaming FastAPI's `Dependant.path` to `route_path` rewrote 228 lines of `routing.py`, the key `endpoint_ctx["path"]` among them, and failed its tests. Mentions are rewritten only for identifier-shaped names (`mergePath`, `SecurityBase`, `create_model_field`), and `not_renamed` is not listed for plain words (2855 unrelated `path` lines).
 - Benchmark harness: FastAPI tasks on fields of `Dependant` whose names are common attribute names (`fastapi-field-name`, `fastapi-field-deps`, `fastapi-field-rename`). With Claude Code, 4 laps: −20% time, −52% cost, first try 12/12 against 9/12 alone (README, Run 13).
 

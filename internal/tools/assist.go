@@ -245,7 +245,13 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 	// tools, so the files read from disk are announced as changed, in one
 	// notification per server: one new snapshot instead of one per file.
 	changes := map[*session.Session][]map[string]any{}
+	anchors := map[*session.Session]synced{}
 	for _, j := range ready {
+		if j.key == "go" {
+			if _, ok := anchors[j.s]; !ok || e.Docs.IsOpen(j.full) {
+				anchors[j.s] = j
+			}
+		}
 		if !e.Docs.IsOpen(j.full) {
 			changes[j.s] = append(changes[j.s], map[string]any{"uri": j.uri, "type": 2})
 		}
@@ -253,6 +259,14 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 	for s, list := range changes {
 		if err := s.Notify("workspace/didChangeWatchedFiles", map[string]any{"changes": list}); err != nil {
 			return nil, err
+		}
+		// gopls 0.25 queues watched-file events. A document notification
+		// drains the queue before the next pull. Reuse one open file where
+		// possible so a large change still needs only one such notification.
+		if j, ok := anchors[s]; ok {
+			if _, err := e.Docs.Touch(ctx, s, j.full, j.languageID); err != nil {
+				return nil, err
+			}
 		}
 	}
 	var mu sync.Mutex
