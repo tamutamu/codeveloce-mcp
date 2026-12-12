@@ -43,7 +43,7 @@ jobs:
       - name: Real LSP integration tests (Go, TypeScript, Python, monorepo, rename)
         env:
           CODEVELOCE_REAL_LSP: '1'
-        run: go test ./internal/tools -run '^TestReal' -count=1 -v -timeout=6m
+        run: go test ./internal/tools ./internal/mcpserver -run '^TestReal' -count=1 -v -timeout=6m
   windows-plugin-script:
     runs-on: windows-latest
     steps:

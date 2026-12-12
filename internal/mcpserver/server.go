@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"runtime/debug"
 	"strings"
 
@@ -26,7 +27,7 @@ import (
 // (2026-11-27). Keep them verbatim. The refactor phrase must stay inside the
 // preview: placed after it, refactor was never chosen for a missing-import fix
 // (2026-11-28).
-const serverInstructions = "Rename: rename_symbol first, not rg or sed. Who calls it: get_incoming_calls. Every use, tests included: find_references. Implementers: find_implementations. Declaration a call runs: get_definition. Missing imports: resolve_imports(apply=true). Verify an edit: check_errors, not go vet or tsc. Members: describe_symbol. Outline: file_outline. Unknown file: search_symbols. Code a call really runs: follow_definition. Compiler quick fixes: refactor."
+const serverInstructions = "Rename: rename_symbol first, not rg or sed. Who calls it: get_incoming_calls. Every use, tests included: find_references. Implementers: find_implementations. Declaration a call runs: get_definition. Missing imports: resolve_imports(apply=true). Verify an edit: check_errors. Review Go edits: review_changes. Members: describe_symbol. Outline: file_outline. Unknown file: search_symbols. Call chain: follow_definition. Fixes: refactor."
 
 func New(engine *tools.Engine, version string) *mcp.Server {
 	return NewWithOptions(engine, version, "both")
@@ -41,7 +42,15 @@ func NewWithOptions(engine *tools.Engine, version, resultFormat string) *mcp.Ser
 		Version:    version,
 		WebsiteURL: "https://github.com/tamutamu/codeveloce-mcp",
 	}, &mcp.ServerOptions{Instructions: serverInstructions})
-	for _, d := range definitions() {
+	var history histories
+	catalog := definitions()
+	var references definition
+	for _, d := range catalog {
+		if d.name == "find_references" {
+			references = d
+		}
+	}
+	for _, d := range catalog {
 		def := d
 		s.AddTool(&mcp.Tool{Name: def.name, Title: toolTitle(def.name), Description: def.description, InputSchema: def.schema, OutputSchema: outputSchemaForFormat(resultFormat), Annotations: toolAnnotations(def.name)}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			var in map[string]any
@@ -58,12 +67,20 @@ func NewWithOptions(engine *tools.Engine, version, resultFormat string) *mcp.Ser
 				resultFormat == "readable" {
 				in["result_detail"] = "summary"
 			}
+			// Target resolution fills in inferred positions. Replay only the original question.
+			original := maps.Clone(in)
 			out, err := def.call(ctx, engine, in)
 			if err != nil {
 				if resultFormat == "readable" {
 					return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: readableError(def.name, err)}}, IsError: true}, nil
 				}
 				return resultWithFormat(map[string]any{"error": errorObject(err)}, true, resultFormat), nil
+			}
+			history.observe(ctx, req.Session, engine, def, original, out)
+			// A migration with no remaining uses establishes a new invariant.
+			// Keep watching for callers added after the final scan.
+			if out["uses_only"] == true && out["applied"] == true && out["remaining_count"] == 0 {
+				history.observe(ctx, req.Session, engine, references, original, map[string]any{"locations": []core.Location{}, "meta": core.Meta{Complete: true}})
 			}
 			if resultFormat == "readable" && def.name == "rename_symbol" {
 				if text, ok := renderAppliedRename(out); ok {
@@ -114,6 +131,8 @@ func toolTitle(name string) string {
 		return "What is in this file"
 	case "check_errors":
 		return "Errors after editing"
+	case "review_changes":
+		return "Go change review"
 	case "refactor":
 		return "Fixes and refactors"
 	case "follow_definition":
@@ -178,7 +197,7 @@ func definitions() []definition {
 			}
 			// check_errors briefly shows the servers the committed content
 			// of the changed files; no other tool may read through that.
-			if name != "check_errors" && e != nil {
+			if name != "check_errors" && name != "review_changes" && !(name == "rename_symbol" && in["uses_only"] == true) && e != nil {
 				e.OverlayMu.RLock()
 				defer e.OverlayMu.RUnlock()
 			}
@@ -201,31 +220,32 @@ func definitions() []definition {
 		"column": leanInt("Only if name repeats."),
 	}
 	return []definition{
-		wrap("search_symbols", "Exact identifier whose file you do not have. Not an English word, and not a file a test already names. Source only when exactly one declaration has that name.", map[string]any{
+		wrap("search_symbols", "Find declarations by exact identifier.", map[string]any{
 			"query":          leanString("Exact identifier, not an English word."),
 			"include_source": leanBool("Include source only when exactly one declaration matches."),
 			"limit":          leanInt("Maximum matches."),
 		}, "query"),
-		wrap("get_definition", "Declaration a call runs. path and name are enough. Same-named helpers elsewhere are omitted. Not rg.", position, "path", "name"),
-		wrap("find_references", "Every use of one declaration, including tests and aliased imports. One call returns the sorted path:line list. Same-named symbols omitted. Not rg.", map[string]any{
+		wrap("get_definition", "Resolve a call to its declaration by path and name.", position, "path", "name"),
+		wrap("find_references", "Every use, including tests and aliases, sorted by path and line. Same-named symbols omitted.", map[string]any{
 			"path":        leanString("File containing the declaration."),
 			"symbol_path": leanString("Symbol name inside that file."),
 		}, "path", "symbol_path"),
-		wrap("get_incoming_calls", "Functions and methods that call this declaration. Use before changing it. Tests and other uses are in find_references. Not rg.", map[string]any{
+		wrap("get_incoming_calls", "Direct callers of this declaration. For all uses see find_references.", map[string]any{
 			"path":        leanString("File containing the declaration."),
 			"symbol_path": leanString("Symbol name inside that file; Go method as Type.Method."),
 		}, "path", "symbol_path"),
-		wrap("find_implementations", "Every class that implements this interface, including aliases and extended interfaces. Update from this list. Not rg.", map[string]any{
+		wrap("find_implementations", "All implementers, including aliases and inherited implementations.", map[string]any{
 			"path":        leanString("File declaring the interface."),
 			"symbol_path": leanString("Interface name inside that file."),
 		}, "path", "symbol_path"),
-		wrap("rename_symbol", "Rename one declaration everywhere, including tests. First call apply=true. Same-named declarations stay. Not rg, sed, or a preview.", map[string]any{
+		wrap("rename_symbol", "Rename everywhere. For migration to an existing Go function use uses_only=true.", map[string]any{
 			"path":        leanString("File containing the declaration."),
 			"symbol_path": leanString("Symbol name inside that file."),
 			"new_name":    leanString("New name."),
-			"apply":       leanBool("Write the rename. False previews."),
+			"uses_only":   leanBool("Go: redirect uses to an existing function in the same file. Keep both declarations."),
+			"apply":       leanBool("Write changes. Default preview."),
 		}, "symbol_path", "new_name"),
-		wrap("describe_symbol", "Signature, type, docs and members of a name, library types too. No need to read the file.", map[string]any{
+		wrap("describe_symbol", "Signature, type, docs and members, including library types.", map[string]any{
 			"path": leanString("File."),
 			"name": leanString("Identifier."),
 			"line": leanInt("Line, if name repeats."),
@@ -233,8 +253,9 @@ func definitions() []definition {
 		wrap("file_outline", "Declarations of one file with line ranges.", map[string]any{
 			"path": leanString("File."),
 		}, "path"),
-		wrap("check_errors", "Verify an edit instead of a repository-wide go build/vet ./... or tsc: type and vet errors from the warm language server for the changed files (git) and every file of the packages/modules importing them, tests included, all at once and in seconds, so no broken implementer or caller is missed. Or pass paths.", map[string]any{
-			"paths": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Default: changed files."},
+		wrap("check_errors", "Type and vet errors in Git changes and importers, or given paths. Flags stale answers.", map[string]any{
+			"refresh_context": leanBool("Recheck recent queries on this connection (default true)."),
+			"paths":           map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Default: changed files."},
 		}),
 		wrap("refactor", "Language-server fixes: implement interface, extract, organize imports (missing imports: resolve_imports). No action: list for a line (no line: file). action: apply one.", map[string]any{
 			"path":     leanString("File."),
@@ -243,16 +264,19 @@ func definitions() []definition {
 			"end_line": leanInt("Range end."),
 			"action":   leanString("Number or title."),
 		}, "path"),
-		wrap("follow_definition", "Follow a call down to the code that does the work: through getters, wrappers, aliases and re-exports, one line per hop, then the body of the real implementation. One call instead of chained definitions and file reads.", map[string]any{
+		wrap("follow_definition", "Follow getters, wrappers, aliases and re-exports to the implementation body. One line per hop.", map[string]any{
 			"path": leanString("File with the call."),
 			"name": leanString("Called name, e.g. query in c.req.query('q')."),
 			"line": leanInt("Line of the call."),
 		}, "path", "name"),
-		wrap("resolve_imports", "Adds the imports a file needs in one call: finds the project module exporting each name and writes the import lines in the file's style (apply=true). Lists every module when several export a name. Not rg, not one quick fix per name.", map[string]any{
+		wrap("resolve_imports", "Find project exports and add all missing imports in file style with apply=true. Lists ambiguous modules.", map[string]any{
 			"path":  leanString("File that needs the imports."),
 			"names": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Names to import."},
 			"apply": leanBool("Write the lines into the file. False only lists them."),
 		}, "path", "names"),
+		wrap("review_changes", "Review Go diff vs HEAD for missed uses and tests.", map[string]any{
+			"limit": leanInt("Findings (default 10, max 100)."),
+		}),
 	}
 }
 
@@ -345,6 +369,9 @@ func engineCalls() map[string]func(context.Context, *tools.Engine, map[string]an
 		},
 		"file_outline": func(c context.Context, e *tools.Engine, i map[string]any) (map[string]any, error) {
 			return e.FileOutline(c, i)
+		},
+		"review_changes": func(c context.Context, e *tools.Engine, i map[string]any) (map[string]any, error) {
+			return e.ReviewChanges(c, i)
 		},
 		"check_errors": func(c context.Context, e *tools.Engine, i map[string]any) (map[string]any, error) {
 			return e.CheckErrors(c, i)

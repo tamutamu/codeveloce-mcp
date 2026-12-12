@@ -14,6 +14,32 @@ func renderAppliedRename(data map[string]any) (string, bool) {
 	if data["applied"] != true {
 		return "", false
 	}
+	if data["uses_only"] == true {
+		var message strings.Builder
+		fmt.Fprintf(&message, "Go usage migration applied. %v -> %v, %v edits in %v files. Both declarations kept. ", data["old_name"], data["new_name"], data["edit_count"], data["file_count"])
+		if count, ok := data["remaining_count"].(int); ok && data["remaining_unknown"] != true {
+			fmt.Fprintf(&message, "%d remaining uses after writing.", count)
+		} else {
+			message.WriteString("Remaining uses unverified. Run find_references.")
+		}
+		if files, ok := data["files"].([]map[string]any); ok {
+			for _, f := range files {
+				fmt.Fprintf(&message, "\n%v (%v)", f["path"], f["edit_count"])
+			}
+		} else if data["files"] != nil {
+			return "", false
+		}
+		for _, key := range []string{"remaining", "warnings", "meta"} {
+			if data[key] != nil {
+				raw, err := json.Marshal(data[key])
+				if err != nil {
+					return "", false
+				}
+				fmt.Fprintf(&message, "\n%s: %s", key, raw)
+			}
+		}
+		return message.String(), true
+	}
 	compact := map[string]any{
 		"applied":    true,
 		"new_name":   data["new_name"],
@@ -43,7 +69,7 @@ func renderAppliedRename(data map[string]any) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	next := " Verify with check_errors(), then run the tests of the changed packages. Do not open, sed, or search the edited files.\n"
+	next := " Verify with check_errors(), then run the tests of the changed packages.\n"
 	if notRenamedCount(data["not_renamed"]) > 0 {
 		next = " not_renamed lists lines still spelling the old name: same-named declarations stay; a line in a file behind a build tag may be a real use to edit by hand." + next
 	}
@@ -61,7 +87,7 @@ func renderRenamePreview(data map[string]any) (string, bool) {
 	if n := notRenamedCount(data["mentions"]); n > 0 {
 		mentions = fmt.Sprintf(", plus %d comment/string lines naming it in those files", n)
 	}
-	return fmt.Sprintf("Preview only: %v edits in %v files%s. Call again with apply=true to write them. Do not open or edit the files yourself.\n", data["edit_count"], data["file_count"], mentions), true
+	return fmt.Sprintf("Preview only: %v edits in %v files%s. Call again with apply=true to write them.\n", data["edit_count"], data["file_count"], mentions), true
 }
 
 func notRenamedCount(raw any) int {
@@ -166,16 +192,16 @@ func renderAgentSourceResponse(name string, data map[string]any) (string, bool) 
 		// passed name follows for reference.
 	} else if name == "get_definition" && !truncated {
 		if itemsHaveSource(items) {
-			output.WriteString("This is the body the call runs. Edit it here. Do not rg this name or open the file.\n")
+			output.WriteString("This is the body the call runs.\n")
 		} else {
-			output.WriteString("This is the declaration the call runs. Answer with this path and line. Do not rg same-named helpers.\n")
+			output.WriteString("This is the declaration the call runs.\n")
 		}
 	}
 	if name == "find_implementations" && !truncated {
 		if itemsHaveSource(items) && !itemsOmitSource(items) {
-			output.WriteString("These class bodies implement the interface, including through a base type. Edit them here. Do not rg or open these files.\n")
+			output.WriteString("These class bodies implement the interface, including through a base type.\n")
 		} else {
-			output.WriteString("Each result implements the queried type, including through a base type or import alias. Answer with these class names. Do not rg.\n")
+			output.WriteString("Each result implements the queried type, including through a base type or import alias.\n")
 		}
 	}
 	if name == "find_references" {
@@ -185,7 +211,7 @@ func renderAgentSourceResponse(name string, data map[string]any) (string, bool) 
 		if truncated {
 			// The truncation line above already says how to get the rest.
 		} else if metaIndicatesComplete(data) {
-			output.WriteString("Complete sorted list of every use site, including tests and aliased imports. Same-named symbols omitted. Answer with these path:line values only. Do not call find_references again. Do not rg or open files.\n")
+			output.WriteString("Complete sorted list of every use site, including tests and aliased imports. Same-named symbols omitted.\n")
 		} else {
 			output.WriteString("Sorted use sites found, including tests and aliased imports. Same-named symbols omitted. The list may miss uses; see the Incomplete note.\n")
 		}
@@ -239,7 +265,7 @@ func renderAgentSourceResponse(name string, data map[string]any) (string, bool) 
 		}
 	}
 	if name == "get_incoming_calls" && !truncated {
-		output.WriteString("These functions and methods call it. Update from this list. Tests and other uses are in find_references. Do not rg.\n")
+		output.WriteString("These functions and methods call it. Tests and other uses are in find_references.\n")
 	}
 	for _, item := range items {
 		path, _ := item["path"].(string)

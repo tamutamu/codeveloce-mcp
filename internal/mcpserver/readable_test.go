@@ -46,7 +46,7 @@ func TestReferenceAndCallerReadablesAreCompleteLists(t *testing.T) {
 		if !ok {
 			t.Fatalf("%s did not render", name)
 		}
-		if name == "get_incoming_calls" && !strings.Contains(text, "Do not rg.") {
+		if name == "get_incoming_calls" && !strings.Contains(text, "Tests and other uses are in find_references.") {
 			t.Fatalf("%s missing complete-list note:\n%s", name, text)
 		}
 		if name == "find_references" && !strings.Contains(text, "src/a.ts:3: name.current()\n") {
@@ -55,13 +55,13 @@ func TestReferenceAndCallerReadablesAreCompleteLists(t *testing.T) {
 		if name == "find_references" && !strings.Contains(text, "Complete sorted list") {
 			t.Fatalf("%s missing sorted note:\n%s", name, text)
 		}
-		if name == "find_references" && !strings.Contains(text, "Do not call find_references again") {
-			t.Fatalf("%s missing one-call note:\n%s", name, text)
+		if name == "find_references" && strings.Contains(text, "Do not call find_references again") {
+			t.Fatalf("%s must allow a later refresh:\n%s", name, text)
 		}
 	}
 }
 
-func TestImplementationSourceTellsTheModelToEdit(t *testing.T) {
+func TestImplementationSourceExplainsScope(t *testing.T) {
 	text, ok := renderAgentSourceResponse("find_implementations", map[string]any{
 		"locations": []map[string]any{{
 			"path":   "src/router/linear-router/router.ts",
@@ -72,8 +72,8 @@ func TestImplementationSourceTellsTheModelToEdit(t *testing.T) {
 	if !ok {
 		t.Fatal("find_implementations did not render")
 	}
-	if !strings.Contains(text, "Edit them here. Do not rg or open these files.") {
-		t.Fatalf("missing edit note:\n%s", text)
+	if !strings.Contains(text, "These class bodies implement the interface") || strings.Contains(text, "Do not rg") {
+		t.Fatalf("missing implementation scope:\n%s", text)
 	}
 	if !strings.Contains(text, "export class LinearRouter") {
 		t.Fatalf("missing class body:\n%s", text)
@@ -125,7 +125,7 @@ func TestAppliedRenameSaysTheEditsAreWritten(t *testing.T) {
 	if !ok {
 		t.Fatal("applied rename did not render")
 	}
-	for _, part := range []string{"Edits are already written.", "Do not open, sed, or search the edited files.", "not_renamed", "treeRepositoryOf", "src/client/utils.ts"} {
+	for _, part := range []string{"Edits are already written.", "Verify with check_errors()", "not_renamed", "treeRepositoryOf", "src/client/utils.ts"} {
 		if !strings.Contains(text, part) {
 			t.Fatalf("missing %q in %s", part, text)
 		}
@@ -335,5 +335,29 @@ func TestMemberKindLabels(t *testing.T) {
 		if got := memberKind(in[0], in[1]); got != want {
 			t.Errorf("memberKind(%q, %q) = %q, want %q", in[0], in[1], got, want)
 		}
+	}
+}
+
+func TestMigrationReadableEvidence(t *testing.T) {
+	out := map[string]any{"uses_only": true, "applied": true, "old_name": "Total", "new_name": "InvoiceTotal", "edit_count": 20, "file_count": 18, "files": []map[string]any{{"path": "cart.go", "edit_count": 1}}, "remaining_count": 0}
+	got, ok := renderAppliedRename(out)
+	for _, s := range []string{"Total -> InvoiceTotal", "20 edits", "18 files", "cart.go", "0 remaining"} {
+		if !ok || !strings.Contains(got, s) {
+			t.Fatalf("missing %s in %s", s, got)
+		}
+	}
+	delete(out, "remaining_count")
+	out["remaining_unknown"] = true
+	out["warnings"] = []string{"sync failed"}
+	got, _ = renderAppliedRename(out)
+	if strings.Contains(got, "0 remaining") || !strings.Contains(got, "unverified") || !strings.Contains(got, "sync failed") {
+		t.Fatal(got)
+	}
+	delete(out, "remaining_unknown")
+	out["remaining_count"] = 1
+	out["remaining"] = []map[string]any{{"path": "added.go"}}
+	got, _ = renderAppliedRename(out)
+	if !strings.Contains(got, "1 remaining") || !strings.Contains(got, "added.go") {
+		t.Fatal(got)
 	}
 }

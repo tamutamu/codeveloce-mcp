@@ -6,6 +6,24 @@ Details moved out of the README: output format, the shared daemon, command line,
 
 `setup` and the plugin `.mcp.json` register `--result-format readable`: empty results say what to check, partial results carry an `Incomplete: …` line, errors are `Error (CODE): message` plus `Next: <what to do>` with stack traces stripped, and an applied rename reports changed files and edit counts. `--result-format both` (the default) returns JSON text plus structured content; `call --json` prints the structured result.
 
+## Detecting stale answers after edits
+
+In a persistent MCP connection, `check_errors` also repeats the four most recent distinct eligible queries. For example, ask for the references to a function, add a call in a new file, then check the edit. Even when compilation succeeds you can see the added site.
+
+```text
+## check_errors — 0 error(s), 0 warning(s) in 1 file(s)
+Context changed: find_references {"path":"api.go","symbol_path":"Price"} +use.go:3:14
+  use.go:3:14 var Second = Price()
+```
+
+- `+` and `-` mark added and removed positions. `~` marks a changed answer at the same position. Up to five positions and one current source line are shown per query. A line move can produce both a removal and an addition.
+- `find_references`, `get_definition` and `find_implementations` compare locations and matching line previews. `get_incoming_calls` compares call sites and caller names. `describe_symbol` and `follow_definition` compare the displayed answer. For changes to an implementation body, use `follow_definition` before the edit.
+- Only complete, supported results enter the history. Truncated bodies and multi-target `calls_on_line` fallbacks are excluded. The server retains arguments, locations and hashes in memory. Each connection has separate history, even with `--shared`. Reconnecting starts over.
+- Rechecks share a two-second context deadline. `Context unverified` indicates a failed, partial or timed-out recheck. A missing target is retired. Other failed rechecks keep the last complete answer for the next attempt. An unchanged answer adds no text. JSON clients receive updates in `context_updates`.
+- `paths` scopes diagnostics. Rechecks can include earlier queries about other files. Set `refresh_context=false` on a check to skip rechecks without advancing the history.
+
+The comparison runs when the client calls `check_errors`. It cannot observe what an agent learned through shell commands or file reads. A changed answer is a prompt to reassess the previous conclusion. It does not establish a regression. See the [MCP experiment](benchmarks/context-freshness.md).
+
 ## Shared daemon
 
 With `--shared`, the stdio process the agent starts is a thin pipe to a background daemon keyed by workspace, binary and server flags. The first session spawns it; later sessions, subagents and `codeveloce-mcp call` attach to it and find the language servers already warm.
@@ -290,3 +308,9 @@ Before any write, every edit is validated: paths must stay inside the running wo
 ## Verification
 
 `go test ./... && go test -race ./... && go vet ./...` must pass; CI also runs integration tests against real gopls, typescript-language-server and Pyright, and the mixed-language [`examples/react-fastapi-monorepo`](../examples/react-fastapi-monorepo/) fixture.
+
+## Reviewing and migrating Go code
+
+- In one MCP session, ask for references, callers, implementations, a definition, symbol details or a followed definition. A later `check_errors` can report changes to earlier answers, even with zero diagnostics. Use `refresh_context=false` to skip refreshing on a call. A missing or incomplete answer is not proof that a caller disappeared.
+- `rename_symbol(path="billing/total.go", symbol_path="Total", new_name="InvoiceTotal", uses_only=true, apply=true)` redirects active Go references including test uses and function values. Both exported package functions must exist in that file. The server checks bindings and diagnostics in memory before applying. Check remaining references and run behavior tests. Build constraints can hide uses. Preview with `apply=false` if desired.
+- `review_changes()` compares staged, unstaged and untracked Go changes with Git HEAD. It inspects exported declarations and prioritizes diagnostics, related unchanged uses and tests. It extracts a temporary HEAD snapshot and runs language analysis. It does not run tests. Review candidates need human judgment. Check incomplete results and ambiguous moved lines before drawing conclusions.

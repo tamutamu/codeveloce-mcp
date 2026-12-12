@@ -10,6 +10,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
+	"strings"
 	"sync"
 	"time"
 
@@ -32,11 +34,16 @@ type Session struct {
 	// pullRegistered: the server registered textDocument/diagnostic
 	// dynamically (Pyright); set by the request handler, cleared per launch.
 	pullRegistered bool
-	crashed        error
-	diagnostics    map[string]Published
-	lastPublish    time.Time
-	capturing      bool
-	captured       []protocol.WorkspaceEdit
+	// Pyright in diagnosticMode "workspace": configured is set when the
+	// python.analysis section was answered, wholeWorkspace when the server
+	// then logged its source-file count. Both are cleared per launch.
+	configured, wholeWorkspace bool
+	workspaceFound             chan struct{}
+	crashed                    error
+	diagnostics                map[string]Published
+	lastPublish                time.Time
+	capturing                  bool
+	captured                   []protocol.WorkspaceEdit
 }
 
 // Published is the last publishDiagnostics for one document. Version is -1
@@ -100,8 +107,10 @@ func (s *Session) Ensure(ctx context.Context) error {
 	return err
 }
 func (s *Session) start(ctx context.Context) error {
+	found := make(chan struct{})
 	s.mu.Lock()
-	s.pullRegistered = false
+	s.pullRegistered, s.configured, s.wholeWorkspace = false, false, false
+	s.workspaceFound = found
 	s.mu.Unlock()
 	cmd, transport, err := s.launch(ctx)
 	if err != nil {
@@ -127,6 +136,17 @@ func (s *Session) start(ctx context.Context) error {
 				break
 			}
 			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	if s.wantsWholeWorkspace() {
+		// Until Pyright has applied diagnosticMode "workspace" and listed the
+		// source files, references cover only open files and would be
+		// reported as complete. Past the wait the session falls back to
+		// opening candidate files (SeesWholeWorkspace stays false).
+		select {
+		case <-found:
+		case <-time.After(wholeWorkspaceWait):
+		case <-ctx.Done():
 		}
 	}
 
@@ -359,7 +379,24 @@ func (s *Session) Shutdown(ctx context.Context) error {
 func (s *Session) serverRequest(_ context.Context, m transport.Message) (any, *transport.ResponseError) {
 	switch m.Method {
 	case "workspace/configuration":
-		return []map[string]any{{}}, nil
+		var p struct {
+			Items []struct {
+				Section string `json:"section"`
+			} `json:"items"`
+		}
+		if json.Unmarshal(m.Params, &p) != nil || len(p.Items) == 0 {
+			return []map[string]any{{}}, nil
+		}
+		out := make([]map[string]any, len(p.Items))
+		for i, item := range p.Items {
+			out[i] = s.configSection(item.Section)
+			if item.Section == "python" || item.Section == "python.analysis" {
+				s.mu.Lock()
+				s.configured = true
+				s.mu.Unlock()
+			}
+		}
+		return out, nil
 	case "workspace/workspaceFolders":
 		return []map[string]string{{"uri": fileURI(s.root), "name": "workspace"}}, nil
 	case "workspace/applyEdit":
@@ -400,6 +437,10 @@ func (s *Session) serverRequest(_ context.Context, m transport.Message) (any, *t
 	}
 }
 func (s *Session) notification(m transport.Message) {
+	if m.Method == "window/logMessage" {
+		s.logMessage(m)
+		return
+	}
 	if m.Method != "textDocument/publishDiagnostics" {
 		return
 	}
@@ -429,6 +470,9 @@ func (s *Session) clientCapabilities() map[string]any {
 	caps := clientCapabilities()
 	if s.key == "python" {
 		caps["textDocument"].(map[string]any)["diagnostic"] = map[string]any{"dynamicRegistration": true}
+		// Pyright then asks for python.analysis through workspace/configuration,
+		// answered by configSection (diagnosticMode "workspace").
+		caps["workspace"].(map[string]any)["configuration"] = true
 	}
 	return caps
 }
@@ -593,3 +637,85 @@ func (m *Manager) Shutdown(ctx context.Context) {
 }
 
 var _ io.Closer
+
+// configSection answers one workspace/configuration item from the server's
+// settings, looked up by its dotted section. Pyright defaults to
+// diagnosticMode "workspace": in its default "openFilesOnly" mode references,
+// call hierarchy and rename see only the files the client opened.
+func (s *Session) configSection(section string) map[string]any {
+	var node any = s.cfg.Settings
+	if section != "" {
+		for _, part := range strings.Split(section, ".") {
+			m, ok := node.(map[string]any)
+			if !ok {
+				node = nil
+				break
+			}
+			node = m[part]
+		}
+	}
+	out := map[string]any{}
+	if m, ok := node.(map[string]any); ok {
+		for k, v := range m {
+			out[k] = v
+		}
+	}
+	if s.key != "python" {
+		return out
+	}
+	// Pyright 1.1.413 asks for "python" and reads analysis from it; older
+	// releases asked for "python.analysis".
+	analysis := out
+	if section == "python" {
+		nested, _ := out["analysis"].(map[string]any)
+		analysis = map[string]any{}
+		for k, v := range nested {
+			analysis[k] = v
+		}
+		out["analysis"] = analysis
+	} else if section != "python.analysis" {
+		return out
+	}
+	if _, set := analysis["diagnosticMode"]; !set {
+		analysis["diagnosticMode"] = "workspace"
+	}
+	return out
+}
+
+// SeesWholeWorkspace reports whether the server answers references, call
+// hierarchy and rename from every workspace file, not only the open ones.
+// Pyright does in diagnosticMode "workspace", the default configSection sends.
+func (s *Session) SeesWholeWorkspace() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.wholeWorkspace
+}
+
+// wholeWorkspaceWait bounds the wait for Pyright to list the workspace's
+// source files after start (FastAPI, 1239 files: under a second).
+const wholeWorkspaceWait = 30 * time.Second
+
+func (s *Session) wantsWholeWorkspace() bool {
+	return s.key == "python" && s.configSection("python.analysis")["diagnosticMode"] == "workspace" &&
+		s.configSection("python")["analysis"].(map[string]any)["diagnosticMode"] == "workspace"
+}
+
+// pyrightFoundFiles matches Pyright's log line after it enumerated the
+// workspace: "Found 1239 source files" or "No source files found."
+var pyrightFoundFiles = regexp.MustCompile(`^(Found \d+ source files?|No source files found)`)
+
+func (s *Session) logMessage(m transport.Message) {
+	var p struct {
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(m.Params, &p) != nil || !pyrightFoundFiles.MatchString(p.Message) {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.configured || s.wholeWorkspace || !s.wantsWholeWorkspace() {
+		return
+	}
+	s.wholeWorkspace = true
+	close(s.workspaceFound)
+}

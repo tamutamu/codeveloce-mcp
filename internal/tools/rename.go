@@ -70,6 +70,9 @@ func compactRenamePreview(result map[string]any) map[string]any {
 // It is preview-only unless apply=true. The server never computes replacements
 // itself; it only validates and optionally applies the returned WorkspaceEdit.
 func (e *Engine) RenameSymbol(ctx context.Context, in map[string]any) (map[string]any, error) {
+	if in["uses_only"] == true {
+		return e.migrateUses(ctx, in)
+	}
 	resultDetail := stringVal(in, "result_detail")
 	if resultDetail != "" && resultDetail != "summary" && resultDetail != "full" {
 		return nil, core.NewError(core.InvalidArgument, "result_detail must be summary or full")
@@ -179,8 +182,12 @@ func (e *Engine) RenameSymbol(ctx context.Context, in map[string]any) (map[strin
 			result["build_tag_edits"] = map[string]any{"count": count, "paths": tagged}
 		}
 	}
-	if leftovers, ok := e.renameLeftovers(ctx, p, s.Root(), oldName, files, mentionHits); ok {
-		result["not_renamed"] = leftovers
+	// A plain word (path, name) is spelled on thousands of unrelated lines;
+	// listing them sent nothing an agent could act on.
+	if identifierShaped(oldName) {
+		if leftovers, ok := e.renameLeftovers(ctx, p, s.Root(), oldName, files, mentionHits); ok {
+			result["not_renamed"] = leftovers
+		}
 	}
 	apply, _ := in["apply"].(bool)
 	if !apply {

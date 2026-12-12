@@ -46,7 +46,7 @@ var expectedTools = []string{
 	"search_symbols", "get_definition", "find_references",
 	"get_incoming_calls", "find_implementations", "rename_symbol",
 	"describe_symbol", "file_outline", "check_errors", "refactor",
-	"follow_definition", "resolve_imports",
+	"follow_definition", "resolve_imports", "review_changes",
 }
 
 func TestMinimalLSPToolSurface(t *testing.T) {
@@ -102,7 +102,7 @@ func TestDirectTargetToolsUseShortInputs(t *testing.T) {
 		"find_references":      {"path", "symbol_path"},
 		"find_implementations": {"path", "symbol_path"},
 		"get_incoming_calls":   {"path", "symbol_path"},
-		"rename_symbol":        {"path", "symbol_path", "new_name", "apply"},
+		"rename_symbol":        {"path", "symbol_path", "new_name", "apply", "uses_only"},
 	}
 	byName := map[string]definition{}
 	for _, d := range definitions() {
@@ -286,7 +286,7 @@ func TestTextOnlyModeDoesNotDuplicateStructuredPayload(t *testing.T) {
 func TestRequiredFieldsIdentifyATarget(t *testing.T) {
 	for _, d := range definitions() {
 		switch d.name {
-		case "search_symbols", "file_outline", "check_errors", "refactor", "resolve_imports":
+		case "search_symbols", "file_outline", "check_errors", "refactor", "resolve_imports", "review_changes":
 			continue // file-level or workspace-level, not a symbol target
 		}
 		required := map[string]bool{}

@@ -18,7 +18,7 @@ Uses a single-context layout. See `docs/agents/domain.md`.
 
 Use `codeveloce` for semantic questions where text matching is insufficient: exact definitions, references, callers, implementations and rename. Use `rg` for literal strings. **Do not invoke an LSP tool merely to meet a usage quota.** When the user already named the file/function, start with that exact target rather than a repository-wide `rg`; a broad search is justified only when the location is unknown.
 
-The MCP exposes twelve tools: `search_symbols`, `get_definition`, `find_references`, `get_incoming_calls`, `find_implementations`, `rename_symbol`, `describe_symbol`, `file_outline`, `check_errors`, `refactor`, `follow_definition`, `resolve_imports`.
+The MCP exposes thirteen tools: `search_symbols`, `get_definition`, `find_references`, `get_incoming_calls`, `find_implementations`, `rename_symbol`, `describe_symbol`, `file_outline`, `check_errors`, `refactor`, `follow_definition`, `resolve_imports`, `review_changes`.
 
 - Find the file declaring an exact identifier: `search_symbols(query=...)`. It searches every configured project language. `include_source=true` returns the body only when exactly one declaration matches.
 - Resolve what a call runs: `get_definition(path, name)`. `line` is optional; if it is missing or wrong, the declaration line of `name` in that file is used.
@@ -28,6 +28,7 @@ The MCP exposes twelve tools: `search_symbols`, `get_definition`, `find_referenc
 - Cross-file rename: `rename_symbol(symbol_path, new_name, path, apply=true)`, then verify the diff and run tests. `apply=false` only previews.
 - Signature, type, docs and members of a name (library types too): `describe_symbol(path, name)`.
 - Declarations of a file with line ranges, before reading it: `file_outline(path)`.
+- For Go changes against HEAD, `review_changes()` reports diagnostics and related uses and tests. For Go package functions declared together, `rename_symbol(..., uses_only=true, apply=true)` redirects uses and preserves both declarations.
 - After editing: `check_errors()` (git-changed files) or `check_errors(paths=[...])`. It is faster than a full build but does not replace tests.
 - Missing imports, implement interface, organize imports, extract: `refactor(path, line)` lists actions, `refactor(path, line, action=N)` applies one; omit `line` for file-level actions.
 
