@@ -233,6 +233,9 @@ func isProjectTestFile(rel string) bool {
 }
 
 func (e *Engine) warmProjectCandidates(ctx context.Context, p language.Profile, s *session.Session, name string, ignoreCase, onlyTests bool) error {
+	if s.SeesWholeWorkspace() {
+		return nil
+	}
 	candidates, err := e.projectCandidates(ctx, p, s.Root(), name, ignoreCase, onlyTests)
 	if err != nil {
 		return err

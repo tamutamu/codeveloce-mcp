@@ -22,8 +22,14 @@ type renameMention struct {
 // did not edit are left alone: a same-named declaration elsewhere has its own
 // comments. Code positions are never touched, so another symbol that shares
 // the name on an edited file stays.
+//
+// Only identifier-shaped names are rewritten (mergePath, SecurityBase,
+// create_model_field). A plain lowercase word such as path or name is English
+// in comments and data in strings: renaming FastAPI's Dependant.path rewrote
+// 228 lines of routing.py, the key endpoint_ctx["path"] among them, and broke
+// its tests.
 func renameMentions(sessionKey, path string, content []byte, oldName, newName string) ([]byte, []renameMention) {
-	if oldName == "" || oldName == newName || !bytes.Contains(content, []byte(oldName)) {
+	if !identifierShaped(oldName) || oldName == newName || !bytes.Contains(content, []byte(oldName)) {
 		return content, nil
 	}
 	mask := commentStringMask(sessionKey, content)
@@ -215,4 +221,22 @@ func lexMask(src []byte, cComments, templates, python bool) []bool {
 		}
 	}
 	return mask
+}
+
+// identifierShaped reports whether name reads as an identifier rather than a
+// lower-case word: it has an upper-case letter, an underscore
+// between letters, or a digit.
+func identifierShaped(name string) bool {
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		switch {
+		case c >= '0' && c <= '9':
+			return true
+		case c >= 'A' && c <= 'Z':
+			return true
+		case c == '_' && i > 0 && i < len(name)-1:
+			return true
+		}
+	}
+	return false
 }

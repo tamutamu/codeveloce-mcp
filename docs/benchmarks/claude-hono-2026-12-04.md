@@ -202,3 +202,31 @@ No difference. Every task took 6–20 s and every arm answered right the first t
 The first run of the `create_model_field` task failed in all three arms because the planted change left one `type_` in `fastapi/utils.py`; the task was fixed and that task rerun.
 
 Raw data: `~/.local/share/codeveloce-ab/claude-fastapi-v1`.
+
+## Run 13: FastAPI fields with common names (unreleased build, 4 laps, 2026-12-12)
+
+Run 12 found no Python task where text search misleads. These three do: the fields `name`, `dependencies` and `path` of FastAPI's `Dependant` dataclass (`fastapi/dependencies/models.py`). `grep '\.name\b'` finds 120 lines in 37 files, 6 of them this field; `.dependencies` 61 lines, 12 of them; `.path` 63 lines, 6 of them (routes, routers, requests and fields all have one). Tasks: list the uses of `name`, list the uses of `dependencies`, rename `path` to `route_path` with six test files passing. Answer keys from `ast` (attribute access on a `*dependant*` variable, keywords of `Dependant(...)`), equal to Pyright's references; `fastapi_tasks.py --verify` checks them.
+
+Two bugs this corpus exposed were fixed before the run:
+
+- Pyright answered references only from open files, so a walk opened every file spelling the name, at most 512. `Dependant.name` came back marked incomplete. The session now sets Pyright's `diagnosticMode` to `workspace` and waits for its file count; the same query is complete in 0.5 s warm without opening files.
+- `rename_symbol` also rewrote the old name in comments and strings of the edited files. For `path` that was 228 lines of `routing.py`, the dict key `endpoint_ctx["path"]` among them, and the tests failed. Plain lower-case names are now left alone there.
+
+| Arm | Time (sum) | Cost (sum) | First try | Sessions that called the tool |
+| --- | ---: | ---: | ---: | ---: |
+| baseline | 285 s | $1.55 | 9/12 | – |
+| lsp | 271 s | $1.32 | 11/12 | 1/12 |
+| codeveloce-mcp | 229 s (−20%) | $0.74 (−52%) | 12/12 | 12/12 |
+
+Median per task (time, cost):
+
+| Task | baseline | lsp | codeveloce-mcp |
+| --- | ---: | ---: | ---: |
+| uses of `name` | 38.8 s, $0.23 | 24.0 s, $0.09 | 16.7 s, $0.06 |
+| uses of `dependencies` | 14.3 s, $0.08 | 18.5 s, $0.11 | 13.2 s, $0.06 |
+| rename `path` | 22.2 s, $0.08 | 24.1 s, $0.10 | 26.4 s, $0.07 |
+
+- `name` is where text search misleads most: the baseline answered wrong on the first try in 3 of 4 sessions (missing the `Dependant(name=…)` keyword or listing other objects' `.name`), the MCP arm in none.
+- The rename is six edits in three files; `sed` on the lines the agent found is as fast as `rename_symbol`, and in the MCP arm the agent still ran a confirming `grep` and the tests. It is cheaper, not faster.
+
+Raw data: `~/.local/share/codeveloce-ab/claude-fastapi-v2`.

@@ -90,5 +90,8 @@ writeFileSync(
     2
   ) + "\n"
 );
-writeFileSync(join(main, "README.md"), readme);
+writeFileSync(join(main, "README.md"), readme
+  .replace("(docs/context-demo.gif)", "(https://raw.githubusercontent.com/tamutamu/codeveloce-mcp/main/docs/context-demo.gif)")
+  .replace(/\]\(((?:docs\/|[A-Z]+\.md)[^)]*)\)/g, "](" + config.repository + "/blob/main/$1)"));
+
 console.log(`built ${config.platforms.length + 1} packages for ${version} in ${out}`);

@@ -56,6 +56,23 @@ CALLERS_EXPECTED = ["HTTPBase.__call__", "HTTPBasic.__call__", "HTTPBearer.__cal
 SECURITY_TESTS = ["tests/test_security_oauth2.py", "tests/test_security_http_bearer.py",
                   "tests/test_security_api_key_header.py", "tests/test_security_openid_connect.py",
                   "tests/test_security_http_basic_optional.py"]
+# Uses of fields of the dataclass Dependant (fastapi/dependencies/models.py).
+# Attribute names like .name, .path and .dependencies are everywhere in
+# FastAPI (route.path, field.name, router.dependencies): grep finds 120, 63 and
+# 61 lines, of which 6, 6 and 12 are this class's fields.
+DEP_NAME_EXPECTED = [
+    "fastapi/dependencies/utils.py:346", "fastapi/dependencies/utils.py:727", "fastapi/dependencies/utils.py:728",
+    "fastapi/dependencies/utils.py:745", "fastapi/dependencies/utils.py:796", "fastapi/dependencies/utils.py:797",
+]
+DEP_DEPENDENCIES_EXPECTED = [
+    "fastapi/dependencies/models.py:122", "fastapi/dependencies/utils.py:198", "fastapi/dependencies/utils.py:252",
+    "fastapi/dependencies/utils.py:403", "fastapi/dependencies/utils.py:711", "fastapi/openapi/utils.py:127",
+    "fastapi/routing.py:940", "fastapi/routing.py:2355", "fastapi/routing.py:2770", "fastapi/routing.py:2785",
+    "tests/test_dependency_models.py:157", "tests/test_dependency_models.py:168",
+]
+DEP_PATH_TESTS = ["tests/test_validation_error_context.py", "tests/test_dependency_overrides.py",
+                  "tests/test_dependency_models.py", "tests/test_router_include_context.py",
+                  "tests/test_dependency_cache.py", "tests/test_security_scopes_sub_dependency.py"]
 FIELD_TESTS = ["tests/test_response_model_as_return_annotation.py", "tests/test_dependency_cache.py",
                "tests/test_parameter_extraction.py", "tests/test_security_oauth2.py"]
 
@@ -119,6 +136,34 @@ TASKS = {
             f"{PYTEST_TEXT} {' '.join(FIELD_TESTS)}` must pass."
         ),
     },
+    "fastapi-field-name": {
+        "kind": "answer", "compare": "sites", "answer_key": "sites", "expected": DEP_NAME_EXPECTED,
+        "prompt": (
+            "In this FastAPI checkout, list every place that reads or sets the field name of the dataclass Dependant "
+            "in fastapi/dependencies/models.py, including keyword arguments that set it when a Dependant is built. "
+            "Not the declaration, and not the name attribute of other objects. Do not modify any file. "
+            'Finish with this JSON only: {"sites":["path/file.py:line"]}'
+        ),
+    },
+    "fastapi-field-deps": {
+        "kind": "answer", "compare": "sites", "answer_key": "sites", "expected": DEP_DEPENDENCIES_EXPECTED,
+        "prompt": (
+            "In this FastAPI checkout, list every place that reads or sets the field dependencies of the dataclass "
+            "Dependant in fastapi/dependencies/models.py, tests included, and keyword arguments that set it when a "
+            "Dependant is built. Not the declaration, and not the dependencies of routers, routes or apps. "
+            "Do not modify any file. "
+            'Finish with this JSON only: {"sites":["path/file.py:line"]}'
+        ),
+    },
+    "fastapi-field-rename": {
+        "kind": "field-rename",
+        "prompt": (
+            "In this FastAPI checkout, rename the field path of the dataclass Dependant in "
+            "fastapi/dependencies/models.py to route_path and update every use of that field. Paths of routes, "
+            "routers, requests and functions' own path parameters are different things; leave them alone. "
+            f"Do not weaken or delete tests. {PYTEST_TEXT} {' '.join(DEP_PATH_TESTS)}` must pass."
+        ),
+    },
 }
 GROUPS = {task_id: [task_id] for task_id in TASKS}
 mutations = mcp.mutations
@@ -179,6 +224,34 @@ def _words(work: Path, rel: str, word: str) -> list[int]:
     return sorted(lines)
 
 
+def _dependant_field_uses(work: Path, field: str) -> list[str]:
+    """Uses of a Dependant field: attribute access on a *dependant* variable and
+    the keyword in a Dependant(...) call. Matches Pyright's references on the
+    pinned commit for name, path and dependencies."""
+    hits = set()
+    for top in ["fastapi", "tests"]:
+        for p in sorted((work / top).rglob("*.py")):
+            rel = p.relative_to(work).as_posix()
+            for n in ast.walk(ast.parse(p.read_text())):
+                if isinstance(n, ast.Attribute) and n.attr == field:
+                    v = n.value
+                    base = v.attr if isinstance(v, ast.Attribute) else v.id if isinstance(v, ast.Name) else ""
+                    if "dependant" in base.lower():
+                        hits.add(f"{rel}:{n.lineno}")
+                elif isinstance(n, ast.Call):
+                    f = n.func
+                    fn = f.id if isinstance(f, ast.Name) else f.attr if isinstance(f, ast.Attribute) else ""
+                    if fn == "Dependant":
+                        hits.update(f"{rel}:{k.lineno}" for k in n.keywords if k.arg == field)
+    return sorted(hits)
+
+
+def _dependant_fields(work: Path) -> list[str]:
+    tree = ast.parse((work / "fastapi/dependencies/models.py").read_text())
+    cls = next(c for c in tree.body if isinstance(c, ast.ClassDef) and c.name == "Dependant")
+    return [n.target.id for n in cls.body if isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name)]
+
+
 def grade(task_id: str, work: Path, answer: str, cache: Path | None = None) -> dict:
     task = TASKS[task_id]
     kind = task["kind"]
@@ -211,6 +284,21 @@ def grade(task_id: str, work: Path, answer: str, cache: Path | None = None) -> d
         ok = proc.returncode == 0 and not leftover and len(model) == 5 and not new_model and bool(declared)
         return {"passed": ok, "exit": proc.returncode, "leftover": leftover, "model_uses": len(model),
                 "tail": (proc.stdout + proc.stderr)[-400:]}
+    if kind == "field-rename":
+        try:
+            fields = _dependant_fields(work)
+            left = _dependant_field_uses(work, "path")
+            renamed = _dependant_field_uses(work, "route_path")
+        except SyntaxError as exc:
+            return {"passed": False, "detail": f"syntax error: {exc}"}
+        try:
+            proc = _pytest(work, DEP_PATH_TESTS, cache)
+        except subprocess.TimeoutExpired:
+            return {"passed": False, "detail": "test timeout"}
+        ok = (proc.returncode == 0 and "route_path" in fields and "path" not in fields and not left
+              and len(renamed) == 6)
+        return {"passed": ok, "exit": proc.returncode, "fields_ok": "route_path" in fields and "path" not in fields,
+                "leftover": left, "renamed": len(renamed), "tail": (proc.stdout + proc.stderr)[-400:]}
     if kind == "kwarg":
         changed = set(mcp.run(["git", "diff", "--name-only", "HEAD", "--"], work).stdout.splitlines())
         frozen_ok = not (changed & set(task["frozen"]))
@@ -260,7 +348,11 @@ def verify() -> int:
     check("callers key", sorted(callers) == sorted(CALLERS_EXPECTED) and overriding == ["HTTPBase"], (callers, overriding))
     for rel, before, _ in TASKS["fastapi-kwarg"]["mutate"]:
         check(f"mutation unique in {rel}", (CORPUS / rel).read_text().count(before) == 1, before[:40])
-    proc = mcp.run(PYTEST + SECURITY_TESTS + FIELD_TESTS, CORPUS, timeout=300, env=go_env(Path("/tmp/fastapi-verify-cache")))
+    check("field name key", _dependant_field_uses(CORPUS, "name") == sorted(DEP_NAME_EXPECTED))
+    check("field dependencies key",
+          _dependant_field_uses(CORPUS, "dependencies") == sorted(DEP_DEPENDENCIES_EXPECTED))
+    check("field path uses", len(_dependant_field_uses(CORPUS, "path")) == 6)
+    proc = mcp.run(PYTEST + SECURITY_TESTS + FIELD_TESTS + DEP_PATH_TESTS, CORPUS, timeout=300, env=go_env(Path("/tmp/fastapi-verify-cache")))
     check("tests pass on the clean tree", proc.returncode == 0, (proc.stdout + proc.stderr)[-300:])
     return failures
 

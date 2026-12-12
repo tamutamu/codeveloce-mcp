@@ -8,6 +8,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-12
+
+### Added
+
+- Session-local context updates in `check_errors`, Go migration to an existing function with `rename_symbol(uses_only=true)`, and read-only Go diff review via `review_changes`.
+
+### Changed
+
+- **Python: references, callers and rename see the whole workspace without opening files.** Pyright is configured with `diagnosticMode: "workspace"` (through `workspace/configuration`; a server `settings` value wins), and the session waits until Pyright has listed the workspace's source files. In its default mode Pyright answered only from open files, so a candidate walk opened every file spelling the name, at most 512: FastAPI's `Dependant.name` (120 lines spell `.name`) came back marked incomplete after the walk hit the limit. It is now complete in 0.5 s warm.
+
+### Fixed
+
+- Flush pending Go file changes before checking diagnostics with gopls 0.25 so new implementations and repaired callers are visible immediately.
+
+- `rename_symbol` no longer rewrites comments and strings for a plain lower-case name. Renaming FastAPI's `Dependant.path` to `route_path` rewrote 228 lines of `routing.py`, the key `endpoint_ctx["path"]` among them, and failed its tests. Mentions are rewritten only for identifier-shaped names (`mergePath`, `SecurityBase`, `create_model_field`), and `not_renamed` is not listed for plain words (2855 unrelated `path` lines).
+- Benchmark harness: FastAPI tasks on fields of `Dependant` whose names are common attribute names (`fastapi-field-name`, `fastapi-field-deps`, `fastapi-field-rename`). With Claude Code, 4 laps: −20% time, −52% cost, first try 12/12 against 9/12 alone (README, Run 13).
+
 ## [0.15.1] - 2026-12-11
 
 ### Fixed
@@ -399,7 +416,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   exposing symbol search, definitions, references, implementations, type
   definitions, declarations, call hierarchy, type hierarchy, and diagnostics.
 
-[Unreleased]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.15.1...HEAD
+[Unreleased]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.15.1...v0.16.0
 [0.15.1]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.15.0...v0.15.1
 [0.15.0]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.13.1...v0.14.0

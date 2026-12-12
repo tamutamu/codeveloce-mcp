@@ -233,3 +233,56 @@ func TestApplyEditIsAcceptedOnlyWhileCapturing(t *testing.T) {
 		t.Fatal("a second end returned edits again")
 	}
 }
+
+// Pyright answers references only from open files unless diagnosticMode is
+// "workspace"; the session sends that unless the configuration says otherwise,
+// and counts the workspace as seen once Pyright logs its file count.
+func TestPythonConfigurationSeesWholeWorkspace(t *testing.T) {
+	s := New("python", t.TempDir(), config.Server{Settings: map[string]any{"python": map[string]any{"pythonPath": "/venv/bin/python"}}})
+	s.workspaceFound = make(chan struct{})
+	ask := func(sections ...string) []map[string]any {
+		items := make([]map[string]string, len(sections))
+		for i, section := range sections {
+			items[i] = map[string]string{"section": section}
+		}
+		params, _ := json.Marshal(map[string]any{"items": items})
+		res, rerr := s.serverRequest(context.Background(), transport.Message{Method: "workspace/configuration", Params: params})
+		if rerr != nil {
+			t.Fatal(rerr)
+		}
+		return res.([]map[string]any)
+	}
+	logLine := func(text string) {
+		params, _ := json.Marshal(map[string]any{"type": 3, "message": text})
+		s.notification(transport.Message{Method: "window/logMessage", Params: params})
+	}
+	logLine("Found 1239 source files")
+	if s.SeesWholeWorkspace() {
+		t.Fatal("a file count logged before the configuration was answered counted")
+	}
+	got := ask("python", "pyright")
+	analysis, _ := got[0]["analysis"].(map[string]any)
+	if len(got) != 2 || got[0]["pythonPath"] != "/venv/bin/python" || analysis["diagnosticMode"] != "workspace" {
+		t.Fatalf("configuration = %v", got)
+	}
+	if got := ask("python.analysis"); got[0]["diagnosticMode"] != "workspace" {
+		t.Fatalf("python.analysis = %v", got)
+	}
+	logLine("Loading pyproject.toml file at /x/pyproject.toml")
+	if s.SeesWholeWorkspace() {
+		t.Fatal("an unrelated log line counted")
+	}
+	logLine("Found 1239 source files")
+	if !s.SeesWholeWorkspace() {
+		t.Fatal("the file count after the configuration did not count")
+	}
+	logLine("Found 1239 source files") // a second count must not close the channel twice
+
+	open := New("python", t.TempDir(), config.Server{Settings: map[string]any{"python": map[string]any{"analysis": map[string]any{"diagnosticMode": "openFilesOnly"}}}})
+	if open.wantsWholeWorkspace() {
+		t.Fatal("a configured openFilesOnly was overridden")
+	}
+	if New("go", t.TempDir(), config.Server{}).wantsWholeWorkspace() {
+		t.Fatal("gopls was configured for Pyright")
+	}
+}

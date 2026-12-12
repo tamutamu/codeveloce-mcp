@@ -22,8 +22,9 @@ const (
 const agentGuidance = guidanceBegin + `
 ## codeveloce (MCP): semantic code questions
 
-For TypeScript, JavaScript, Go and Python, the questions below have a one-call answer from the language server. When a task asks one of them, call the tool instead of searching with rg or reading files, and treat a complete result as final:
+For TypeScript, JavaScript, Go and Python, the questions below have a one-call answer from the language server. When a task asks one of them, call the tool instead of searching with rg or reading files, and reuse complete results until the code changes:
 
+- Migrate Go uses to an existing function in the same file: rename_symbol(path, symbol_path, new_name, uses_only=true, apply=true) locates and redirects references while keeping both declarations, including aliased imports and function values. The response lists files, validates bindings and type-checks edited files. remaining_count is a fresh count after writing. check_errors() also catches later arrivals.
 - Rename a symbol: rename_symbol(apply=true).
 - Who calls a function or method: get_incoming_calls(path, symbol_path).
 - Every use, including tests and aliased imports: find_references(path, symbol_path).
@@ -34,7 +35,10 @@ For TypeScript, JavaScript, Go and Python, the questions below have a one-call a
 - Where a name is declared when the file is unknown: search_symbols(query).
 - The code a call really runs, through getters, wrappers and aliases: follow_definition(path, name, line) returns the chain and the implementation body in one call.
 - Missing imports: resolve_imports(path, names, apply=true) finds the project module exporting each name and writes all the import lines in one call.
+- Review a Go diff for missed callers and related tests: review_changes() compares the worktree to HEAD.
 - Whether an edit compiles: check_errors() checks the edited files and every file of the packages that import them with the warm language server, in seconds, and lists every break at once. Use it instead of a repository-wide go build ./..., go vet ./... or tsc (minutes on a large repository), then run the tests of the changed packages.
+
+After edits, check_errors also reports changes to recent answers in this connection. Use the reported locations to revisit affected assumptions, even when there are no type errors.
 
 Also available: refactor(path) lists compiler quick fixes such as implementing an interface.
 

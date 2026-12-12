@@ -18,6 +18,8 @@ func renderAssist(name string, out map[string]any) (string, bool) {
 		return "", false
 	}
 	switch name {
+	case "review_changes":
+		return renderReview(data), true
 	case "check_errors":
 		return renderCheckErrors(data), true
 	case "describe_symbol":
@@ -61,6 +63,10 @@ func renderCheckErrors(data map[string]any) string {
 	}
 	fmt.Fprintf(&b, "## check_errors — %d error(s), %d warning(s) in %d file(s)\n", errors, warnings, len(files))
 	metaWarnings(data, &b)
+	updates, _ := data["context_updates"].([]any)
+	for _, note := range updates {
+		fmt.Fprintln(&b, note)
+	}
 	if len(files) == 0 {
 		if skipped, _ := data["skipped"].([]any); len(skipped) > 0 {
 			fmt.Fprintf(&b, "Nothing checked: %d file(s) are not source files of a configured language.\n", len(skipped))
@@ -357,6 +363,43 @@ func renderImports(data map[string]any) string {
 	}
 	if ai, _ := data["already_imported"].([]any); len(ai) > 0 {
 		fmt.Fprintf(&b, "Already imported: %v\n", ai)
+	}
+	return b.String()
+}
+
+func renderReview(data map[string]any) string {
+	var b strings.Builder
+	files, _ := data["changes"].(map[string]any)
+	fmt.Fprintf(&b, "## review_changes — Go vs HEAD · %d finding(s), %d pre-existing error(s)\n", num(data["total"]), num(data["preexisting_errors"]))
+	count := 0
+	for _, kind := range []string{"staged", "unstaged", "untracked"} {
+		paths, _ := files[kind].([]any)
+		if len(paths) == 0 {
+			continue
+		}
+		count += len(paths)
+		fmt.Fprintf(&b, "%s (%d):", kind, len(paths))
+		for _, path := range paths[:min(len(paths), 10)] {
+			fmt.Fprintf(&b, " %v", path)
+		}
+		if len(paths) > 10 {
+			b.WriteString(" …")
+		}
+		b.WriteByte('\n')
+	}
+	if count == 0 {
+		b.WriteString("No changed Go files.\n")
+	}
+	rows, _ := data["findings"].([]any)
+	labels := map[string]string{"new_error": "New error", "current_error": "Error (baseline unknown)", "use": "Check use", "implementation": "Check implementation", "test": "Related test"}
+	for _, row := range rows {
+		item, _ := row.(map[string]any)
+		kind, _ := item["kind"].(string)
+		fmt.Fprintf(&b, "%s · %v:%d:%d — %v\n", labels[kind], item["path"], num(item["line"]), num(item["column"]), item["reason"])
+	}
+	metaWarnings(data, &b)
+	if count > 0 {
+		b.WriteString("Uses and tests are candidates for review. Tests were not run.\n")
 	}
 	return b.String()
 }
