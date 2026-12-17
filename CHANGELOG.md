@@ -166,23 +166,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Extend `inspect_symbol` with `targets` for 1–8 exact semantic symbols, returning a bounded array of code views with explicit errors. Preserve the original single-target response.
 - An experimental 11-tool read-only catalog (never shipped as a CLI flag) measured MCP catalog JSON **20,319 → 11,507 B (−43.4%)**; this does not establish a Codex token savings. Batching three symbol reads into one MCP request produced identical source and no significant warm-backend latency reduction.
-- [Audit and measurement method](docs/benchmarks/coding-profile-batch-2026-10-26.md).
 
 ### Editing context
 
 - Add \`inspect_symbol(view=edit)\`: return precisely one semantically located source declaration with leading decorators and small, referenced current-module import/assignment context when present. Ordinary \`view=source|signature|location\` behavior stays intact; neither the whole file nor unrelated imports are dumped by default.
 - Declare source limits and lexical dependency-selection limits explicitly. Preserve exact LSP target identity; reuse current workspace snapshot; no external dependency files are read without request.
 - Test Python route decorators/multiline imports, module binding dependencies, TypeScript imports, scope isolation, UTF-8/bounds and real Go/Python/TypeScript LSP operations.
-- Benchmark against the same pinned FastAPI tasks with independent acceptance tests. Smaller tool outputs do **not** guarantee lower model token use or faster coding; see [evaluation](docs/benchmarks/fastapi-codex-edit-context-2026-10-25.md).
+- Benchmark against the same pinned FastAPI tasks with independent acceptance tests. Smaller tool outputs do **not** guarantee lower model token use or faster coding.
 
 ### Evidence
 
 - Verify the new output contracts on the pinned FastAPI template using real MCP requests: compact eight-symbol listing 1,649 B versus detailed 3,062 B (−46.1%); complete 14-location reference results remain consistent when actual source lines are requested.
-- Complete a cautiously scoped two-task Codex A/B (four independently accepted coding runs) after usage quota reset. MCP-assisted runs used nine successful tools, completed both sample tasks faster, but consumed more input tokens. **Insufficient repetitions to establish a general benefit.** See [measured study](docs/benchmarks/fastapi-codex-action-first-2026-10-25.md).
+- Complete a cautiously scoped two-task Codex A/B (four independently accepted coding runs) after usage quota reset. MCP-assisted runs used nine successful tools, completed both sample tasks faster, but consumed more input tokens. **Insufficient repetitions to establish a general benefit.**
 
 ### Design
 
-- Start from **39 documented coding-agent actions**: map action to minimum evidence and authoritative provider. Leave grep, file edits, Git, test runners and decisions outside the MCP. See [action-to-information matrix](docs/agent-coding-information-needs.md).
+- Start from **39 documented coding-agent actions**: map action to minimum evidence and authoritative provider. Leave grep, file edits, Git, test runners and decisions outside the MCP.
 - Return compact symbol discovery results by default; `detail=full` retains original ranges. Return actual implementation text only for a requested symbol using `inspect_symbol(view=source)`.
 - When a file and symbol path are known, call `inspect_symbol` directly without an unnecessary outline call.
 

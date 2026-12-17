@@ -14,3 +14,7 @@ coverage.out
 # Python bytecode
 __pycache__/
 npm/out/
+
+# Python tooling caches
+.ruff_cache/
+.pytest_cache/

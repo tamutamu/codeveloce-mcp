@@ -71,7 +71,7 @@ codeveloce-mcp shared stop      # stop them all
 - **Bounded project warm-up.** tsserver and Pyright only see opened files, so files that mention the target are opened under limits (40000 files, 512 MiB, 512 matching files), cached per query and invalidated on change. Past a limit, read tools return what they found marked `Incomplete`; `rename_symbol` fails instead.
 - **The agent decides.** Tools return facts for one question; they do not impose a workflow or synthesize opinions.
 
-See [SECURITY.md](../SECURITY.md) for the write and confinement model and [docs/evidence.md](evidence.md) for what the real-language-server tests prove.
+See [SECURITY.md](../SECURITY.md) for the write and confinement model.
 
 ## Supported languages
 
@@ -297,7 +297,6 @@ claude plugin install codeveloce-mcp@codeveloce-mcp
 
 The plugin includes the `/codeveloce-mcp-setup` skill. Run it from Claude Code to install the binary and verify LSPs from inside the agent. Codex includes the same skill as `$codeveloce-mcp-setup`. If you install the binary separately, it still needs to be resolvable by the MCP client or registered by absolute path; a session restart may be necessary.
 
-**Design reference:** [39 coding-agent actions mapped to required information and appropriate providers](agent-coding-information-needs.md). The [action-first MCP tool and small Codex A/B report (older architecture)](benchmarks/fastapi-codex-action-first-2026-10-25.md) includes direct wire-size checks and an independently graded two-task sample (4/4 passes); this preliminary sample is **not** evidence of universal productivity improvement. This is the source of truth for selecting LSP-derived information; file reading, Git, tests and judgment remain outside the MCP.
 
 ## LSP-backed editing
 
