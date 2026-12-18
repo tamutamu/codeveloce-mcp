@@ -20,6 +20,8 @@ func renderAssist(name string, out map[string]any) (string, bool) {
 	switch name {
 	case "review_changes":
 		return renderReview(data), true
+	case "edit_uses":
+		return renderEditUses(data), true
 	case "check_errors":
 		return renderCheckErrors(data), true
 	case "describe_symbol":
@@ -419,5 +421,59 @@ func renderReview(data map[string]any) string {
 	if count > 0 {
 		b.WriteString("Uses and tests are candidates for review. Tests were not run.\n")
 	}
+	return b.String()
+}
+
+// renderEditUses shows a preview's before/after lines so a wrong regex is
+// caught before writing, and after applying only counts and errors: the
+// agent does not need to reread the edited lines.
+func renderEditUses(data map[string]any) string {
+	var b strings.Builder
+	edits, files := num(data["edit_count"]), num(data["file_count"])
+	applied, _ := data["applied"].(bool)
+	switch {
+	case edits == 0:
+		fmt.Fprintf(&b, "No edit: find matched none of the %d site(s).\n", num(data["sites"]))
+	case applied:
+		fmt.Fprintf(&b, "Applied %d edit(s) in %d file(s) at %d site(s).\n", edits, files, num(data["sites"]))
+	default:
+		fmt.Fprintf(&b, "Preview: %d edit(s) in %d file(s) at %d site(s). Call again with apply=true to write them.\n", edits, files, num(data["sites"]))
+		rows, _ := data["preview"].([]any)
+		for _, row := range rows {
+			item, _ := row.(map[string]any)
+			fmt.Fprintf(&b, "%v:%d: %v → %v\n", item["path"], num(item["line"]), item["before"], item["after"])
+		}
+		if edits > len(rows) {
+			fmt.Fprintf(&b, "… %d more\n", edits-len(rows))
+		}
+	}
+	if rows, _ := data["unmatched"].([]any); len(rows) > 0 {
+		fmt.Fprintf(&b, "Unmatched (%d, not edited; edit by hand if needed):\n", len(rows))
+		for _, row := range rows {
+			item, _ := row.(map[string]any)
+			text, _ := item["text"].(string)
+			if text == "" {
+				text, _ = item["reason"].(string)
+			}
+			fmt.Fprintf(&b, "  %v:%d: %s\n", item["path"], num(item["line"]), text)
+		}
+	}
+	if n := num(data["overlaps"]); n > 0 {
+		fmt.Fprintf(&b, "%d overlapping match(es) skipped.\n", n)
+	}
+	if applied {
+		if errs, _ := data["errors"].([]any); len(errs) > 0 {
+			fmt.Fprintf(&b, "Errors after the edit (%d):\n", len(errs))
+			for _, row := range errs[:min(len(errs), 20)] {
+				d, _ := row.(map[string]any)
+				r, _ := d["range"].(map[string]any)
+				start, _ := r["start"].(map[string]any)
+				fmt.Fprintf(&b, "  %v:%d: %v\n", d["path"], num(start["line"]), d["message"])
+			}
+		} else if _, ok := data["errors"]; ok {
+			b.WriteString("No errors after the edit in the changed files and their importers. Run the tests of the changed packages.\n")
+		}
+	}
+	metaWarnings(data, &b)
 	return b.String()
 }

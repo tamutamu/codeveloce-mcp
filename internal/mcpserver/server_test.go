@@ -46,7 +46,7 @@ var expectedTools = []string{
 	"search_symbols", "get_definition", "find_references",
 	"get_incoming_calls", "find_implementations", "rename_symbol",
 	"describe_symbol", "file_outline", "check_errors", "refactor",
-	"follow_definition", "resolve_imports", "review_changes",
+	"follow_definition", "resolve_imports", "edit_uses", "review_changes",
 }
 
 func TestMinimalLSPToolSurface(t *testing.T) {
@@ -184,7 +184,7 @@ func TestSimpleServerInstructions(t *testing.T) {
 }
 
 func TestWritesAreExplicitAndReadsStayReadOnly(t *testing.T) {
-	writes := map[string]bool{"rename_symbol": true, "refactor": true, "resolve_imports": true}
+	writes := map[string]bool{"rename_symbol": true, "refactor": true, "resolve_imports": true, "edit_uses": true}
 	for _, d := range definitions() {
 		a := toolAnnotations(d.name)
 		if a.OpenWorldHint == nil || *a.OpenWorldHint {
@@ -219,8 +219,9 @@ func TestCatalogHasTheTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Resent on every model turn, but a stable prefix the prompt cache serves.
-	if len(data) > 6800 {
-		t.Fatalf("catalog is %d bytes, want <= 6800", len(data))
+	// 6800 until edit_uses (2026-12-18, about 150 tokens per turn).
+	if len(data) > 7500 {
+		t.Fatalf("catalog is %d bytes, want <= 7500", len(data))
 	}
 }
 

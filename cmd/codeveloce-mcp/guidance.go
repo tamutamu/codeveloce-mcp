@@ -35,6 +35,7 @@ For TypeScript, JavaScript, Go and Python, the questions below have a one-call a
 - Where a name is declared when the file is unknown: search_symbols(query).
 - The code a call really runs, through getters, wrappers and aliases: follow_definition(path, name, line) returns the chain and the implementation body in one call.
 - Missing imports: resolve_imports(path, names, apply=true) finds the project module exporting each name and writes all the import lines in one call.
+- The same edit at every use of a declaration, or a new member in every implementer of an interface: edit_uses(path, symbol_path, find, replace) or edit_uses(path, symbol_path, insert) applies it at the sites the language server finds, lists the ones it could not match, and returns the errors after applying (apply=true). Prefer it to a script over grep matches.
 - Before running tests, review the diff for missed callers, implementations and related tests: review_changes() compares the worktree to HEAD.
 - Whether an edit compiles: check_errors() checks the edited files and every file of the packages that import them with the warm language server, in seconds, and lists every break at once. Use it instead of a repository-wide go build ./..., go vet ./... or tsc (minutes on a large repository), then run the tests of the changed packages.
 

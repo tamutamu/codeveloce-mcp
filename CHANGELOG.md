@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`edit_uses`: one edit at every place the language server names.** `find`/`replace` (RE2, `$1`) applies to each use of a declaration, on its line through the end of its call, never to same-named symbols; `insert` adds a member to every implementer of an interface (`{name}` is the implementer). Sites `find` did not match are listed, every file is validated before the first write, and the errors after applying come in the same answer. On Hono, adding `size()` to the six `Router` implementers took one call, and its answer named the remaining error in a test.
+
 ### Changed
 
 - **`review_changes` reviews TypeScript and Python as well as Go.** Changed declarations are the innermost document symbols the diff touched; removed or renamed ones are resolved by the same language server while it briefly sees the committed content of the changed files (the mechanism `check_errors` already used), so no second server and no copy of HEAD are needed. The committed declarations are read from a copy outside the workspace, so the server does not re-analyse importers: a warm FastAPI review went from 15–23 s to 1.9 s. Import lines and uses the diff already edited are left out. Python `test_*.py` files and `.test/.spec` JavaScript files count as tests.

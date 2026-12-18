@@ -47,6 +47,7 @@ A teammate adds a caller while your agent is editing. Both APIs still compile. W
 | Question | Tool |
 | --- | --- |
 | Move Go uses to an existing function and keep both declarations | `rename_symbol(uses_only=true, apply=true)` |
+| Make the same edit at every use, or add a member to every implementer | `edit_uses` |
 | Which uses and tests did my edits miss? | `review_changes` |
 | Who calls this? | `get_incoming_calls` |
 | Every use, tests and aliased imports included | `find_references` |
