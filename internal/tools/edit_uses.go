@@ -176,7 +176,9 @@ func (e *Engine) planEditUses(ctx context.Context, in map[string]any, at string,
 			continue
 		}
 		for _, ed := range edits {
-			if slices.ContainsFunc(f.edits, func(o usesEdit) bool { return ed.start < o.end && o.start < ed.end || ed.start == o.start && ed.end == o.end }) {
+			if slices.ContainsFunc(f.edits, func(o usesEdit) bool {
+				return ed.start < o.end && o.start < ed.end || ed.start == o.start && ed.end == o.end
+			}) {
 				overlaps++
 				continue
 			}
