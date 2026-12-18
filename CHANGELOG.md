@@ -8,10 +8,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-
-- **`edit_uses`: one edit at every place the language server names.** `find`/`replace` (RE2, `$1`) applies to each use of a declaration, on its line through the end of its call, never to same-named symbols; `insert` adds a member to every implementer of an interface (`{name}` is the implementer). Sites `find` did not match are listed, every file is validated before the first write, and the errors after applying come in the same answer. On Hono, adding `size()` to the six `Router` implementers took one call, and its answer named the remaining error in a test.
-
 ### Fixed
 
 - `check_errors` treats a file the change deleted as changed: its importers' errors are compared with HEAD instead of all being listed as new, and no "path does not resolve" warning marks the result incomplete.

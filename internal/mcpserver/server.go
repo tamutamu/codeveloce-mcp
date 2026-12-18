@@ -27,7 +27,7 @@ import (
 // (2026-11-27). Keep them verbatim. The refactor phrase must stay inside the
 // preview: placed after it, refactor was never chosen for a missing-import fix
 // (2026-11-28).
-const serverInstructions = "Rename: rename_symbol first, not rg or sed. Who calls it: get_incoming_calls. Every use, tests included: find_references. Implementers: find_implementations. Declaration a call runs: get_definition. Missing imports: resolve_imports(apply=true). Verify an edit: check_errors. Review: review_changes. Edit all uses: edit_uses. Members: describe_symbol. Outline: file_outline. Unknown file: search_symbols. Chain: follow_definition. Fixes: refactor."
+const serverInstructions = "Rename: rename_symbol first, not rg or sed. Who calls it: get_incoming_calls. Every use, tests included: find_references. Implementers: find_implementations. Declaration a call runs: get_definition. Missing imports: resolve_imports(apply=true). Verify an edit: check_errors. Review edits: review_changes. Members: describe_symbol. Outline: file_outline. Unknown file: search_symbols. Call chain: follow_definition. Fixes: refactor."
 
 func New(engine *tools.Engine, version string) *mcp.Server {
 	return NewWithOptions(engine, version, "both")
@@ -133,8 +133,6 @@ func toolTitle(name string) string {
 		return "Errors after editing"
 	case "review_changes":
 		return "Change review"
-	case "edit_uses":
-		return "One edit at every use"
 	case "refactor":
 		return "Fixes and refactors"
 	case "follow_definition":
@@ -163,7 +161,7 @@ func prepareRelationInput(name string, in map[string]any) {
 
 func toolAnnotations(name string) *mcp.ToolAnnotations {
 	closedWorld := false
-	if name == "rename_symbol" || name == "refactor" || name == "resolve_imports" || name == "edit_uses" {
+	if name == "rename_symbol" || name == "refactor" || name == "resolve_imports" {
 		destructive := true
 		return &mcp.ToolAnnotations{DestructiveHint: &destructive, OpenWorldHint: &closedWorld}
 	}
@@ -194,12 +192,12 @@ func definitions() []definition {
 			// Reads continue past a warm-up limit and come back marked
 			// incomplete; rename has no report and still fails closed.
 			finish := func(map[string]any) {}
-			if name != "rename_symbol" && name != "refactor" && name != "edit_uses" {
+			if name != "rename_symbol" && name != "refactor" {
 				c, finish = tools.WithWarmReport(c)
 			}
 			// check_errors briefly shows the servers the committed content
 			// of the changed files; no other tool may read through that.
-			if name != "check_errors" && name != "review_changes" && name != "edit_uses" && !(name == "rename_symbol" && in["uses_only"] == true) && e != nil {
+			if name != "check_errors" && name != "review_changes" && !(name == "rename_symbol" && in["uses_only"] == true) && e != nil {
 				e.OverlayMu.RLock()
 				defer e.OverlayMu.RUnlock()
 			}
@@ -276,14 +274,6 @@ func definitions() []definition {
 			"names": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Names to import."},
 			"apply": leanBool("Write the lines into the file. False only lists them."),
 		}, "path", "names"),
-		wrap("edit_uses", "One regex edit at every use (not same-named symbols), or a member added to every implementer. Lists unmatched sites; apply=true writes and returns the errors after it.", map[string]any{
-			"path":        leanString("File containing the declaration."),
-			"symbol_path": leanString("Symbol name inside that file."),
-			"find":        leanString("RE2 regex over the use's line through its call."),
-			"replace":     leanString("Replacement: $1 groups, {name} implementer."),
-			"insert":      leanString("Instead of find: member to add to every implementer; {name} is the type."),
-			"apply":       leanBool("Write changes. Default preview."),
-		}, "path", "symbol_path"),
 		wrap("review_changes", "Review your diff vs HEAD (Go, TypeScript, Python): new errors, unchanged uses, implementations and tests of edited or removed declarations.", map[string]any{
 			"limit": leanInt("Findings (default 50, max 200)."),
 		}),
@@ -379,9 +369,6 @@ func engineCalls() map[string]func(context.Context, *tools.Engine, map[string]an
 		},
 		"file_outline": func(c context.Context, e *tools.Engine, i map[string]any) (map[string]any, error) {
 			return e.FileOutline(c, i)
-		},
-		"edit_uses": func(c context.Context, e *tools.Engine, i map[string]any) (map[string]any, error) {
-			return e.EditUses(c, i)
 		},
 		"review_changes": func(c context.Context, e *tools.Engine, i map[string]any) (map[string]any, error) {
 			return e.ReviewChanges(c, i)

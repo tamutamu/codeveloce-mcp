@@ -322,7 +322,7 @@ func (e *Engine) reviewRemoved(ctx context.Context, r *reviewReport, files []rev
 	// line numbers, which add maps to the current file.
 	var shown []reviewFile
 	for _, f := range files {
-		if f.tracked {
+		if f.tracked && !tsDeleted(f.full, f.p.SessionKey) {
 			shown = append(shown, f)
 		}
 	}
@@ -568,4 +568,16 @@ func inImport(lines []string, line int) bool {
 		}
 	}
 	return false
+}
+
+// tsDeleted reports a TypeScript file the change deleted. tsserver does not
+// resolve imports to a file shown only as an open document, and after that
+// document is closed it kept reporting "Cannot find module" for the path
+// once the file was restored. Such files are never shown to it.
+func tsDeleted(full, sessionKey string) bool {
+	if sessionKey != "typescript-javascript" {
+		return false
+	}
+	_, err := os.Stat(full)
+	return os.IsNotExist(err)
 }

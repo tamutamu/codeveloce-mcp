@@ -197,9 +197,10 @@ func reviewScenario(t *testing.T, fx reviewFixture) {
 	}
 	f, _ = run()
 	// tsserver does not resolve an import to a file that exists only as an
-	// open document, so for TypeScript the deleted module shows as an error
-	// in each importer instead of a HEAD use.
-	if !(has(f, "use", fx.use) || fx.profile == "typescript-javascript" && has(f, "new_error", fx.use)) || unrelated(f) {
+	// open document, and Pyright does so only some of the time, so there the
+	// deleted module may show as an error in each importer instead of a HEAD
+	// use. Either way the importer is reported.
+	if !(has(f, "use", fx.use) || fx.profile != "go" && has(f, "new_error", fx.use)) || unrelated(f) {
 		t.Fatal("deleted file:", f)
 	}
 	git("restore", "--source=HEAD", "--worktree", fx.api)

@@ -2,6 +2,8 @@
 
 2026-12-18 · 承認: ユーザー（「推奨で全て進めて」）
 
+**状況: 保留（ブランチ `feat/edit-uses`）。** Claude Code の計測（Hono iface・contract、FastAPI kwarg、各 3 周 × 2 回、結果に案内を追加した版を含む）で一度も呼ばれなかった。Claude Code は ToolSearch で計画したツールだけを読み込むため、編集は Bash のスクリプトのまま。採用の見込みが立つまで公開しない。
+
 ## 根拠（CONTRIBUTING の 3 チェック）
 
 1. 観測された問題: Claude × Hono v8 の hono-plain-iface（18 実装クラスへのメソッド追加）で、MCP 群は往復 12 回・319k tokens。ベースラインは 9 回・270k。一括書換えスクリプトが置換対象の文字列不一致で 2 回失敗し、読み直しと再実行で往復が 4 回増えた。contract・kwarg（全呼び出し側の更新）も MCP の効果なし。

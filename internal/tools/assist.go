@@ -181,8 +181,10 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 			if _, statErr := os.Lstat(filepath.Join(e.WS.Root(), rel)); os.IsNotExist(statErr) {
 				// Deleted by the change: nothing to check in it, but the
 				// baseline must see it as it was, or its importers' errors
-				// all look new.
-				deleted = append(deleted, job{rel: rel, full: filepath.Join(e.WS.Root(), rel), languageID: p.LanguageID, key: p.SessionKey, s: s})
+				// all look new (not for TypeScript: see tsDeleted).
+				if !tsDeleted(filepath.Join(e.WS.Root(), rel), p.SessionKey) {
+					deleted = append(deleted, job{rel: rel, full: filepath.Join(e.WS.Root(), rel), languageID: p.LanguageID, key: p.SessionKey, s: s})
+				}
 				continue
 			}
 		}
