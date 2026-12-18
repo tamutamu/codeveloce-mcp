@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-19
+
 ### Fixed
 
 - After a TypeScript file that had been deleted came back (`git restore`), `check_errors` and `review_changes` could still report "Cannot find module" in its importers until tsserver's file watcher noticed. tsserver now reloads its project once when such a file is reopened.
@@ -442,7 +444,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   exposing symbol search, definitions, references, implementations, type
   definitions, declarations, call hierarchy, type hierarchy, and diagnostics.
 
-[Unreleased]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.15.1...v0.16.0
 [0.15.1]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.15.0...v0.15.1
