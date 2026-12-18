@@ -44,6 +44,16 @@ type Session struct {
 	lastPublish                time.Time
 	capturing                  bool
 	captured                   []protocol.WorkspaceEdit
+	// Workspace analysis kept warm for Pyright (warm.go). sourceFiles is
+	// the count Pyright logged; warmWrite orders the request that stops the
+	// analysis before the change that caused it.
+	sourceFiles  int
+	warm         warmState
+	warmAt       time.Time
+	warmDone     bool
+	warmLoop     bool
+	lastActivity time.Time
+	warmWrite    sync.Mutex
 }
 
 // Published is the last publishDiagnostics for one document. Version is -1
@@ -110,6 +120,7 @@ func (s *Session) start(ctx context.Context) error {
 	found := make(chan struct{})
 	s.mu.Lock()
 	s.pullRegistered, s.configured, s.wholeWorkspace = false, false, false
+	s.sourceFiles, s.warm, s.warmDone = 0, warmOff, false
 	s.workspaceFound = found
 	s.mu.Unlock()
 	cmd, transport, err := s.launch(ctx)
@@ -285,9 +296,10 @@ func (s *Session) Request(ctx context.Context, method string, params, result any
 	if err := s.Ensure(ctx); err != nil {
 		return err
 	}
-	s.mu.RLock()
+	s.mu.Lock()
 	t := s.t
-	s.mu.RUnlock()
+	s.lastActivity = time.Now()
+	s.mu.Unlock()
 	err := t.Request(ctx, method, params, result)
 	if errors.Is(err, context.DeadlineExceeded) {
 		return core.NewError(core.RequestTimeout, "language server request timed out")
@@ -300,6 +312,11 @@ func (s *Session) Notify(method string, params any) error {
 	s.mu.RUnlock()
 	if t == nil {
 		return core.NewError(core.LanguageServerStartFailed, "language server is not ready")
+	}
+	if s.key == "python" {
+		s.warmWrite.Lock()
+		defer s.warmWrite.Unlock()
+		s.stopWarmBefore(t, method, params)
 	}
 	return t.Notify(method, params)
 }
@@ -439,6 +456,10 @@ func (s *Session) serverRequest(_ context.Context, m transport.Message) (any, *t
 func (s *Session) notification(m transport.Message) {
 	if m.Method == "window/logMessage" {
 		s.logMessage(m)
+		return
+	}
+	if m.Method == "$/progress" {
+		s.warmProgress(m)
 		return
 	}
 	if m.Method != "textDocument/publishDiagnostics" {
@@ -716,6 +737,7 @@ func (s *Session) logMessage(m transport.Message) {
 	if !s.configured || s.wholeWorkspace || !s.wantsWholeWorkspace() {
 		return
 	}
+	s.sourceFiles = pyrightSourceFiles(p.Message)
 	s.wholeWorkspace = true
 	close(s.workspaceFound)
 }

@@ -59,6 +59,12 @@ func (e *Engine) prewarmServer(ctx context.Context, p language.Profile, s *sessi
 		slog.Debug("prewarm: language server did not start", "profile", p.SessionKey, "root", s.Root(), "error", err)
 		return
 	}
+	if p.SessionKey == "python" {
+		// Pyright evaluates nothing until asked; warm, a member's references
+		// take 0.3 s instead of 6–9 s on FastAPI (session/warm.go).
+		s.WarmWorkspace()
+		return
+	}
 	if p.SessionKey != "typescript-javascript" {
 		return
 	}
