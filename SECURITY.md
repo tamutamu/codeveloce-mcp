@@ -21,7 +21,7 @@ following properties are intentional and are treated as security boundaries —
 a bug that breaks one of them is a vulnerability, not a feature request:
 
 - **Workspace writes require an explicit request.** `rename_symbol` and `resolve_imports` write with `apply=true`. `refactor` applies a selected action. These tools are marked destructive. Go usage migration checks proposed bindings in memory before writing. Review the resulting diff and run tests.
-- **Review uses temporary storage.** `review_changes` compares Go code with a temporary Git HEAD snapshot using the configured language server. It does not apply edits or run tests. Only use language servers and project configurations you trust.
+- **Review shows the servers committed content.** `review_changes` and `check_errors` briefly show the running language servers the `git show HEAD:` content of changed files, in memory, and then their real content. They do not write files, apply edits or run tests.
 - **No shell.** `command` and `args` from `.codeveloce.yaml` are passed directly
   to the process launcher. There is no shell interpretation, so `~`,
   environment-variable expansion, pipes, globbing, and shell argument splitting

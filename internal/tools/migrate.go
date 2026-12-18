@@ -8,11 +8,13 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/tamutamu/codeveloce-mcp/internal/core"
 	"github.com/tamutamu/codeveloce-mcp/internal/document"
+	"github.com/tamutamu/codeveloce-mcp/internal/language"
 	"github.com/tamutamu/codeveloce-mcp/internal/lsp/protocol"
 	"github.com/tamutamu/codeveloce-mcp/internal/lsp/session"
 )
@@ -149,28 +151,21 @@ func (e *Engine) verifyMigration(ctx context.Context, s *session.Session, decl d
 			_, _ = e.Docs.Sync(context.WithoutCancel(ctx), s, file.full, "go")
 		}
 	}()
-	text := decl.Text
 	for _, file := range plan {
 		if err := e.Docs.Overlay(s, file.full, "go", file.updated); err != nil {
 			return err
 		}
-		if file.full == decl.Path {
-			text = file.updated
-		}
 	}
-	defs, err := reviewDeclarations(decl.Path, text)
+	syms, err := e.symbolsOf(ctx, reviewFile{rel: decl.Path, p: language.Profile{SessionKey: "go"}, s: s}, decl.URI)
 	if err != nil {
 		return err
 	}
-	dst, ok := defs[newName]
-	if !ok {
+	i := slices.IndexFunc(syms, func(x reviewSymbol) bool { return x.key == newName })
+	if i < 0 {
 		return core.NewError(core.IncompleteSearch, "destination declaration unavailable")
 	}
+	pos := syms[i].sel
 	enc := s.Capabilities().PositionEncoding
-	pos, err := document.ToLSP(text, core.Position{Line: dst.line, Column: dst.column}, enc)
-	if err != nil {
-		return err
-	}
 	var refs []protocol.Location
 	params := map[string]any{"textDocument": protocol.TextDocumentIdentifier{URI: decl.URI}, "position": pos, "context": map[string]bool{"includeDeclaration": false}}
 	callCtx, cancel := e.callContext(ctx)

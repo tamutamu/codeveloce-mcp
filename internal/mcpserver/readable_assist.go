@@ -370,7 +370,7 @@ func renderImports(data map[string]any) string {
 func renderReview(data map[string]any) string {
 	var b strings.Builder
 	files, _ := data["changes"].(map[string]any)
-	fmt.Fprintf(&b, "## review_changes — Go vs HEAD · %d finding(s), %d pre-existing error(s)\n", num(data["total"]), num(data["preexisting_errors"]))
+	fmt.Fprintf(&b, "## review_changes — vs HEAD · %d finding(s), %d pre-existing error(s)\n", num(data["total"]), num(data["preexisting_errors"]))
 	count := 0
 	for _, kind := range []string{"staged", "unstaged", "untracked"} {
 		paths, _ := files[kind].([]any)
@@ -388,7 +388,7 @@ func renderReview(data map[string]any) string {
 		b.WriteByte('\n')
 	}
 	if count == 0 {
-		b.WriteString("No changed Go files.\n")
+		b.WriteString("No changed source files.\n")
 	}
 	rows, _ := data["findings"].([]any)
 	labels := map[string]string{"new_error": "New error", "current_error": "Error (baseline unknown)", "use": "Check use", "implementation": "Check implementation", "test": "Related test"}

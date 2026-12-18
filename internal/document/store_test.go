@@ -102,3 +102,21 @@ func TestTouchAlwaysNotifiesWithANewVersion(t *testing.T) {
 		t.Fatalf("unchanged touch = %+v %v %v", second, err, n.methods)
 	}
 }
+
+func TestCloseForgetsOverlaidDocument(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "gone.ts")
+	s := NewStore()
+	n := &recorder{}
+	if err := s.Overlay(n, path, "typescript", []byte("export const a = 1\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(n, path); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(n, path); err != nil {
+		t.Fatal(err)
+	}
+	if s.IsOpen(path) || len(n.methods) != 2 || n.methods[1] != "textDocument/didClose" {
+		t.Fatalf("open=%v methods=%v", s.IsOpen(path), n.methods)
+	}
+}

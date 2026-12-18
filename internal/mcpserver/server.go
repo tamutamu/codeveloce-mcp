@@ -27,7 +27,7 @@ import (
 // (2026-11-27). Keep them verbatim. The refactor phrase must stay inside the
 // preview: placed after it, refactor was never chosen for a missing-import fix
 // (2026-11-28).
-const serverInstructions = "Rename: rename_symbol first, not rg or sed. Who calls it: get_incoming_calls. Every use, tests included: find_references. Implementers: find_implementations. Declaration a call runs: get_definition. Missing imports: resolve_imports(apply=true). Verify an edit: check_errors. Review Go edits: review_changes. Members: describe_symbol. Outline: file_outline. Unknown file: search_symbols. Call chain: follow_definition. Fixes: refactor."
+const serverInstructions = "Rename: rename_symbol first, not rg or sed. Who calls it: get_incoming_calls. Every use, tests included: find_references. Implementers: find_implementations. Declaration a call runs: get_definition. Missing imports: resolve_imports(apply=true). Verify an edit: check_errors. Review edits before tests: review_changes. Members: describe_symbol. Outline: file_outline. Unknown file: search_symbols. Call chain: follow_definition. Fixes: refactor."
 
 func New(engine *tools.Engine, version string) *mcp.Server {
 	return NewWithOptions(engine, version, "both")
@@ -132,7 +132,7 @@ func toolTitle(name string) string {
 	case "check_errors":
 		return "Errors after editing"
 	case "review_changes":
-		return "Go change review"
+		return "Change review"
 	case "refactor":
 		return "Fixes and refactors"
 	case "follow_definition":
@@ -274,7 +274,7 @@ func definitions() []definition {
 			"names": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Names to import."},
 			"apply": leanBool("Write the lines into the file. False only lists them."),
 		}, "path", "names"),
-		wrap("review_changes", "Review Go diff vs HEAD for missed uses and tests.", map[string]any{
+		wrap("review_changes", "Review your diff vs HEAD (Go, TypeScript, Python): new errors, unchanged uses, implementations and tests of edited or removed declarations.", map[string]any{
 			"limit": leanInt("Findings (default 10, max 100)."),
 		}),
 	}

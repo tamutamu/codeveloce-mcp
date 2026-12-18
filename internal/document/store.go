@@ -103,6 +103,19 @@ func (s *Store) Overlay(n Notifier, path, languageID string, text []byte) error 
 	return d.update(n, text)
 }
 
+// Close tells the server to forget path and drops it from the store. It is
+// for documents shown only through Overlay whose file no longer exists.
+func (s *Store) Close(n Notifier, path string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d := s.docs[path]
+	if d == nil {
+		return nil
+	}
+	delete(s.docs, path)
+	return n.Notify("textDocument/didClose", map[string]any{"textDocument": protocol.TextDocumentIdentifier{URI: d.URI}})
+}
+
 // IsOpen reports whether path is open on the server, i.e. the server answers
 // for this store's copy of it rather than for the file on disk.
 func (s *Store) IsOpen(path string) bool {
