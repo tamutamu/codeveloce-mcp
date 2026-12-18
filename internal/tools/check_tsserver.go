@@ -76,3 +76,13 @@ func tsserverDiagnostics(ctx context.Context, s *session.Session, full string) (
 	}
 	return out, nil
 }
+
+// tsserverReload makes tsserver reload its projects from disk, dropping the
+// module lookups it cached as failed. Open documents keep their text.
+func tsserverReload(ctx context.Context, s *session.Session) {
+	var resp tsserverResponse
+	_ = s.Request(ctx, "workspace/executeCommand", map[string]any{
+		"command":   "typescript.tsserverRequest",
+		"arguments": []any{"reloadProjects", map[string]any{}},
+	}, &resp)
+}

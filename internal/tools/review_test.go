@@ -169,7 +169,14 @@ func reviewScenario(t *testing.T, fx reviewFixture) {
 	write(fx.newFile, fx.newContent)
 	f, out := run()
 	status := out["changes"].(reviewFiles)
-	if want := fmt.Sprintf("{[%s] [%s] [%s]}", fx.api, fx.api, fx.newFile); fmt.Sprint(status) != want || !has(f, "use", fx.use) || !has(f, "test", fx.test) || len(f) != 2 || out["preexisting_errors"] != 1 {
+	// A TypeScript or Python importer that imports nothing whose type
+	// changed (a body edit) is not checked, so the old error of old.ts or
+	// old.py is not counted there. Go importers are not narrowed.
+	wantExisting := 1
+	if fx.profile == "typescript-javascript" || fx.profile == "python" {
+		wantExisting = 0
+	}
+	if want := fmt.Sprintf("{[%s] [%s] [%s]}", fx.api, fx.api, fx.newFile); fmt.Sprint(status) != want || !has(f, "use", fx.use) || !has(f, "test", fx.test) || len(f) != 2 || out["preexisting_errors"] != wantExisting {
 		t.Fatal("body change:", out)
 	}
 	write(fx.api, strings.Replace(api, fx.signature[0], fx.signature[1], 1))

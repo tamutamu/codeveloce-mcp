@@ -59,7 +59,8 @@ LSP_PLUGIN = Path(__file__).resolve().parent / "lsp-plugins" / {"hono": "typescr
 MAX_ATTEMPTS = 3
 RETRY_PROMPT = "That is not correct yet. Look again and fix it."
 FIELDS = ["lap", "task", "arm", "attempts", "passed", "seconds", "api_seconds", "turns", "input_tokens",
-          "cache_read_tokens", "cache_creation_tokens", "output_tokens", "cost_usd", "mcp_calls", "lsp_calls", "tools", "error"]
+          "cache_read_tokens", "cache_creation_tokens", "output_tokens", "cost_usd", "mcp_calls", "lsp_calls", "tools", "error",
+          "requests"]
 
 
 def guidance() -> str:
@@ -73,7 +74,47 @@ def warm_daemon(work: Path) -> float:
     start = time.monotonic()
     subprocess.run([MCP_BIN, "call", "--workspace", str(work), *WARM_CALL], cwd=work, env=env,
                    capture_output=True, text=True, timeout=300)
+    # Background work the daemon started (Pyright's workspace analysis takes
+    # about 45 s on FastAPI) would long be done in a repository the user
+    # already works in; wait until the language servers are idle.
+    wait_servers_idle(work)
     return time.monotonic() - start
+
+
+def servers_cpu(work: Path) -> float:
+    """CPU seconds used so far by the processes started in work (the daemon)
+    and their descendants (the language servers; Pyright changes its cwd)."""
+    tick = os.sysconf("SC_CLK_TCK")
+    procs: dict[int, tuple[int, float, bool]] = {}
+    for proc in Path("/proc").iterdir():
+        if not proc.name.isdigit():
+            continue
+        try:
+            fields = (proc / "stat").read_text().rsplit(")", 1)[1].split()
+            inside = Path(os.readlink(proc / "cwd")).is_relative_to(work)
+        except OSError:
+            continue
+        procs[int(proc.name)] = (int(fields[1]), (int(fields[11]) + int(fields[12])) / tick, inside)
+    def counted(pid: int) -> bool:
+        while pid in procs:
+            parent, _, inside = procs[pid]
+            if inside:
+                return True
+            pid = parent
+        return False
+    return sum(cpu for pid, (_, cpu, _) in procs.items() if counted(pid))
+
+
+def wait_servers_idle(work: Path, quiet: float = 3.0, limit: float = 180.0) -> None:
+    deadline = time.monotonic() + limit
+    last, since = servers_cpu(work), time.monotonic()
+    while time.monotonic() < deadline:
+        time.sleep(0.5)
+        now = servers_cpu(work)
+        if now - last > 0.05:
+            last, since = now, time.monotonic()
+        elif time.monotonic() - since >= quiet:
+            return
 
 
 def stop_daemons() -> None:
@@ -91,7 +132,7 @@ def run_claude(work: Path, arm: str, prompt: str, model: str, timeout: int, log:
     argv = ["claude", "-p", prompt, "--model", model, "--output-format", "stream-json", "--verbose",
             "--setting-sources", "project", "--strict-mcp-config", "--mcp-config", json.dumps({"mcpServers": servers}),
             "--dangerously-skip-permissions"]
-    if arm in ("mcp", "mcp-warm"):
+    if arm in ("mcp", "mcp-warm") and not os.environ.get("COMPARE_NO_GUIDANCE"):
         argv += ["--append-system-prompt", guidance()]
     elif arm == "lsp":
         argv += ["--plugin-dir", str(LSP_PLUGIN)]
@@ -113,6 +154,9 @@ def run_claude(work: Path, arm: str, prompt: str, model: str, timeout: int, log:
     tools: list[str] = []
     result: dict = {}
     session_id = resume
+    # num_turns counts each tool call of a parallel batch; requests counts
+    # the model calls (one per request_id), what the context is resent for.
+    request_ids: set[str] = set()
     for line in out.splitlines():
         try:
             event = json.loads(line)
@@ -120,6 +164,7 @@ def run_claude(work: Path, arm: str, prompt: str, model: str, timeout: int, log:
             continue
         session_id = event.get("session_id") or session_id
         if event.get("type") == "assistant":
+            request_ids.add(event.get("request_id") or event.get("message", {}).get("id") or "")
             for block in event.get("message", {}).get("content", []):
                 if block.get("type") == "tool_use":
                     tools.append(block.get("name", ""))
@@ -130,6 +175,7 @@ def run_claude(work: Path, arm: str, prompt: str, model: str, timeout: int, log:
         "seconds": seconds,
         "api_seconds": (result.get("duration_api_ms") or 0) / 1000,
         "turns": result.get("num_turns") or 0,
+        "requests": len(request_ids - {""}),
         "input_tokens": usage.get("input_tokens", 0),
         "cache_read_tokens": usage.get("cache_read_input_tokens", 0),
         "cache_creation_tokens": usage.get("cache_creation_input_tokens", 0),
@@ -154,7 +200,7 @@ def run_one(task_id: str, lap: int, arm: str, model: str, timeout: int) -> dict:
     log_dir = OUT / "logs" / name
     log_dir.mkdir(parents=True, exist_ok=True)
     cache = OUT / "cache"
-    total = {k: 0 for k in ("seconds", "api_seconds", "turns", "input_tokens", "cache_read_tokens",
+    total = {k: 0 for k in ("seconds", "api_seconds", "turns", "requests", "input_tokens", "cache_read_tokens",
                             "cache_creation_tokens", "output_tokens", "cost_usd")}
     tools: list[str] = []
     attempts, passed, error, session = 0, False, "", None
@@ -207,11 +253,11 @@ def summarize() -> None:
         by.setdefault((r["task"], r["arm"]), []).append(r)
     calls = lambda r: int(r["mcp_calls"] or 0) + int(r.get("lsp_calls") or 0)
     first = lambda rs: sum(1 for r in rs if r["passed"] == "True" and r["attempts"] == "1")
-    print(f"{'task':28} {'arm':8} {'n':>2} {'pass':>5} {'1st':>4} {'sec':>7} {'cost$':>7} {'out_tok':>8} {'turns':>5} {'calls':>5}")
+    print(f"{'task':28} {'arm':8} {'n':>2} {'pass':>5} {'1st':>4} {'sec':>7} {'cost$':>7} {'out_tok':>8} {'turns':>5} {'reqs':>5} {'calls':>5}")
     for (task, arm), rs in sorted(by.items()):
-        med = lambda k: statistics.median(float(r[k]) for r in rs)
+        med = lambda k: statistics.median(float(r.get(k) or 0) for r in rs)
         print(f"{task:28} {arm:8} {len(rs):>2} {sum(r['passed'] == 'True' for r in rs):>5} {first(rs):>4} "
-              f"{med('seconds'):>7.1f} {med('cost_usd'):>7.3f} {med('output_tokens'):>8.0f} {med('turns'):>5.0f} {sum(calls(r) for r in rs):>5}")
+              f"{med('seconds'):>7.1f} {med('cost_usd'):>7.3f} {med('output_tokens'):>8.0f} {med('turns'):>5.0f} {med('requests'):>5.0f} {sum(calls(r) for r in rs):>5}")
     # Totals per arm: every session's time and cost summed, and in how many
     # sessions the agent called the MCP or the LSP tool at all.
     print()

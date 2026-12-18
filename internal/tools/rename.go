@@ -139,7 +139,7 @@ func (e *Engine) RenameSymbol(ctx context.Context, in map[string]any) (map[strin
 	if err != nil {
 		return nil, err
 	}
-	result := map[string]any{"new_name": newName, "applied": false, "file_count": len(files), "edit_count": editCount, "files": files}
+	result := map[string]any{"old_name": oldName, "new_name": newName, "applied": false, "file_count": len(files), "edit_count": editCount, "files": files}
 	if preparation != nil {
 		result["prepare"] = preparation
 	}
@@ -196,11 +196,21 @@ func (e *Engine) RenameSymbol(ctx context.Context, in map[string]any) (map[strin
 		}
 		return compactRenamePreview(result), nil
 	}
+	// keep_original: the caller checks the written files and, for those with
+	// errors, asks DiagnosticsWithContent with the content replaced here.
+	if in["keep_original"] == true {
+		originals := make(map[string][]byte, len(plan))
+		for _, f := range plan {
+			originals[f.path] = f.original
+		}
+		result["original_contents"] = originals
+	}
 	warnings, err := e.applyWorkspaceEditPlan(ctx, plan)
 	if err != nil {
 		return nil, err
 	}
 	result["applied"] = true
+	result["changed_lines"] = renameChangedLines(plan)
 	if len(warnings) > 0 {
 		result["warnings"] = warnings
 	}
@@ -286,4 +296,37 @@ func renamePreparation(text []byte, raw json.RawMessage, encoding string) (map[s
 		return nil, core.NewError(core.InvalidArgument, "language server returned an unusable prepareRename response")
 	}
 	return out, nil
+}
+
+// renameChangedLineLimit lines of the written files are quoted. Without them
+// the agent ran git diff after every applied rename to see what changed.
+const renameChangedLineLimit = 40
+
+// renameChangedLines lists the lines a rename rewrote, as they read now. A
+// rename never adds or removes lines, so lines are compared by number; a file
+// whose line count changed is listed by path only.
+func renameChangedLines(plan []plannedEditFile) map[string]any {
+	lines := make([]map[string]any, 0)
+	count := 0
+	for _, f := range plan {
+		before := bytes.Split(f.original, []byte("\n"))
+		after := bytes.Split(f.updated, []byte("\n"))
+		if len(before) != len(after) {
+			count++
+			if len(lines) < renameChangedLineLimit {
+				lines = append(lines, map[string]any{"path": f.path})
+			}
+			continue
+		}
+		for i := range after {
+			if bytes.Equal(before[i], after[i]) {
+				continue
+			}
+			count++
+			if len(lines) < renameChangedLineLimit {
+				lines = append(lines, map[string]any{"path": f.path, "line": i + 1, "text": clipLine(after[i])})
+			}
+		}
+	}
+	return map[string]any{"count": count, "lines": lines}
 }

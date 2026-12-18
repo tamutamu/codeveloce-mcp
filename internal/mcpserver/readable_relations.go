@@ -40,40 +40,171 @@ func renderAppliedRename(data map[string]any) (string, bool) {
 		}
 		return message.String(), true
 	}
-	compact := map[string]any{
-		"applied":    true,
-		"new_name":   data["new_name"],
-		"edit_count": data["edit_count"],
-		"file_count": data["file_count"],
-		"files":      data["files"],
-		"not_renamed": map[string]any{
-			"count": notRenamedCount(data["not_renamed"]),
-			"paths": notRenamedPaths(data["not_renamed"]),
-		},
-	}
-	head := "Edits are already written."
+	// The changed lines, the same-named lines left alone and the docs still
+	// naming it are quoted: given counts and paths, agents ran git diff and
+	// grep to see them, one or two more turns per rename
+	// (docs/benchmarks/claude-2026-12-18.md).
+	var message strings.Builder
+	fmt.Fprintf(&message, "Edits are already written: %v edit(s) in %v file(s).", data["edit_count"], data["file_count"])
 	if n := notRenamedCount(data["mentions"]); n > 0 {
 		// Doc comments and test titles that spell the old name were left
 		// behind by the LSP rename; agents grepped and sed-edited them.
-		compact["mentions"] = map[string]any{"count": n, "paths": notRenamedPaths(data["mentions"])}
-		head += fmt.Sprintf(" Comments and strings naming it in the edited files were updated too (%d lines).", n)
+		fmt.Fprintf(&message, " Comments and strings naming it in the edited files were updated too (%d lines).", n)
 	}
 	if tagged, _ := data["build_tag_edits"].(map[string]any); tagged != nil {
 		// gopls does not load files behind build tags; their calls were
 		// rewritten as text (agents otherwise sed-edited them and ran
 		// `go vet -tags … ./...` for minutes).
-		compact["build_tag_edits"] = tagged
-		head += fmt.Sprintf(" Uses in files behind build tags, which the language server does not load, were rewritten too (%d).", notRenamedCount(tagged))
+		fmt.Fprintf(&message, " Uses in files behind build tags, which the language server does not load, were rewritten too (%d).", notRenamedCount(tagged))
 	}
-	raw, err := json.Marshal(compact)
+	message.WriteString("\n")
+	if changed, _ := data["changed_lines"].(map[string]any); changed != nil && notRenamedCount(changed) > 0 {
+		message.WriteString("Changed lines, as written now:\n")
+		writeQuotedLines(&message, changed)
+	} else {
+		for _, f := range fileSummaries(data["files"]) {
+			fmt.Fprintf(&message, "%v (%v)\n", f["path"], f["edit_count"])
+		}
+	}
+	// The leftover scan is a whole-project text search for the old name.
+	// Saying so, and saying it when nothing is left, is what stops the agent
+	// from grepping again after the rename (claude-fastapi-v8: every session
+	// re-ran grep, and zsh's unquoted --include=*.py cost one more turn).
+	left, _ := data["not_renamed"].(map[string]any)
+	old := fmt.Sprint(data["old_name"])
+	if left != nil {
+		n := notRenamedCount(left)
+		scope := "Text search of every source file in the project"
+		if left["incomplete"] == true {
+			scope = "Partial text search (the project exceeded the scan limit)"
+		}
+		switch {
+		case n == 0 && left["incomplete"] != true:
+			fmt.Fprintf(&message, "%s: no source line still spells %s.", scope, old)
+		case n == 0:
+			fmt.Fprintf(&message, "%s: no line found still spelling %s.", scope, old)
+		default:
+			fmt.Fprintf(&message, "%s: these %d line(s) still spell %s and were not renamed, because the language server did not resolve them to this symbol (same-named declarations and their uses).", scope, n, old)
+			if left["incomplete"] != true {
+				message.WriteString(" No other source line spells it.")
+			}
+		}
+		if others := notRenamedCount(map[string]any{"count": left["other_declarations"]}); others > 0 {
+			fmt.Fprintf(&message, " %d more line(s) use other declarations of the same name in files the server loaded.", others)
+		}
+		if quotedLinesHave(left, "build_tag") {
+			message.WriteString(" A line marked build tag is in a file the server does not load and may be a real use to edit by hand.")
+		}
+		message.WriteString("\n")
+		writeQuotedLines(&message, left)
+	}
+	if docs, _ := left["docs"].(map[string]any); docs != nil {
+		// No server renames prose; agents grepped for it after every rename.
+		fmt.Fprintf(&message, "Docs still naming it, not edited: %v line(s) in %v file(s).\n", docs["count"], docs["file_count"])
+		writeQuotedLines(&message, docs)
+		if shown := len(quotedLines(docs)); shown < notRenamedCount(docs) {
+			paths := stringItems(docs["paths"])
+			if fmt.Sprint(len(paths)) != fmt.Sprint(docs["file_count"]) {
+				paths = append(paths, "…")
+			}
+			fmt.Fprintf(&message, "Files: %s\n", strings.Join(paths, ", "))
+		}
+	}
+	return strings.TrimRight(message.String(), "\n"), true
+}
+
+// quotedLines decodes a {lines: [{path, line, text}]} report.
+func quotedLines(raw any) []map[string]any {
+	body, _ := raw.(map[string]any)
+	encoded, err := json.Marshal(body["lines"])
 	if err != nil {
-		return "", false
+		return nil
 	}
-	next := " Verify with check_errors(), then run the tests of the changed packages.\n"
-	if notRenamedCount(data["not_renamed"]) > 0 {
-		next = " not_renamed lists lines still spelling the old name: same-named declarations stay; a line in a file behind a build tag may be a real use to edit by hand." + next
+	var lines []map[string]any
+	if json.Unmarshal(encoded, &lines) != nil {
+		return nil
 	}
-	return head + next + string(raw), true
+	return lines
+}
+
+func quotedLinesHave(raw any, key string) bool {
+	for _, line := range quotedLines(raw) {
+		if line[key] == true {
+			return true
+		}
+	}
+	return false
+}
+
+// referenceMentionLines caps the non-use lines quoted after a reference
+// list; past it only their count is given.
+const referenceMentionLines = 8
+
+// writeReferenceMentions states what a text search finds beyond the
+// references: agents grepped for it after a complete list, one turn each
+// (claude-fastapi-final, fastapi-kwarg).
+func writeReferenceMentions(out *strings.Builder, mentions map[string]any) {
+	name := fmt.Sprint(mentions["name"])
+	scope := "Text search of every source file in the project"
+	if mentions["incomplete"] == true {
+		scope = "Partial text search (the project exceeded the scan limit)"
+	}
+	n := notRenamedCount(mentions)
+	switch {
+	case n == 0 && mentions["incomplete"] == true:
+		fmt.Fprintf(out, "%s: no other line found spelling %s.", scope, name)
+	case n == 0:
+		fmt.Fprintf(out, "%s: no other line spells %s.", scope, name)
+	case n <= referenceMentionLines:
+		fmt.Fprintf(out, "%s: %d other line(s) spell %s and are not uses of this symbol (same-named symbols, comments, strings):", scope, n, name)
+	default:
+		fmt.Fprintf(out, "%s: %d other lines spell %s and are not uses of this symbol (same-named symbols, comments, strings); not listed.", scope, n, name)
+	}
+	if others := notRenamedCount(map[string]any{"count": mentions["other_declarations"]}); others > 0 {
+		fmt.Fprintf(out, " %d more line(s) use other declarations of the same name.", others)
+	}
+	out.WriteString("\n")
+	if n > 0 && n <= referenceMentionLines {
+		writeQuotedLines(out, mentions)
+	}
+	if docs, _ := mentions["docs"].(map[string]any); docs != nil {
+		fmt.Fprintf(out, "Docs naming it: %v line(s) in %v file(s).\n", docs["count"], docs["file_count"])
+		writeQuotedLines(out, docs)
+	} else if mentions["incomplete"] != true {
+		out.WriteString("No doc file (.md, .rst, .adoc, .txt) names it.\n")
+	}
+}
+
+// writeQuotedLines prints path:line: text, then how many were not quoted.
+func writeQuotedLines(out *strings.Builder, raw any) {
+	lines := quotedLines(raw)
+	for _, line := range lines {
+		if line["line"] == nil {
+			fmt.Fprintf(out, "  %v\n", line["path"])
+			continue
+		}
+		mark := ""
+		if line["build_tag"] == true {
+			mark = " [build tag]"
+		}
+		fmt.Fprintf(out, "  %v:%v:%s %v\n", line["path"], line["line"], mark, line["text"])
+	}
+	if more := notRenamedCount(raw) - len(lines); more > 0 && len(lines) > 0 {
+		fmt.Fprintf(out, "  (%d more)\n", more)
+	}
+}
+
+// fileSummaries decodes the per-file edit counts of a rename.
+func fileSummaries(raw any) []map[string]any {
+	encoded, err := json.Marshal(raw)
+	if err != nil {
+		return nil
+	}
+	var files []map[string]any
+	if json.Unmarshal(encoded, &files) != nil {
+		return nil
+	}
+	return files
 }
 
 // renderRenamePreview withholds the edit list. Showing sample edits made the
@@ -153,6 +284,7 @@ func renderAgentSourceResponse(name string, data map[string]any) (string, bool) 
 	var output strings.Builder
 	// Avoid repeating the same LSP declaration source in one readable reply.
 	// This map exists only during response rendering.
+	seenMembers := map[string]string{}
 	seenSource := make(map[string]string)
 	fmt.Fprintf(&output, "## %s — %d result(s)\n", name, len(items))
 	if total, ok := data["total_matches"].(int); ok {
@@ -231,10 +363,21 @@ func renderAgentSourceResponse(name string, data map[string]any) (string, bool) 
 				continue
 			}
 			preview, _ := item["preview"].(string)
-			preview = strings.TrimSpace(preview)
+			first, rest, _ := strings.Cut(preview, "\n")
 			text := fmt.Sprintf("%s:%d", path, line)
-			if preview != "" {
-				text += ": " + preview
+			if first = strings.TrimSpace(first); first != "" {
+				text += ": " + first
+			}
+			// The rest of a multi-line call, numbered so an edit can address it.
+			if rest != "" {
+				for i, more := range strings.Split(rest, "\n") {
+					text += fmt.Sprintf("\n    %d: %s", line+i+1, strings.TrimSpace(more))
+				}
+			}
+			// The lines around a use, when the list has only a few
+			// (relation_preview.go attachUseContext).
+			for _, around := range stringItems(item["context"]) {
+				text += "\n    " + around
 			}
 			locations = append(locations, referenceLine{path: path, line: line, text: text})
 		}
@@ -253,6 +396,16 @@ func renderAgentSourceResponse(name string, data map[string]any) (string, bool) 
 			seenLine[key] = true
 			output.WriteString(location.text)
 			output.WriteByte('\n')
+		}
+		// A short list comes with the declaration being changed.
+		if decl, _ := data["declaration"].(map[string]any); decl != nil {
+			fmt.Fprintf(&output, "Declaration (not a use), %v:%v-%v:\n", decl["path"], decl["start"], decl["end"])
+			for _, line := range stringItems(decl["lines"]) {
+				output.WriteString("    " + line + "\n")
+			}
+		}
+		if mentions, _ := data["text_mentions"].(map[string]any); mentions != nil && !truncated {
+			writeReferenceMentions(&output, mentions)
 		}
 		// An aliased import is two hits on one line; the header counts the
 		// lines the agent reads so the two numbers agree.
@@ -337,6 +490,18 @@ func renderAgentSourceResponse(name string, data map[string]any) (string, bool) 
 		output.WriteByte('\n')
 		if symbolPath, ok := item["symbol_path"].(string); ok && symbolPath != "" {
 			fmt.Fprintf(&output, "Symbol path: %s\n", symbolPath)
+		}
+		if members := stringItems(item["members"]); len(members) > 0 {
+			// Repeated class shapes (generated slots, copies) are shown once.
+			key := strings.ReplaceAll(strings.Join(members, "\n"), symbolName, "\x00")
+			if first, seen := seenMembers[key]; seen && symbolName != "" {
+				fmt.Fprintf(&output, "Same members and lines as %s.\n", first)
+			} else {
+				seenMembers[key] = fmt.Sprintf("%s (%s)", symbolName, path)
+				for _, member := range members {
+					fmt.Fprintf(&output, "  %s\n", member)
+				}
+			}
 		}
 		if raw, ok := item["source_range"].(map[string]any); ok {
 			if start, ok := raw["start"].(map[string]any); ok {
@@ -632,4 +797,21 @@ func renderCallsOnLine(output *strings.Builder, data map[string]any) bool {
 		fmt.Fprintf(output, "Declaration of %s itself:\n", notCalled)
 	}
 	return true
+}
+
+// stringItems reads a JSON-decoded or native string list.
+func stringItems(raw any) []string {
+	switch v := raw.(type) {
+	case []string:
+		return v
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, x := range v {
+			if s, ok := x.(string); ok {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	return nil
 }

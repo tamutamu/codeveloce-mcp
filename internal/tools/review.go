@@ -210,6 +210,11 @@ func (r *reviewReport) diagnostics(ctx context.Context, e *Engine, changed map[s
 	for _, p := range out["files"].([]string) {
 		r.checked[p] = true
 	}
+	// Importers that import nothing whose type changed cannot have an error
+	// from the change; check_errors left them out for that reason.
+	for _, p := range out["unaffected_files"].([]string) {
+		r.checked[p] = true
+	}
 	for _, p := range out["build_tagged"].([]string) {
 		r.warn(p + ": build tags not checked")
 	}

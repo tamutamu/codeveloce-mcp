@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -652,8 +653,11 @@ func (e *Engine) Relationship(ctx context.Context, name, method, cap string, in 
 	}
 	switch view {
 	case "lines":
-		if err := e.populateLocationPreviews(locs); err != nil {
+		if err := e.populateLinePreviews(locs, name == "find_references"); err != nil {
 			return nil, err
+		}
+		if name == "find_implementations" {
+			e.attachImplementationMembers(ctx, locs)
 		}
 	case "source":
 		sourceLimit, err := e.relationSourceLimit(in, view)
@@ -662,7 +666,18 @@ func (e *Engine) Relationship(ctx context.Context, name, method, cap string, in 
 		}
 		e.populateLocationSources(ctx, locs, maxLines, sourceLimit)
 	}
-	return map[string]any{"locations": locs, "meta": core.Meta{Complete: !tr, Truncated: tr}}, nil
+	out := map[string]any{"locations": locs, "meta": core.Meta{Complete: !tr, Truncated: tr}}
+	if name == "find_references" && view == "lines" && slices.ContainsFunc(locs, func(l core.Location) bool { return l.Context != nil }) {
+		if decl := e.referenceDeclaration(ctx, p, s, d, pos); decl != nil {
+			out["declaration"] = decl
+		}
+	}
+	if name == "find_references" && view == "lines" && !tr {
+		if mentions := e.referenceTextMentions(ctx, p, s, d, pos, in, locs); mentions != nil {
+			out["text_mentions"] = mentions
+		}
+	}
+	return out, nil
 }
 
 func uniqueReferenceFilePaths(locs []core.Location, limit int) ([]string, bool) {

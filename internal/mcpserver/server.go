@@ -1,12 +1,14 @@
 package mcpserver
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
+	"os"
 	"runtime/debug"
 	"strings"
 
@@ -44,15 +46,18 @@ func NewWithOptions(engine *tools.Engine, version, resultFormat string) *mcp.Ser
 	}, &mcp.ServerOptions{Instructions: serverInstructions})
 	var history histories
 	catalog := definitions()
-	var references definition
+	var references, checkErrors definition
 	for _, d := range catalog {
-		if d.name == "find_references" {
+		switch d.name {
+		case "find_references":
 			references = d
+		case "check_errors":
+			checkErrors = d
 		}
 	}
 	for _, d := range catalog {
 		def := d
-		s.AddTool(&mcp.Tool{Name: def.name, Title: toolTitle(def.name), Description: def.description, InputSchema: def.schema, OutputSchema: outputSchemaForFormat(resultFormat), Annotations: toolAnnotations(def.name)}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		s.AddTool(&mcp.Tool{Name: def.name, Title: toolTitle(def.name), Description: def.description, InputSchema: def.schema, OutputSchema: outputSchemaForFormat(resultFormat), Annotations: toolAnnotations(def.name), Meta: alwaysLoad}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			var in map[string]any
 			if len(req.Params.Arguments) > 0 {
 				if err := json.Unmarshal(req.Params.Arguments, &in); err != nil {
@@ -69,7 +74,20 @@ func NewWithOptions(engine *tools.Engine, version, resultFormat string) *mcp.Ser
 			}
 			// Target resolution fills in inferred positions. Replay only the original question.
 			original := maps.Clone(in)
+			// An applied rename reports the errors it introduced. The engine
+			// keeps the content it replaced, so errors the files already had
+			// are not mistaken for new ones (FastAPI: 3 Pyright errors that
+			// predate the rename sent the agent to git diff).
+			renameCheck := def.name == "rename_symbol" && in["apply"] == true && in["uses_only"] != true && resultFormat == "readable"
+			if renameCheck {
+				in["keep_original"] = true
+			}
 			out, err := def.call(ctx, engine, in)
+			var originals map[string][]byte
+			if out != nil {
+				originals, _ = out["original_contents"].(map[string][]byte)
+				delete(out, "original_contents")
+			}
 			if err != nil {
 				if resultFormat == "readable" {
 					return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: readableError(def.name, err)}}, IsError: true}, nil
@@ -84,7 +102,15 @@ func NewWithOptions(engine *tools.Engine, version, resultFormat string) *mcp.Ser
 			}
 			if resultFormat == "readable" && def.name == "rename_symbol" {
 				if text, ok := renderAppliedRename(out); ok {
-					return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}, nil
+					// The agent checked errors in a turn of its own after every
+					// rename (about 20k tokens of resent context); report them here.
+					names := renameNames(original, out)
+					declaring, _ := original["path"].(string)
+					member := strings.Contains(fmt.Sprint(original["symbol_path"]), ".")
+					if note := renameNeedsNoCheck(out, originals, names, engine.WS.Normalize(declaring), member); note != "" {
+						return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text + "\n" + note}}}, nil
+					}
+					return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text + "\n" + checkAfterEdit(ctx, req.Session, engine, &history, checkErrors, editedPaths(out), originals, names)}}}, nil
 				}
 				if text, ok := renderRenamePreview(out); ok {
 					return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}, nil
@@ -158,6 +184,233 @@ func prepareRelationInput(name string, in map[string]any) {
 		in["relation_view"] = "lines"
 	}
 }
+
+// checkAfterEdit runs check_errors on the changed files after a rename wrote
+// them and returns its readable report. A rename rewrites identifiers only, so
+// what it breaks is on a line it rewrote or names the symbol (an unresolved
+// old name, a missing or colliding member). Other diagnostics are left out
+// and counted. Files with diagnostics of the first kind are checked again
+// with the content the rename replaced (originals), and what they reported
+// then is dropped too: it predates the edit (FastAPI's override errors name
+// SecurityBase). Checking every file before the write cost Pyright 4 s per
+// rename even when nothing was wrong.
+func checkAfterEdit(ctx context.Context, session *mcp.ServerSession, engine *tools.Engine, history *histories, def definition, paths []string, originals map[string][]byte, names renamePair) string {
+	in := map[string]any{}
+	if len(paths) > 0 {
+		in["paths"] = paths
+	}
+	out, err := def.call(ctx, engine, in)
+	if err != nil {
+		return readableError(def.name, err)
+	}
+	if len(originals) > 0 && engine != nil {
+		if suspects := dropUnrelated(out, names, changedLines(engine, originals)); len(suspects) > 0 {
+			if before, ok := engine.DiagnosticsWithContent(ctx, originals, suspects); ok {
+				dropOldErrors(out, map[string]any{"diagnostics": before}, names.toOld())
+			}
+		}
+	}
+	history.observe(ctx, session, engine, def, in, out)
+	out["after_rename"] = true
+	if text, ok := renderAssist(def.name, out); ok {
+		return text
+	}
+	return ""
+}
+
+// renameNeedsNoCheck returns why an applied rename needs no type check, or
+// "". The server rewrote only uses it resolved, so what a rename can break in
+// the edited files is a collision with a name they already had. When the new
+// name was spelled nowhere in them, there is none to find, and re-checking
+// cost Pyright 5 s on FastAPI's 7000-line routing.py. Files rewritten as text
+// (Go build tags) are always checked.
+//
+// A member (symbol_path Type.member) lives in its type's namespace: a local
+// variable of that spelling elsewhere cannot collide with it (routing.py has
+// route_path locals), so outside the declaring file only `.name` counts.
+func renameNeedsNoCheck(out map[string]any, originals map[string][]byte, names renamePair, declaring string, member bool) string {
+	if len(originals) == 0 || names.new == "" || out["build_tag_edits"] != nil {
+		return ""
+	}
+	for path, content := range originals {
+		if !member || path == declaring {
+			if tools.SpellsIdentifier(content, names.new) {
+				return ""
+			}
+		} else if tools.SpellsIdentifier(content, names.new) && bytes.Contains(content, []byte("."+names.new)) {
+			return ""
+		}
+	}
+	if member {
+		return fmt.Sprintf("No type check needed: %s was not a name in %s and no edited file accessed .%s before, so the rename cannot collide with another member, and every line it rewrote is a use the language server resolved.", names.new, declaring, names.new)
+	}
+	return fmt.Sprintf("No type check needed: no edited file used the name %s before, so the rename cannot collide there, and every line it rewrote is a use the language server resolved.", names.new)
+}
+
+// renamePair is the old and new name of an applied rename.
+type renamePair struct{ old, new string }
+
+// toOld maps the new name back to the old one in diagnostic messages.
+func (p renamePair) toOld() *strings.Replacer {
+	if p.old == "" || p.new == "" {
+		return strings.NewReplacer()
+	}
+	return strings.NewReplacer(p.new, p.old)
+}
+
+// names reports whether message spells either name as a whole identifier.
+func (p renamePair) named(message string) bool {
+	for _, name := range []string{p.old, p.new} {
+		if name == "" {
+			return true
+		}
+		for rest := message; ; {
+			i := strings.Index(rest, name)
+			if i < 0 {
+				break
+			}
+			end := i + len(name)
+			if (i == 0 || !identifierRune(rest[i-1])) && (end == len(rest) || !identifierRune(rest[end])) {
+				return true
+			}
+			rest = rest[end:]
+		}
+	}
+	return false
+}
+
+func identifierRune(b byte) bool {
+	return b == '_' || b == '$' || b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= 0x80
+}
+
+// changedLines maps each rewritten file to the lines whose text differs from
+// the content the rename replaced; nil for a file whose line count changed.
+func changedLines(engine *tools.Engine, originals map[string][]byte) map[string]map[int]bool {
+	out := map[string]map[int]bool{}
+	for rel, old := range originals {
+		full, err := engine.WS.Resolve(rel)
+		if err != nil {
+			continue
+		}
+		now, err := os.ReadFile(full)
+		if err != nil {
+			continue
+		}
+		before, after := bytes.Split(old, []byte("\n")), bytes.Split(now, []byte("\n"))
+		if len(before) != len(after) {
+			out[rel] = nil
+			continue
+		}
+		lines := map[int]bool{}
+		for i := range after {
+			if !bytes.Equal(before[i], after[i]) {
+				lines[i+1] = true
+			}
+		}
+		out[rel] = lines
+	}
+	return out
+}
+
+// dropUnrelated removes the diagnostics a rename cannot have caused: not on a
+// line it rewrote and not naming the symbol. It counts the errors among them
+// and returns the files left with diagnostics that may be the rename's.
+func dropUnrelated(out map[string]any, names renamePair, changed map[string]map[int]bool) []string {
+	ds, _ := out["diagnostics"].([]core.Diagnostic)
+	kept := ds[:0:0]
+	unrelated := 0
+	seen := map[string]bool{}
+	var suspects []string
+	for _, d := range ds {
+		lines, known := changed[d.Path]
+		related := !known || lines == nil || lines[d.Range.Start.Line] || names.named(d.Message)
+		if !related {
+			if d.Severity == "error" {
+				unrelated++
+			}
+			continue
+		}
+		kept = append(kept, d)
+		if !seen[d.Path] {
+			seen[d.Path] = true
+			suspects = append(suspects, d.Path)
+		}
+	}
+	out["diagnostics"] = kept
+	if unrelated > 0 {
+		out["unrelated_in_changed"] = unrelated
+	}
+	return suspects
+}
+
+// renameNames reads the old and new name of a rename.
+func renameNames(in, out map[string]any) renamePair {
+	oldName, _ := in["symbol_path"].(string)
+	if i := strings.LastIndexAny(oldName, "./"); i >= 0 {
+		oldName = oldName[i+1:]
+	}
+	if engineOld, _ := out["old_name"].(string); engineOld != "" {
+		oldName = engineOld
+	}
+	newName, _ := out["new_name"].(string)
+	return renamePair{old: oldName, new: newName}
+}
+
+// dropOldErrors removes the diagnostics a file already had before the edit:
+// same file, line, column and message once the new name is read as the old.
+// A rename does not move lines, so the keys still match.
+func dropOldErrors(after, before map[string]any, names *strings.Replacer) {
+	if before == nil {
+		return
+	}
+	key := func(d core.Diagnostic) string {
+		return fmt.Sprintf("%s:%d:%d:%s", d.Path, d.Range.Start.Line, d.Range.Start.Column, names.Replace(d.Message))
+	}
+	old := map[string]int{}
+	prior, _ := before["diagnostics"].([]core.Diagnostic)
+	for _, d := range prior {
+		old[key(d)]++
+	}
+	now, _ := after["diagnostics"].([]core.Diagnostic)
+	kept := now[:0:0]
+	dropped := 0
+	for _, d := range now {
+		if k := key(d); old[k] > 0 {
+			old[k]--
+			if d.Severity == "error" {
+				dropped++
+			}
+			continue
+		}
+		kept = append(kept, d)
+	}
+	after["diagnostics"] = kept
+	if dropped > 0 {
+		after["preexisting_in_changed"] = dropped
+	}
+}
+
+// editedPaths lists the files of a rename result.
+func editedPaths(out map[string]any) []string {
+	raw, _ := json.Marshal(out["files"])
+	var files []struct {
+		Path string `json:"path"`
+	}
+	_ = json.Unmarshal(raw, &files)
+	paths := make([]string, 0, len(files))
+	for _, f := range files {
+		if f.Path != "" {
+			paths = append(paths, f.Path)
+		}
+	}
+	return paths
+}
+
+// alwaysLoad keeps every tool in Claude Code's first prompt. Deferred tools
+// cost a ToolSearch turn (about 20k tokens of resent context) before the first
+// call, and a tool the agent did not plan for was never loaded at all
+// (docs/benchmarks/claude-2026-12-18.md). Thirteen lean schemas cost less.
+var alwaysLoad = mcp.Meta{"anthropic/alwaysLoad": true}
 
 func toolAnnotations(name string) *mcp.ToolAnnotations {
 	closedWorld := false

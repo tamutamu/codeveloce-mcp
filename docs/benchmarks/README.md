@@ -15,9 +15,9 @@ The numbers in the top-level README come from `compare_claude.py`. It runs Claud
 | `baseline` | Claude Code alone |
 | `lsp` | Claude Code's built-in `LSP` tool, with the server configuration of the official `typescript-lsp` / `gopls-lsp` plugin (`lsp-plugins/`, loaded with `--plugin-dir`) |
 | `mcp` | codeveloce-mcp, started by the session |
-| `mcp-warm` | codeveloce-mcp with `--shared`, the daemon already started for the clone, as a second session in a repository finds it |
+| `mcp-warm` | codeveloce-mcp with `--shared`, the daemon already started for the clone, as a second session in a repository finds it: after the warm-up call the harness waits until the daemon's language servers have used no CPU for 3 s (Pyright's background analysis of FastAPI takes about 75 s; before 19 December it did not wait, and tsserver's project load still ran during the agent's first test) |
 
-`mcp` and `mcp-warm` also get the usage block that `setup --apply` writes to `~/.claude/CLAUDE.md`, passed with `--append-system-prompt`.
+`mcp` and `mcp-warm` also get the usage block that `setup --apply` writes to `~/.claude/CLAUDE.md`, passed with `--append-system-prompt`. `COMPARE_NO_GUIDANCE=1` leaves it out, to measure the tools alone.
 
 ## Grading
 

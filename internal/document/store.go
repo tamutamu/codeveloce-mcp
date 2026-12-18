@@ -47,11 +47,15 @@ type Store struct {
 	// file comes back (tsserver: "Cannot find module"), so it is opened again
 	// once it exists.
 	gone map[string]*entry
+	// reappeared records the servers that got such a document back. Opening
+	// it is not enough for tsserver: an importer's failed module lookup stays
+	// cached until its file watcher fires, so the caller reloads the project.
+	reappeared map[Notifier]bool
 }
 
 // NewStore creates an empty document store.
 func NewStore() *Store {
-	return &Store{docs: map[string]*entry{}, gone: map[string]*entry{}}
+	return &Store{docs: map[string]*entry{}, gone: map[string]*entry{}, reappeared: map[Notifier]bool{}}
 }
 
 // Sync opens a new document or sends its latest content to the language server.
@@ -170,6 +174,7 @@ func (s *Store) refreshOthers(n Notifier, except string) error {
 			continue
 		}
 		delete(s.gone, path)
+		s.reappeared[n] = true
 		b, err := os.ReadFile(path)
 		if err != nil || !utf8.Valid(b) || path == except {
 			continue
@@ -247,3 +252,13 @@ func fileURI(path string) string {
 // FileURI is the URI this store uses for path, for requests about a file it
 // has not opened.
 func FileURI(path string) string { return fileURI(path) }
+
+// TakeReappeared reports whether a document closed because its file was
+// deleted was opened again on n since the last call, and forgets it.
+func (s *Store) TakeReappeared(n Notifier) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	back := s.reappeared[n]
+	delete(s.reappeared, n)
+	return back
+}

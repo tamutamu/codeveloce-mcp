@@ -130,6 +130,17 @@ func (t *Transport) Request(ctx context.Context, method string, params any, resu
 		return io.EOF
 	}
 }
+
+// Send writes a request and does not wait for its response, which Run then
+// drops (no pending entry). For a request the server keeps open, such as
+// Pyright's workspace/diagnostic, whose effect is what matters.
+func (t *Transport) Send(method string, params any) error {
+	t.pendingMu.Lock()
+	t.nextID++
+	id := t.nextID
+	t.pendingMu.Unlock()
+	return t.write(Message{JSONRPC: "2.0", ID: &id, Method: method, Params: mustJSON(params)})
+}
 func (t *Transport) Notify(method string, params any) error {
 	return t.write(Message{JSONRPC: "2.0", Method: method, Params: mustJSON(params)})
 }

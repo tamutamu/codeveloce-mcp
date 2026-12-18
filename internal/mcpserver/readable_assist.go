@@ -135,16 +135,30 @@ func renderCheckErrors(data map[string]any) string {
 		sort.Strings(list)
 		fmt.Fprintf(&b, "Errors these changed files already had before the change: %s. That many of the errors listed for them may be old ones; compare before fixing.\n", strings.Join(list, ", "))
 	}
+	if n := num(data["preexisting_in_changed"]); n > 0 {
+		fmt.Fprintf(&b, "%d error(s) these files already had before the edit are not listed.\n", n)
+	}
+	if n := num(data["unaffected_dependents"]); n > 0 {
+		fmt.Fprintf(&b, "%d importing file(s) were not checked: nothing they import changed its type.\n", n)
+	}
+	if n := num(data["unrelated_in_changed"]); n > 0 {
+		fmt.Fprintf(&b, "%d error(s) not on a renamed line and not naming the symbol are not listed: a rename does not cause those.\n", n)
+	}
 	if n := num(data["preexisting_errors"]); n > 0 {
 		fmt.Fprintf(&b, "%d error(s) in importing files were already there before this change and are not listed.\n", n)
 	}
 	if n := num(data["warnings_omitted"]); n > 0 {
 		fmt.Fprintf(&b, "%d warning(s) in importing files you did not edit are not listed.\n", n)
 	}
-	if num(data["dependents"]) > 0 && metaIndicatesComplete(data) {
+	if num(data["dependents"])+num(data["unaffected_dependents"]) > 0 && metaIndicatesComplete(data) {
 		// Repository-wide build/vet runs took minutes per session on Hugo
 		// and found nothing this check had not.
 		b.WriteString("This covers the compile and vet errors a repository-wide build (go build/vet ./..., tsc) would report for this change; do not run one. Run the tests of the changed packages.\n")
+	} else if data["after_rename"] == true {
+		// The rename's own report states scope, not a task: whether to run
+		// tests is the task's call (the instruction made the agent run them
+		// where the task did not ask).
+		b.WriteString("Only the renamed files were checked.\n")
 	} else {
 		b.WriteString("Only these files were checked; run the tests before finishing.\n")
 	}

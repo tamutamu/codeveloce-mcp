@@ -9,6 +9,7 @@ import (
 
 	"github.com/tamutamu/codeveloce-mcp/internal/core"
 	"github.com/tamutamu/codeveloce-mcp/internal/document"
+	"github.com/tamutamu/codeveloce-mcp/internal/language"
 	"github.com/tamutamu/codeveloce-mcp/internal/lsp/protocol"
 	"github.com/tamutamu/codeveloce-mcp/internal/lsp/session"
 )
@@ -208,4 +209,87 @@ func (e *Engine) askBaseline(ctx context.Context, changed, suspects, counted []c
 		}
 	}
 	return true
+}
+
+// DiagnosticsWithContent returns what the servers report for paths while they
+// are shown contents (repo-relative path -> text) in place of those files on
+// disk, then gives the servers the disk content back. An applied rename asks
+// it for the files that have errors after the write, with the content the
+// rename replaced, so errors the files already had are not reported as the
+// rename's. Checking every edited file before writing cost Pyright about 4 s
+// per rename on FastAPI, even when nothing was wrong afterwards. ok is false
+// when that cannot be determined.
+func (e *Engine) DiagnosticsWithContent(ctx context.Context, contents map[string][]byte, paths []string) ([]core.Diagnostic, bool) {
+	if len(contents) == 0 || len(contents) > baselineMaxChanged {
+		return nil, false
+	}
+	jobs := map[string]checkJob{}
+	for rel := range contents {
+		p, err := language.FromPath(rel)
+		if err != nil {
+			return nil, false
+		}
+		s, err := e.Sessions.ForPath(p.SessionKey, rel)
+		if err != nil {
+			return nil, false
+		}
+		full, err := e.WS.Resolve(rel)
+		if err != nil {
+			return nil, false
+		}
+		j := checkJob{rel: rel, full: full, languageID: p.LanguageID, key: p.SessionKey, s: s}
+		if !j.pulls() {
+			return nil, false
+		}
+		jobs[rel] = j
+	}
+	var asked []checkJob
+	for _, rel := range paths {
+		j, ok := jobs[rel]
+		if !ok {
+			return nil, false
+		}
+		asked = append(asked, j)
+	}
+	e.OverlayMu.Lock()
+	defer e.OverlayMu.Unlock()
+	// Whatever happens below, the servers get the files' real content back.
+	defer func() {
+		for _, j := range jobs {
+			_, _ = e.Docs.Sync(context.WithoutCancel(ctx), j.s, j.full, j.languageID)
+		}
+	}()
+	for rel, j := range jobs {
+		if err := e.Docs.Overlay(j.s, j.full, j.languageID, contents[rel]); err != nil {
+			return nil, false
+		}
+	}
+	var (
+		mu  sync.Mutex
+		wg  sync.WaitGroup
+		out []core.Diagnostic
+		ok  = true
+	)
+	sem := make(chan struct{}, checkErrorsParallel)
+	for _, j := range asked {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			ds, err := e.jobDiagnostics(ctx, j)
+			mu.Lock()
+			defer mu.Unlock()
+			if err != nil {
+				ok = false
+				return
+			}
+			out = append(out, ds...)
+		}()
+	}
+	wg.Wait()
+	if !ok || ctx.Err() != nil {
+		return nil, false
+	}
+	return out, true
 }

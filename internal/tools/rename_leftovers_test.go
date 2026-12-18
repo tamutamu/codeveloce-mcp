@@ -4,7 +4,9 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/tamutamu/codeveloce-mcp/internal/config"
 	"github.com/tamutamu/codeveloce-mcp/internal/core"
@@ -87,5 +89,37 @@ func TestRenameLeftoversListsOnlyFilesTheServerSkipped(t *testing.T) {
 	}
 	if deploy := lines[0]; deploy["path"] != "deploy/deploy.go" || deploy["line"] != 7 || deploy["build_tag"] != true {
 		t.Fatalf("build-tagged caller not reported: %#v", lines)
+	}
+	docs, _ := out["docs"].(map[string]any)
+	if docs["count"] != 1 || docs["file_count"] != 1 || len(docs["paths"].([]string)) != 1 {
+		t.Fatalf("documentation mention not reported: %#v", out["docs"])
+	}
+	if lines, _ := docs["lines"].([]map[string]any); len(lines) != 1 || lines[0]["path"] != "README.md" || lines[0]["line"] != 1 {
+		t.Fatalf("documentation line not quoted: %#v", docs["lines"])
+	}
+}
+
+func TestRenameChangedLinesQuoteTheWrittenText(t *testing.T) {
+	got := renameChangedLines([]plannedEditFile{
+		{path: "a.ts", original: []byte("import { old } from './x'\nkeep()\nold()\n"), updated: []byte("import { next } from './x'\nkeep()\nnext()\n")},
+		{path: "b.ts", original: []byte("old\n"), updated: []byte("next\nmore\n")},
+	})
+	lines, _ := got["lines"].([]map[string]any)
+	if got["count"] != 3 || len(lines) != 3 {
+		t.Fatalf("got %v", got)
+	}
+	if lines[0]["line"] != 1 || lines[0]["text"] != "import { next } from './x'" || lines[1]["line"] != 3 {
+		t.Fatalf("changed lines: %v", lines)
+	}
+	if lines[2]["path"] != "b.ts" || lines[2]["line"] != nil {
+		t.Fatalf("a file whose line count changed is listed by path: %v", lines[2])
+	}
+}
+
+func TestClipLineCutsAtARuneBoundary(t *testing.T) {
+	long := strings.Repeat("あ", 100)
+	got := clipLine([]byte(long))
+	if !utf8.ValidString(got) || !strings.HasSuffix(got, "…") || len(got) > renameLeftoverLineText+len("…") {
+		t.Fatalf("clipLine = %q", got)
 	}
 }
