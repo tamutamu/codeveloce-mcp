@@ -140,7 +140,7 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 	var waiting []pending
 	var found []core.Diagnostic
 	var warnings []string
-	var pull, push []job
+	var pull, push, deleted []job
 	var buildTagged []string
 	taggedDependents := 0
 	isDependentFile := make(map[string]bool, len(dependents))
@@ -177,6 +177,17 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 			continue
 		}
 		full, err := e.WS.Resolve(rel)
+		if err != nil && fromGit && filepath.IsLocal(rel) {
+			if _, statErr := os.Lstat(filepath.Join(e.WS.Root(), rel)); os.IsNotExist(statErr) {
+				// Deleted by the change: nothing to check in it, but the
+				// baseline must see it as it was, or its importers' errors
+				// all look new (not for TypeScript: see tsDeleted).
+				if !tsDeleted(filepath.Join(e.WS.Root(), rel), p.SessionKey) {
+					deleted = append(deleted, job{rel: rel, full: filepath.Join(e.WS.Root(), rel), languageID: p.LanguageID, key: p.SessionKey, s: s})
+				}
+				continue
+			}
+		}
 		if err != nil {
 			warnings = append(warnings, rel+": "+err.Error())
 			continue
@@ -423,6 +434,7 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 				changedJobs = append(changedJobs, j)
 			}
 		}
+		changedJobs = append(changedJobs, deleted...)
 		if len(suspects)+len(changedWithErrors) > 0 {
 			e.OverlayMu.RUnlock()
 			locked = false

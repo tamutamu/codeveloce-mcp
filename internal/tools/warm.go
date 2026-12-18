@@ -222,14 +222,18 @@ func (e *Engine) warmProjectTestCandidates(ctx context.Context, p language.Profi
 
 func isProjectTestFile(rel string) bool {
 	base := strings.ToLower(filepath.Base(rel))
-	switch {
-	case strings.HasSuffix(base, ".test.ts"), strings.HasSuffix(base, ".test.tsx"),
-		strings.HasSuffix(base, ".spec.ts"), strings.HasSuffix(base, ".spec.tsx"),
-		strings.HasSuffix(base, "_test.go"), strings.HasSuffix(base, "_test.py"):
+	if strings.HasSuffix(base, "_test.go") || strings.HasSuffix(base, ".py") && (strings.HasPrefix(base, "test_") || strings.HasSuffix(base, "_test.py")) {
 		return true
-	default:
-		return false
 	}
+	for _, kind := range []string{".test.", ".spec."} {
+		if i := strings.LastIndex(base, kind); i > 0 {
+			switch base[i+len(kind):] {
+			case "ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs":
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (e *Engine) warmProjectCandidates(ctx context.Context, p language.Profile, s *session.Session, name string, ignoreCase, onlyTests bool) error {

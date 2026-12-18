@@ -71,7 +71,7 @@ codeveloce-mcp shared stop      # stop them all
 - **Bounded project warm-up.** tsserver and Pyright only see opened files, so files that mention the target are opened under limits (40000 files, 512 MiB, 512 matching files), cached per query and invalidated on change. Past a limit, read tools return what they found marked `Incomplete`; `rename_symbol` fails instead.
 - **The agent decides.** Tools return facts for one question; they do not impose a workflow or synthesize opinions.
 
-See [SECURITY.md](../SECURITY.md) for the write and confinement model and [docs/evidence.md](evidence.md) for what the real-language-server tests prove.
+See [SECURITY.md](../SECURITY.md) for the write and confinement model.
 
 ## Supported languages
 
@@ -297,7 +297,6 @@ claude plugin install codeveloce-mcp@codeveloce-mcp
 
 The plugin includes the `/codeveloce-mcp-setup` skill. Run it from Claude Code to install the binary and verify LSPs from inside the agent. Codex includes the same skill as `$codeveloce-mcp-setup`. If you install the binary separately, it still needs to be resolvable by the MCP client or registered by absolute path; a session restart may be necessary.
 
-**Design reference:** [39 coding-agent actions mapped to required information and appropriate providers](agent-coding-information-needs.md). The [action-first MCP tool and small Codex A/B report (older architecture)](benchmarks/fastapi-codex-action-first-2026-10-25.md) includes direct wire-size checks and an independently graded two-task sample (4/4 passes); this preliminary sample is **not** evidence of universal productivity improvement. This is the source of truth for selecting LSP-derived information; file reading, Git, tests and judgment remain outside the MCP.
 
 ## LSP-backed editing
 
@@ -313,4 +312,4 @@ Before any write, every edit is validated: paths must stay inside the running wo
 
 - In one MCP session, ask for references, callers, implementations, a definition, symbol details or a followed definition. A later `check_errors` can report changes to earlier answers, even with zero diagnostics. Use `refresh_context=false` to skip refreshing on a call. A missing or incomplete answer is not proof that a caller disappeared.
 - `rename_symbol(path="billing/total.go", symbol_path="Total", new_name="InvoiceTotal", uses_only=true, apply=true)` redirects active Go references including test uses and function values. Both exported package functions must exist in that file. The server checks bindings and diagnostics in memory before applying. Check remaining references and run behavior tests. Build constraints can hide uses. Preview with `apply=false` if desired.
-- `review_changes()` compares staged, unstaged and untracked Go changes with Git HEAD. It inspects exported declarations and prioritizes diagnostics, related unchanged uses and tests. It extracts a temporary HEAD snapshot and runs language analysis. It does not run tests. Review candidates need human judgment. Check incomplete results and ambiguous moved lines before drawing conclusions.
+- `review_changes()` compares staged, unstaged and untracked Go, TypeScript and Python changes with Git HEAD. Declarations whose lines changed (from the server's document symbols and the diff), and declarations the change removed, are followed to their uses, implementations and tests; uses the diff already edited and import lines are left out. New errors come first, then unchanged uses, then tests. Removed declarations are resolved while the server briefly sees the committed content of the changed files (imports of a deleted TypeScript or Python file may not resolve to that content, so its importers can appear as new errors instead of uses). It does not run tests. Review candidates need human judgment. Check incomplete results and ambiguous moved lines before drawing conclusions.

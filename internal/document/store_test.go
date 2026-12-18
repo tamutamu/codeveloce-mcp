@@ -102,3 +102,54 @@ func TestTouchAlwaysNotifiesWithANewVersion(t *testing.T) {
 		t.Fatalf("unchanged touch = %+v %v %v", second, err, n.methods)
 	}
 }
+
+func TestCloseForgetsOverlaidDocument(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "gone.ts")
+	s := NewStore()
+	n := &recorder{}
+	if err := s.Overlay(n, path, "typescript", []byte("export const a = 1\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(n, path); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(n, path); err != nil {
+		t.Fatal(err)
+	}
+	if s.IsOpen(path) || len(n.methods) != 2 || n.methods[1] != "textDocument/didClose" {
+		t.Fatalf("open=%v methods=%v", s.IsOpen(path), n.methods)
+	}
+}
+
+func TestDeletedDocumentIsReopenedWhenItsFileReturns(t *testing.T) {
+	dir := t.TempDir()
+	gone, other := filepath.Join(dir, "api.ts"), filepath.Join(dir, "use.ts")
+	for _, p := range []string{gone, other} {
+		if err := os.WriteFile(p, []byte("export const a = 1\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := NewStore()
+	n := &recorder{}
+	if _, err := s.Sync(context.Background(), n, gone, "typescript"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(gone); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Sync(context.Background(), n, other, "typescript"); err != nil {
+		t.Fatal(err)
+	}
+	if s.IsOpen(gone) {
+		t.Fatal("deleted file still open")
+	}
+	if err := os.WriteFile(gone, []byte("export const a = 2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Sync(context.Background(), n, other, "typescript"); err != nil {
+		t.Fatal(err)
+	}
+	if !s.IsOpen(gone) || n.methods[len(n.methods)-1] != "textDocument/didOpen" || n.uris[len(n.uris)-1] != FileURI(gone) {
+		t.Fatalf("restored file not reopened: %v %v", n.methods, n.uris)
+	}
+}

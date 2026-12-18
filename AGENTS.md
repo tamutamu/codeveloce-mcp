@@ -28,7 +28,7 @@ The MCP exposes thirteen tools: `search_symbols`, `get_definition`, `find_refere
 - Cross-file rename: `rename_symbol(symbol_path, new_name, path, apply=true)`, then verify the diff and run tests. `apply=false` only previews.
 - Signature, type, docs and members of a name (library types too): `describe_symbol(path, name)`.
 - Declarations of a file with line ranges, before reading it: `file_outline(path)`.
-- For Go changes against HEAD, `review_changes()` reports diagnostics and related uses and tests. For Go package functions declared together, `rename_symbol(..., uses_only=true, apply=true)` redirects uses and preserves both declarations.
+- Before running tests, `review_changes()` compares the diff with HEAD (Go, TypeScript, Python) and reports new errors and the unchanged uses, implementations and tests of edited or removed declarations. For Go package functions declared together, `rename_symbol(..., uses_only=true, apply=true)` redirects uses and preserves both declarations.
 - After editing: `check_errors()` (git-changed files) or `check_errors(paths=[...])`. It is faster than a full build but does not replace tests.
 - Missing imports, implement interface, organize imports, extract: `refactor(path, line)` lists actions, `refactor(path, line, action=N)` applies one; omit `line` for file-level actions.
 

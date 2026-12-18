@@ -370,7 +370,7 @@ func renderImports(data map[string]any) string {
 func renderReview(data map[string]any) string {
 	var b strings.Builder
 	files, _ := data["changes"].(map[string]any)
-	fmt.Fprintf(&b, "## review_changes — Go vs HEAD · %d finding(s), %d pre-existing error(s)\n", num(data["total"]), num(data["preexisting_errors"]))
+	fmt.Fprintf(&b, "## review_changes — vs HEAD · %d finding(s), %d pre-existing error(s)\n", num(data["total"]), num(data["preexisting_errors"]))
 	count := 0
 	for _, kind := range []string{"staged", "unstaged", "untracked"} {
 		paths, _ := files[kind].([]any)
@@ -388,14 +388,32 @@ func renderReview(data map[string]any) string {
 		b.WriteByte('\n')
 	}
 	if count == 0 {
-		b.WriteString("No changed Go files.\n")
+		b.WriteString("No changed source files.\n")
 	}
 	rows, _ := data["findings"].([]any)
 	labels := map[string]string{"new_error": "New error", "current_error": "Error (baseline unknown)", "use": "Check use", "implementation": "Check implementation", "test": "Related test"}
-	for _, row := range rows {
-		item, _ := row.(map[string]any)
+	// One line per kind, file and reason: 19 test lines of one file for one
+	// declaration cost 1,700 characters listed one by one.
+	for i := 0; i < len(rows); {
+		item, _ := rows[i].(map[string]any)
 		kind, _ := item["kind"].(string)
-		fmt.Fprintf(&b, "%s · %v:%d:%d — %v\n", labels[kind], item["path"], num(item["line"]), num(item["column"]), item["reason"])
+		j := i + 1
+		for ; j < len(rows); j++ {
+			next, _ := rows[j].(map[string]any)
+			if next["kind"] != item["kind"] || next["path"] != item["path"] || next["reason"] != item["reason"] {
+				break
+			}
+		}
+		if j-i == 1 {
+			fmt.Fprintf(&b, "%s · %v:%d:%d — %v\n", labels[kind], item["path"], num(item["line"]), num(item["column"]), item["reason"])
+		} else {
+			var lines []string
+			for _, row := range rows[i:j] {
+				lines = append(lines, fmt.Sprint(num(row.(map[string]any)["line"])))
+			}
+			fmt.Fprintf(&b, "%s · %v lines %s — %v\n", labels[kind], item["path"], strings.Join(lines, ","), item["reason"])
+		}
+		i = j
 	}
 	metaWarnings(data, &b)
 	if count > 0 {
