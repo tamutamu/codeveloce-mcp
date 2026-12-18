@@ -367,7 +367,7 @@ func TestRenderReviewGroupsLinesOfOneFile(t *testing.T) {
 		return map[string]any{"kind": kind, "path": path, "line": float64(line), "column": float64(3), "reason": reason}
 	}
 	got := renderReview(map[string]any{"total": float64(4), "preexisting_errors": float64(0),
-		"changes": map[string]any{"unstaged": []any{"a.ts"}},
+		"changes":  map[string]any{"unstaged": []any{"a.ts"}},
 		"findings": []any{row("use", "b.ts", 4, "f (a.ts:1)"), row("test", "a.test.ts", 7, "f (a.ts:1)"), row("test", "a.test.ts", 9, "f (a.ts:1)"), row("test", "a.test.ts", 12, "g (a.ts:5)")}})
 	for _, want := range []string{"Check use · b.ts:4:3 — f (a.ts:1)\n", "Related test · a.test.ts lines 7,9 — f (a.ts:1)\n", "Related test · a.test.ts:12:3 — g (a.ts:5)\n"} {
 		if !strings.Contains(got, want) {
