@@ -63,4 +63,4 @@ A session costs $0.05–0.40 with `claude-sonnet-5-5`. The Hono set (13 tasks ×
 
 - The agent decides whether to call a tool. `sessions_calling` in the summary is the number of sessions in which it called the MCP or the LSP tool at least once; a task where it called neither measures only run-to-run variation.
 - Two laps per task is a small sample. Single slow runs move the totals; the reports list them.
-- Reports: [Claude Code runs](claude-hono-2026-12-04.md), [older Codex runs](history.md).
+- Reports: [Claude Code runs](claude-hono-2026-12-04.md), [18 December runs](claude-2026-12-18.md), [older Codex runs](history.md).
