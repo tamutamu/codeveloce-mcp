@@ -275,7 +275,7 @@ func definitions() []definition {
 			"apply": leanBool("Write the lines into the file. False only lists them."),
 		}, "path", "names"),
 		wrap("review_changes", "Review your diff vs HEAD (Go, TypeScript, Python): new errors, unchanged uses, implementations and tests of edited or removed declarations.", map[string]any{
-			"limit": leanInt("Findings (default 10, max 100)."),
+			"limit": leanInt("Findings (default 50, max 200)."),
 		}),
 	}
 }

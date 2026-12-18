@@ -68,7 +68,7 @@ type reviewFile struct {
 // changed files, as check_errors does. It neither runs tests nor edits the
 // checkout. Missing evidence stays explicit.
 func (e *Engine) ReviewChanges(ctx context.Context, in map[string]any) (map[string]any, error) {
-	limit, err := core.ClampLimit(intVal(in, "limit"), 100, 10)
+	limit, err := core.ClampLimit(intVal(in, "limit"), 200, 50)
 	if err != nil {
 		return nil, err
 	}
@@ -267,23 +267,31 @@ func (e *Engine) reviewRemoved(ctx context.Context, r *reviewReport, files []rev
 	if len(tracked) == 0 {
 		return nil
 	}
+	// The committed declarations are read from a copy outside the workspace:
+	// showing a server the committed content in place makes it analyse the
+	// importers again (8 s for one FastAPI file with Pyright), and that cost
+	// lands on the next call too. Only removed declarations need it.
+	aside, err := os.MkdirTemp("", "codeveloce-head-*")
+	if err != nil {
+		r.warn("HEAD declarations unavailable: " + err.Error())
+		return nil
+	}
+	defer os.RemoveAll(aside)
 	var removed []reviewSymbol
 	owner := map[string]reviewFile{}
-	e.withHead(ctx, r, tracked, func() {
-		for _, f := range tracked {
-			syms, err := e.symbolsOf(ctx, f, document.FileURI(f.full))
-			if err != nil {
-				r.warn(f.rel + " at HEAD: " + err.Error())
-				continue
-			}
-			for _, s := range touchedSymbols(syms, oldRanges[f.rel]) {
-				if !currentKeys[f.rel][s.key] {
-					removed = append(removed, s)
-					owner[s.key+"\x00"+s.path] = f
-				}
+	for i, f := range tracked {
+		syms, err := e.headSymbols(ctx, f, filepath.Join(aside, fmt.Sprintf("%d", i), filepath.Base(f.rel)), r.headLines(ctx, f.rel))
+		if err != nil {
+			r.warn(f.rel + " at HEAD: " + err.Error())
+			continue
+		}
+		for _, s := range touchedSymbols(syms, oldRanges[f.rel]) {
+			if !currentKeys[f.rel][s.key] {
+				removed = append(removed, s)
+				owner[s.key+"\x00"+s.path] = f
 			}
 		}
-	})
+	}
 	if len(removed) > reviewMaxDeclarations {
 		removed = removed[:reviewMaxDeclarations]
 		r.warn(fmt.Sprintf("only the first %d removed declarations were inspected", reviewMaxDeclarations))
@@ -302,8 +310,36 @@ func (e *Engine) reviewRemoved(ctx context.Context, r *reviewReport, files []rev
 		}
 	}
 	e.OverlayMu.RUnlock()
-	e.withHead(ctx, r, tracked, func() { e.removedUses(ctx, r, removed, owner) })
+	var shown []reviewFile
+	for _, f := range tracked {
+		if slices.ContainsFunc(removed, func(d reviewSymbol) bool { return d.path == f.rel }) {
+			shown = append(shown, f)
+		}
+	}
+	e.withHead(ctx, r, shown, func() { e.removedUses(ctx, r, removed, owner) })
 	return removed
+}
+
+// headSymbols lists the declarations of the committed content of f, opened
+// under path (outside the workspace) so that no project analysis changes.
+func (e *Engine) headSymbols(ctx context.Context, f reviewFile, path string, lines []string) ([]reviewSymbol, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
+	}
+	text := strings.Join(lines, "\n")
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		return nil, err
+	}
+	uri := document.FileURI(path)
+	if err := f.s.Notify("textDocument/didOpen", map[string]any{"textDocument": protocol.TextDocumentItem{URI: uri, LanguageID: f.p.LanguageID, Version: 1, Text: text}}); err != nil {
+		return nil, err
+	}
+	defer f.s.Notify("textDocument/didClose", map[string]any{"textDocument": protocol.TextDocumentIdentifier{URI: uri}})
+	syms, err := e.symbolsOf(ctx, f, uri)
+	for i := range syms {
+		syms[i].path = f.rel
+	}
+	return syms, err
 }
 
 // withHead shows the servers the committed content of files while fn runs,

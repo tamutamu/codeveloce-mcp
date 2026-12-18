@@ -10,7 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **`review_changes` reviews TypeScript and Python as well as Go.** Changed declarations are the innermost document symbols the diff touched; removed or renamed ones are resolved by the same language server while it briefly sees the committed content of the changed files (the mechanism `check_errors` already used), so no second server and no copy of HEAD are needed. Import lines and uses the diff already edited are left out. Python `test_*.py` files and `.test/.spec` JavaScript files count as tests.
+- **`review_changes` reviews TypeScript and Python as well as Go.** Changed declarations are the innermost document symbols the diff touched; removed or renamed ones are resolved by the same language server while it briefly sees the committed content of the changed files (the mechanism `check_errors` already used), so no second server and no copy of HEAD are needed. The committed declarations are read from a copy outside the workspace, so the server does not re-analyse importers: a warm FastAPI review went from 15–23 s to 1.9 s. Import lines and uses the diff already edited are left out. Python `test_*.py` files and `.test/.spec` JavaScript files count as tests.
+- `review_changes` readable output groups the lines of one file, kind and declaration into one row (a Hono review: 5,493 → 971 characters), and the default limit is 50 findings (max 200).
 
 ## [0.16.0] - 2026-12-12
 
