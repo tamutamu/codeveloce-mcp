@@ -103,6 +103,10 @@ func (e *Engine) ReviewChanges(ctx context.Context, in map[string]any) (map[stri
 			err = s.Ensure(ctx)
 		}
 		full, rerr := e.WS.Resolve(rel)
+		if _, statErr := os.Lstat(filepath.Join(e.WS.Root(), rel)); os.IsNotExist(statErr) && filepath.IsLocal(rel) {
+			// A deleted file does not resolve; HEAD still has it.
+			full, rerr = filepath.Join(e.WS.Root(), rel), nil
+		}
 		if err == nil {
 			err = rerr
 		}
@@ -118,6 +122,9 @@ func (e *Engine) ReviewChanges(ctx context.Context, in map[string]any) (map[stri
 
 	// Declarations as they are now, and the ones the change touched.
 	var current []reviewSymbol
+	// currentKeys has an entry for every file whose current declarations are
+	// known: none for a deleted file, absent when they could not be read, in
+	// which case nothing in that file may be called removed.
 	currentKeys := map[string]map[string]bool{}
 	for _, f := range reviewFiles {
 		if isProjectTestFile(f.rel) {
@@ -125,6 +132,7 @@ func (e *Engine) ReviewChanges(ctx context.Context, in map[string]any) (map[stri
 		}
 		src, err := os.ReadFile(f.full)
 		if os.IsNotExist(err) {
+			currentKeys[f.rel] = map[string]bool{}
 			continue
 		}
 		if err == nil && f.p.SessionKey == "go" && goBuildConstrained(src) {
@@ -260,7 +268,7 @@ func (e *Engine) symbolsOf(ctx context.Context, f reviewFile, uri string) ([]rev
 func (e *Engine) reviewRemoved(ctx context.Context, r *reviewReport, files []reviewFile, currentKeys map[string]map[string]bool, oldRanges map[string][]lineRange) []reviewSymbol {
 	var tracked []reviewFile
 	for _, f := range files {
-		if f.tracked && len(oldRanges[f.rel]) > 0 && !isProjectTestFile(f.rel) {
+		if _, known := currentKeys[f.rel]; known && f.tracked && len(oldRanges[f.rel]) > 0 && !isProjectTestFile(f.rel) {
 			tracked = append(tracked, f)
 		}
 	}
@@ -310,9 +318,11 @@ func (e *Engine) reviewRemoved(ctx context.Context, r *reviewReport, files []rev
 		}
 	}
 	e.OverlayMu.RUnlock()
+	// Every changed file is shown as committed, so all locations carry HEAD
+	// line numbers, which add maps to the current file.
 	var shown []reviewFile
-	for _, f := range tracked {
-		if slices.ContainsFunc(removed, func(d reviewSymbol) bool { return d.path == f.rel }) {
+	for _, f := range files {
+		if f.tracked {
 			shown = append(shown, f)
 		}
 	}

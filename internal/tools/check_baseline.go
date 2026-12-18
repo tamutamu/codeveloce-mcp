@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
 	"sync"
 
@@ -153,6 +154,10 @@ func (e *Engine) askBaseline(ctx context.Context, changed, suspects, counted []c
 	// Whatever happens below, the servers get the files' real content back.
 	defer func() {
 		for _, j := range changed {
+			if _, err := os.Stat(j.full); os.IsNotExist(err) {
+				_ = e.Docs.Close(j.s, j.full)
+				continue
+			}
 			_, _ = e.Docs.Sync(context.WithoutCancel(ctx), j.s, j.full, j.languageID)
 		}
 	}()

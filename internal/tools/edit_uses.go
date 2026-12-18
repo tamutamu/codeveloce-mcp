@@ -210,6 +210,9 @@ func useSite(text []byte, loc core.Location) (usesSite, bool) {
 		if i := bytes.IndexByte(text[tokenEnd:], '\n'); i >= 0 {
 			end = tokenEnd + i
 		}
+		if end > tokenEnd && text[end-1] == '\r' {
+			end--
+		}
 	}
 	return usesSite{path: loc.Path, line: loc.Range.Start.Line, start: start, end: end, anchor: anchor, insertAt: -1}, true
 }
@@ -296,7 +299,14 @@ func (e *Engine) implementerSite(ctx context.Context, f *usesFile, loc core.Loca
 	site.anchor = site.start
 	classIndent := leadingSpace(lines[best.line-1])
 	memberIndent := ""
-	for _, l := range lines[best.line:max(best.line, best.endLine-1)] {
+	bodyEnd := best.endLine - 1 // the closing brace line is not a member
+	if p.SessionKey == "python" {
+		bodyEnd = best.endLine
+		if best.endLine == best.line {
+			return usesSite{}, false // `class E(Base): pass`
+		}
+	}
+	for _, l := range lines[best.line:max(best.line, bodyEnd)] {
 		if strings.TrimSpace(l) != "" {
 			memberIndent = leadingSpace(l)
 			break
@@ -311,7 +321,21 @@ func (e *Engine) implementerSite(ctx context.Context, f *usesFile, loc core.Loca
 	switch p.SessionKey {
 	case "go":
 		site.insertAt = site.end
-		site.around = [2]string{nl(site.end) + "\n", "\n"}
+		if !strings.HasPrefix(strings.TrimSpace(lines[best.line-1]), "type ") {
+			// A spec inside `type ( ... )`: insert after the group.
+			at := -1
+			for i := best.endLine; i < len(lines); i++ {
+				if strings.TrimSpace(lines[i]) == ")" {
+					at = offset(i+1) + len(lines[i])
+					break
+				}
+			}
+			if at < 0 {
+				return usesSite{}, false
+			}
+			site.insertAt = at
+		}
+		site.around = [2]string{nl(site.insertAt) + "\n", "\n"}
 	case "python":
 		if memberIndent == "" {
 			memberIndent = classIndent + "    "
@@ -360,6 +384,9 @@ func siteEdits(text []byte, site usesSite, re *regexp.Regexp, replace, insert st
 	}
 	if insert != "" && site.insertAt >= 0 {
 		body := site.around[0] + reindent(strings.ReplaceAll(insert, "{name}", site.name), site.indent) + site.around[1]
+		if bytes.Contains(text, []byte("\r\n")) {
+			body = strings.ReplaceAll(body, "\n", "\r\n")
+		}
 		edits = append(edits, usesEdit{start: site.insertAt, end: site.insertAt, text: body, line: site.line})
 	}
 	return edits

@@ -188,10 +188,21 @@ func reviewScenario(t *testing.T, fx reviewFixture) {
 	if len(f) != 1 || !has(f, "test", fx.test) {
 		t.Fatal("rename with updated uses:", f)
 	}
-	git("restore", "--source=HEAD", "--staged", "--worktree", fx.api, fx.use)
+	git("restore", "--source=HEAD", "--staged", "--worktree", fx.api, fx.use, fx.test)
 	if err := os.Remove(filepath.Join(root, fx.newFile)); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Remove(filepath.Join(root, fx.api)); err != nil {
+		t.Fatal(err)
+	}
+	f, _ = run()
+	// tsserver does not resolve an import to a file that exists only as an
+	// open document, so for TypeScript the deleted module shows as an error
+	// in each importer instead of a HEAD use.
+	if !(has(f, "use", fx.use) || fx.profile == "typescript-javascript" && has(f, "new_error", fx.use)) || unrelated(f) {
+		t.Fatal("deleted file:", f)
+	}
+	git("restore", "--source=HEAD", "--worktree", fx.api)
 	write(fx.test, fx.testEdited)
 	f, out = run()
 	if len(f) != 0 || fx.sameDirOld && out["preexisting_errors"] != 1 {

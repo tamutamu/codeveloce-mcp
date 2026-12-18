@@ -94,6 +94,7 @@ func TestRealEditUses(t *testing.T) {
 			"api.go":     "package shop\n\nfunc Price(n int) int { return n }\n\ntype Shape interface{ Area() int }\n",
 			"use.go":     "package shop\n\nvar A = Price(1)\n",
 			"sq.go":      "package shop\n\ntype Square struct{ side int }\n\nfunc (s Square) Area() int { return s.side }\n\nvar _ Shape = Square{}\n",
+			"grp.go":     "package shop\n\ntype (\n\tTri struct{}\n\tHex struct{}\n)\n\nfunc (Tri) Area() int { return 3 }\n",
 			"other/o.go": "package other\n\nfunc Price(n int) int { return n }\n\nvar C = Price(3)\n",
 		},
 		path: "api.go", symbol: "Price", find: `Price\((\d+)\)`, replace: "Price($1 * 2)",

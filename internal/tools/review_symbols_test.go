@@ -18,6 +18,18 @@ func TestParseDiffHunks(t *testing.T) {
 @@ -10,2 +11,0 @@
 -gone
 -gone
+diff --git a/d.ts b/d.ts
+--- a/d.ts
++++ b/d.ts
+@@ -2,2 +2,2 @@
+--- sql comment
+-x
+++++ counter
++y
+@@ -9 +9 @@
+-z
+\ No newline at end of file
++w
 diff --git a/b.go b/b.go
 new file mode 100644
 --- /dev/null
@@ -32,8 +44,8 @@ deleted file mode 100644
 -x
 `)
 	old, cur := parseDiffHunks(diff)
-	got := fmt.Sprint(old["a.ts"], cur["a.ts"], old["b.go"], cur["b.go"], old["c.py"], cur["c.py"])
-	if want := "[{3 3} {10 11}] [{3 4} {11 11}] [] [{1 4}] [{1 5}] []"; got != want {
+	got := fmt.Sprint(old["a.ts"], cur["a.ts"], old["b.go"], cur["b.go"], old["c.py"], cur["c.py"], old["d.ts"], cur["d.ts"])
+	if want := "[{3 3} {10 11}] [{3 4} {11 11}] [] [{1 4}] [{1 5}] [] [{2 3} {9 9}] [{2 3} {9 9}]"; got != want {
 		t.Fatalf("got %s, want %s", got, want)
 	}
 }

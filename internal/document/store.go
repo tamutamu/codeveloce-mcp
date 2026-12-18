@@ -42,11 +42,16 @@ type entry struct {
 type Store struct {
 	mu   sync.Mutex
 	docs map[string]*entry
+	// gone holds documents closed because their file was deleted. A server
+	// without a file watcher keeps treating such a path as missing after the
+	// file comes back (tsserver: "Cannot find module"), so it is opened again
+	// once it exists.
+	gone map[string]*entry
 }
 
 // NewStore creates an empty document store.
 func NewStore() *Store {
-	return &Store{docs: map[string]*entry{}}
+	return &Store{docs: map[string]*entry{}, gone: map[string]*entry{}}
 }
 
 // Sync opens a new document or sends its latest content to the language server.
@@ -113,6 +118,9 @@ func (s *Store) Close(n Notifier, path string) error {
 		return nil
 	}
 	delete(s.docs, path)
+	if _, err := os.Stat(path); os.IsNotExist(err) {
+		s.gone[path] = d
+	}
 	return n.Notify("textDocument/didClose", map[string]any{"textDocument": protocol.TextDocumentIdentifier{URI: d.URI}})
 }
 
@@ -153,6 +161,26 @@ func (s *Store) Touch(ctx context.Context, n Notifier, path, languageID string) 
 // refreshOthers resends open documents of n whose file changed since the last
 // sync and closes those whose file is gone, so the server reads them from disk.
 func (s *Store) refreshOthers(n Notifier, except string) error {
+	for path, d := range s.gone {
+		if d.owner != n {
+			continue
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			continue
+		}
+		delete(s.gone, path)
+		b, err := os.ReadFile(path)
+		if err != nil || !utf8.Valid(b) || path == except {
+			continue
+		}
+		d.Version++
+		d.Text, d.Hash, d.ContentAt, d.modTime, d.size = b, hashOf(b), time.Now(), info.ModTime(), info.Size()
+		if err := n.Notify("textDocument/didOpen", map[string]any{"textDocument": protocol.TextDocumentItem{URI: d.URI, LanguageID: d.LanguageID, Version: d.Version, Text: string(b)}}); err != nil {
+			return err
+		}
+		s.docs[path] = d
+	}
 	for path, d := range s.docs {
 		if path == except || d.owner != n {
 			continue
@@ -166,6 +194,7 @@ func (s *Store) refreshOthers(n Notifier, except string) error {
 				return err
 			}
 			delete(s.docs, path)
+			s.gone[path] = d
 			continue
 		}
 		if info.ModTime().Equal(d.modTime) && info.Size() == d.size {

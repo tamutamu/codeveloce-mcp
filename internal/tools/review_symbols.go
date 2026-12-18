@@ -22,11 +22,22 @@ func (r lineRange) overlaps(start, end int) bool { return r.start <= end && star
 func parseDiffHunks(diff []byte) (old, cur map[string][]lineRange) {
 	old, cur = map[string][]lineRange{}, map[string][]lineRange{}
 	var oldPath, curPath string
+	left := 0 // content lines of the current hunk still to read
 	sc := bufio.NewScanner(bytes.NewReader(diff))
 	sc.Buffer(make([]byte, 64<<10), 16<<20)
 	for sc.Scan() {
 		line := sc.Text()
+		if left > 0 && strings.HasPrefix(line, "\\") {
+			continue // "\ No newline at end of file"
+		}
+		if left > 0 && (strings.HasPrefix(line, "-") || strings.HasPrefix(line, "+") || strings.HasPrefix(line, " ")) {
+			left-- // removed "-- x" or added "++ x" text, not a header
+			continue
+		}
+		left = 0
 		switch {
+		case strings.HasPrefix(line, "diff --git "):
+			oldPath, curPath = "", ""
 		case strings.HasPrefix(line, "--- "):
 			oldPath = diffPath(line[4:], "a/")
 		case strings.HasPrefix(line, "+++ "):
@@ -38,6 +49,7 @@ func parseDiffHunks(diff []byte) (old, cur map[string][]lineRange) {
 			}
 			os, oc := hunkSide(fields[1])
 			ns, nc := hunkSide(fields[2])
+			left = oc + nc
 			if oldPath != "" && oc > 0 {
 				old[oldPath] = append(old[oldPath], lineRange{os, os + oc - 1})
 			}
