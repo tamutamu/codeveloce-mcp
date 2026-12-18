@@ -4,7 +4,9 @@ Details moved out of the README: output format, the shared daemon, command line,
 
 ## Readable output
 
-`setup` and the plugin `.mcp.json` register `--result-format readable`: empty results say what to check, partial results carry an `Incomplete: …` line, errors are `Error (CODE): message` plus `Next: <what to do>` with stack traces stripped, and an applied rename reports changed files and edit counts. `--result-format both` (the default) returns JSON text plus structured content; `call --json` prints the structured result.
+`find_references` shows a call that spans lines up to its closing parenthesis (at most 12 more lines, numbered). With at most six uses outside imports and test files, it also quotes the lines around each use (4 before, 6 after, numbered, never repeated) and the queried declaration itself when it is at most 60 lines. A complete list ends with what a text search of the project adds: the lines that spell the name without being uses (quoted when at most eight, otherwise counted) and the doc files naming it. `find_implementations` lists each implementing class's members with their lines; classes with identical members and lines are shown once. Claude Code loads every tool up front (`_meta` `anthropic/alwaysLoad`), so no ToolSearch turn precedes the first call.
+
+`setup` and the plugin `.mcp.json` register `--result-format readable`: empty results say what to check, partial results carry an `Incomplete: …` line, errors are `Error (CODE): message` plus `Next: <what to do>` with stack traces stripped, and an applied rename quotes the lines it changed. `--result-format both` (the default) returns JSON text plus structured content; `call --json` prints the structured result.
 
 ## Detecting stale answers after edits
 
@@ -68,7 +70,7 @@ codeveloce-mcp shared stop      # stop them all
 ## Design boundaries
 
 - **No index, no embeddings, no network service.** Answers come live from local language servers; code never leaves the machine.
-- **Bounded project warm-up.** tsserver and Pyright only see opened files, so files that mention the target are opened under limits (40000 files, 512 MiB, 512 matching files), cached per query and invalidated on change. Past a limit, read tools return what they found marked `Incomplete`; `rename_symbol` fails instead.
+- **Bounded project warm-up.** tsserver and Pyright only see opened files, so files that mention the target are opened under limits (40000 files, 512 MiB, 512 matching files), cached per query and invalidated on change. Past a limit, read tools return what they found marked `Incomplete`; `rename_symbol` fails instead. Pyright additionally analyses the whole workspace in the background after start (up to 3000 source files) until the first edit reaches it, and again after a minute without requests; warm, a member's references take a fraction of a second instead of several.
 - **The agent decides.** Tools return facts for one question; they do not impose a workflow or synthesize opinions.
 
 See [SECURITY.md](../SECURITY.md) for the write and confinement model.
@@ -300,7 +302,7 @@ The plugin includes the `/codeveloce-mcp-setup` skill. Run it from Claude Code t
 
 ## LSP-backed editing
 
-`codeveloce-mcp` never guesses text replacements for semantic edits. `rename_symbol` asks the configured language server for a cross-file `WorkspaceEdit` and, with `apply=true`, writes it. `refactor` applies the `WorkspaceEdit` of the chosen code action; when the action is a server command, the edits the server sends back through `workspace/applyEdit` during that command are collected and written the same way.
+`codeveloce-mcp` never guesses text replacements for semantic edits. `rename_symbol` asks the configured language server for a cross-file `WorkspaceEdit` and, with `apply=true`, writes it. The applied rename's response quotes the rewritten lines (up to 40), the lines still spelling the old name that the server did not resolve to the symbol, and the documentation lines (`.md`, `.mdx`, `.rst`, `.txt`, `.adoc`) that still spell it (up to 8, with the count), which it does not edit. It also carries the `check_errors` report for the edited files: diagnostics a rename cannot cause (not on a rewritten line and not naming the symbol) are counted rather than listed, and files with other diagnostics are checked again with the content the rename replaced, so errors they already had are counted, not listed. When the new name was spelled in none of the edited files (for a member: not in its declaring file and not as `.name` elsewhere), the rename cannot collide there and no check runs; the report says none is needed. `refactor` applies the `WorkspaceEdit` of the chosen code action; when the action is a server command, the edits the server sends back through `workspace/applyEdit` during that command are collected and written the same way.
 
 Before any write, every edit is validated: paths must stay inside the running workspace, targets must be regular non-symlink files, ranges must be valid and non-overlapping, and LSP resource operations such as create/delete/rename-file are rejected. All target files are rechecked for staleness before the first write.
 
@@ -310,6 +312,7 @@ Before any write, every edit is validated: paths must stay inside the running wo
 
 ## Reviewing and migrating Go code
 
+- `check_errors()` without paths checks the changed files and the files importing them. A TypeScript importer is checked only when a name it imports changed its type (the changed declarations' signatures are compared with HEAD); the report counts the importers it left out. Default, namespace and dynamic imports always count as affected.
 - In one MCP session, ask for references, callers, implementations, a definition, symbol details or a followed definition. A later `check_errors` can report changes to earlier answers, even with zero diagnostics. Use `refresh_context=false` to skip refreshing on a call. A missing or incomplete answer is not proof that a caller disappeared.
 - `rename_symbol(path="billing/total.go", symbol_path="Total", new_name="InvoiceTotal", uses_only=true, apply=true)` redirects active Go references including test uses and function values. Both exported package functions must exist in that file. The server checks bindings and diagnostics in memory before applying. Check remaining references and run behavior tests. Build constraints can hide uses. Preview with `apply=false` if desired.
 - `review_changes()` compares staged, unstaged and untracked Go, TypeScript and Python changes with Git HEAD. Declarations whose lines changed (from the server's document symbols and the diff), and declarations the change removed, are followed to their uses, implementations and tests; uses the diff already edited and import lines are left out. New errors come first, then unchanged uses, then tests. Removed declarations are resolved while the server briefly sees the committed content of the changed files (imports of a deleted TypeScript or Python file may not resolve to that content, so its importers can appear as new errors instead of uses). It does not run tests. Review candidates need human judgment. Check incomplete results and ambiguous moved lines before drawing conclusions.
