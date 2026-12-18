@@ -30,6 +30,8 @@ const (
 	// warmIdle is how long the session waits after its last message before
 	// it analyses the workspace again (for the next agent session).
 	warmIdle = time.Minute
+	// mtimeSlack covers filesystem timestamp granularity.
+	mtimeSlack = 2 * time.Second
 )
 
 type warmState int
@@ -148,8 +150,11 @@ func changesContent(method string, params any, since time.Time) bool {
 		if err != nil || u.Scheme != "file" {
 			return true
 		}
+		// File timestamps can lag the clock (coarse filesystem time): a
+		// write right after the analysis started may carry an earlier
+		// mtime. Stopping for an unchanged file only costs the warm cache.
 		info, err := os.Stat(u.Path)
-		return err != nil || !info.ModTime().Before(since)
+		return err != nil || !info.ModTime().Before(since.Add(-mtimeSlack))
 	}
 	return false
 }
