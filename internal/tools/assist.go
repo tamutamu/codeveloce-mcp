@@ -97,6 +97,7 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 	// With no paths, also check the files that import the changed ones:
 	// that is where an interface or signature change breaks the build.
 	var dependents []string
+	var unaffectedDependents []string
 	uninstalled := map[string]int{} // npm package dir -> importing files not checked
 	changedCount := len(checkable)
 	if fromGit && len(checkable) > 0 {
@@ -122,9 +123,19 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 				}
 			}
 			kept = append(kept, dep)
-			checkable = append(checkable, dep)
 		}
 		dependents = kept
+		// TypeScript importers that import nothing whose type changed are
+		// not checked (check_surface.go). That compares with HEAD under the
+		// write lock, so the read lock is let go meanwhile.
+		if len(dependents) > 0 {
+			e.OverlayMu.RUnlock()
+			locked = false
+			dependents, unaffectedDependents = e.narrowTSDependents(ctx, checkable, dependents)
+			e.OverlayMu.RLock()
+			locked = true
+		}
+		checkable = append(checkable, dependents...)
 	}
 	truncated := len(checkable) > checkErrorsMaxFiles
 	if truncated {
@@ -338,6 +349,17 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 		}
 		tsReady = append(tsReady, j)
 	}
+	// A file deleted while this store had it open came back: tsserver keeps
+	// its importers' "Cannot find module" until its watcher fires, which a
+	// check right after `git restore` raced (TestRealReviewChanges failed
+	// 1 run in 5). Reloading the project drops the cached lookups.
+	reloaded := map[*session.Session]bool{}
+	for _, j := range tsReady {
+		if !reloaded[j.s] && e.Docs.TakeReappeared(j.s) {
+			reloaded[j.s] = true
+			tsserverReload(ctx, j.s)
+		}
+	}
 	for _, j := range tsReady {
 		wg.Add(1)
 		go func() {
@@ -492,6 +514,8 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 		"changed":                 changedCount,
 		"warnings_omitted":        omitted,
 		"uninstalled_dependents":  uninstalled,
+		"unaffected_dependents":   len(unaffectedDependents),
+		"unaffected_files":        unaffectedDependents,
 		"preexisting_errors":      preexisting,
 		"errors_before":           errorsBefore,
 	}, nil

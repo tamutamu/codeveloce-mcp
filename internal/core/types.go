@@ -50,6 +50,11 @@ type Location struct {
 	SourceUnavailable string `json:"source_unavailable,omitempty"`
 	SourceOmitted     string `json:"source_omitted,omitempty"`
 	SourceReused      string `json:"source_reused,omitempty"`
+	// Members lists an implementing class's members as "line: declaration".
+	Members []string `json:"members,omitempty"`
+	// Context quotes the lines around a use as "line: text" when a
+	// reference list has only a few uses.
+	Context []string `json:"context,omitempty"`
 }
 type Diagnostic struct {
 	Path              string     `json:"path"`

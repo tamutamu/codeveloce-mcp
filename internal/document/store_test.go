@@ -152,4 +152,8 @@ func TestDeletedDocumentIsReopenedWhenItsFileReturns(t *testing.T) {
 	if !s.IsOpen(gone) || n.methods[len(n.methods)-1] != "textDocument/didOpen" || n.uris[len(n.uris)-1] != FileURI(gone) {
 		t.Fatalf("restored file not reopened: %v %v", n.methods, n.uris)
 	}
+	// The caller learns once that this server got a deleted file back.
+	if !s.TakeReappeared(n) || s.TakeReappeared(n) || s.TakeReappeared(&recorder{}) {
+		t.Fatal("reappearance not reported exactly once for its server")
+	}
 }
