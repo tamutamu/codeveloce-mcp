@@ -140,7 +140,9 @@ func (h *history) refresh(ctx context.Context, engine *tools.Engine) []string {
 			notes = append(notes, fmt.Sprintf("Context unverified: time budget exhausted (%d queries left).", len(recent)-i))
 			break
 		}
-		out, err := prev.def.call(ctx, engine, maps.Clone(prev.args))
+		args := maps.Clone(prev.args)
+		args[tools.AnswerOnly] = true
+		out, err := prev.def.call(ctx, engine, args)
 		var failure *core.AppError
 		if errors.As(err, &failure) && (failure.Code == core.SymbolNotFound || failure.Code == core.InvalidPath) {
 			// A rename can invalidate several original queries at once.

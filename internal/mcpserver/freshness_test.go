@@ -75,7 +75,9 @@ func TestRefreshReplaysOriginalQuestion(t *testing.T) {
 	var h history
 	f := &fact{key: "find_references", args: map[string]any{"path": "api.go"}, answer: map[string][32]byte{}}
 	f.def = definition{name: "find_references", call: func(_ context.Context, _ *tools.Engine, in map[string]any) (map[string]any, error) {
-		if len(in) != 1 || in["path"] != "api.go" {
+		// The replay adds only the internal flag that skips the text
+		// around the answer.
+		if len(in) != 2 || in["path"] != "api.go" || in[tools.AnswerOnly] != true {
 			t.Fatal(in)
 		}
 		in["line"] = 23

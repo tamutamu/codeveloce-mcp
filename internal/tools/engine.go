@@ -667,18 +667,25 @@ func (e *Engine) Relationship(ctx context.Context, name, method, cap string, in 
 		e.populateLocationSources(ctx, locs, maxLines, sourceLimit)
 	}
 	out := map[string]any{"locations": locs, "meta": core.Meta{Complete: !tr, Truncated: tr}}
-	if name == "find_references" && view == "lines" && slices.ContainsFunc(locs, func(l core.Location) bool { return l.Context != nil }) {
+	// A re-run that only compares locations (check_errors' freshness check)
+	// skips the declaration quote and the project-wide text search.
+	answerOnly := in[AnswerOnly] == true
+	if name == "find_references" && view == "lines" && !answerOnly && slices.ContainsFunc(locs, func(l core.Location) bool { return l.Context != nil }) {
 		if decl := e.referenceDeclaration(ctx, p, s, d, pos); decl != nil {
 			out["declaration"] = decl
 		}
 	}
-	if name == "find_references" && view == "lines" && !tr {
+	if name == "find_references" && view == "lines" && !tr && !answerOnly {
 		if mentions := e.referenceTextMentions(ctx, p, s, d, pos, in, locs); mentions != nil {
 			out["text_mentions"] = mentions
 		}
 	}
 	return out, nil
 }
+
+// AnswerOnly is an internal input key: the caller compares the locations and
+// needs none of the text around them.
+const AnswerOnly = "_answer_only"
 
 func uniqueReferenceFilePaths(locs []core.Location, limit int) ([]string, bool) {
 	seen := map[string]struct{}{}
