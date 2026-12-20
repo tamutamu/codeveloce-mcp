@@ -1,6 +1,8 @@
 package tools
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 )
@@ -138,5 +140,59 @@ func TestSurfaceExpansionFollowsChangedNames(t *testing.T) {
 	// Nothing changed: nothing more to compare (a body edit stops here).
 	if got := surfaceExpansion(map[string]bool{}, map[string]bool{}, syms, text, map[string]bool{"f": true}); len(got) != 0 {
 		t.Fatalf("expansion without a change = %v", got)
+	}
+}
+
+// A changed file no dependent or other changed file names is not compared:
+// a test file, typically.
+func TestImportedByReadsModuleStems(t *testing.T) {
+	root := t.TempDir()
+	files := map[string]string{
+		"src/utils/url.ts":      "export const f = 1\n",
+		"src/utils/url.test.ts": "import { f } from './url'\n",
+		"src/router.ts":         "import { f } from './utils/url'\nimport { g } from './pkg'\n",
+		"src/pkg/index.ts":      "export const g = 2\n",
+	}
+	for rel, text := range files {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(root, rel)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, rel), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	imported := importedBy(root, []string{"src/utils/url.ts", "src/utils/url.test.ts", "src/pkg/index.ts"}, []string{"src/router.ts"})
+	if !imported("src/utils/url.ts") || !imported("src/pkg/index.ts") {
+		t.Fatal("an imported module was skipped")
+	}
+	if imported("src/utils/url.test.ts") {
+		t.Fatal("a test file nothing imports was compared")
+	}
+}
+
+// An edit inside the body of a method that returns nothing cannot change
+// what importers see; one touching the signature, or a body that returns a
+// value now or did before, can.
+func TestVoidBodyEdit(t *testing.T) {
+	cur := []byte("export class R {\n  add(path: string) {\n    const o = expand(path)\n    for (const p of o.length ? o : [path]) {\n      this.insert(p)\n    }\n  }\n}\n")
+	syms := []reviewSymbol{{key: "R", kind: 5, line: 1, endLine: 8}, {key: "R.add", kind: 6, line: 2, endLine: 7}}
+	headNoReturn := []byte("export class R {\n  add(path: string) {\n    for (const p of expand(path) || [path]) {\n      this.insert(p)\n    }\n  }\n}\n")
+	if !voidBodyEdit(syms, "R.add", []lineRange{{3, 4}}, []lineRange{{3, 3}}, cur, headNoReturn) {
+		t.Fatal("a body-only edit of a void method was compared")
+	}
+	if voidBodyEdit(syms, "R.add", []lineRange{{2, 3}}, []lineRange{{2, 2}}, cur, headNoReturn) {
+		t.Fatal("an edit of the signature line was skipped")
+	}
+	headReturned := []byte("export class R {\n  add(path: string) {\n    return expand(path)\n  }\n}\n")
+	if voidBodyEdit(syms, "R.add", []lineRange{{3, 4}}, []lineRange{{3, 3}}, cur, headReturned) {
+		t.Fatal("a body that returned a value at HEAD was skipped")
+	}
+	if voidBodyEdit(syms, "R", []lineRange{{3, 4}}, nil, cur, headNoReturn) {
+		t.Fatal("a class was treated as a function")
+	}
+	py := []byte("def run(x):\n    y = x\n    print(y)\n\nz = 1\n")
+	pySyms := []reviewSymbol{{key: "run", kind: 12, line: 1, endLine: 3}}
+	if !voidBodyEdit(pySyms, "run", []lineRange{{2, 2}}, []lineRange{{2, 2}}, py, py) {
+		t.Fatal("a Python body edit without a return was compared")
 	}
 }

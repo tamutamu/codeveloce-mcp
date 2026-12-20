@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -8,6 +9,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/tamutamu/codeveloce-mcp/internal/document"
@@ -80,7 +82,7 @@ var surfaceLanguages = map[string]surfaceLanguage{
 // importers as dependentFiles found them. It takes the overlay write lock:
 // the caller must not hold the read lock.
 func (e *Engine) narrowTSDependents(ctx context.Context, changed, dependents []string) (kept, skipped []string) {
-	visible, ok := e.changedExports(ctx, changed)
+	visible, ok := e.changedExports(ctx, changed, importedBy(e.WS.Root(), changed, dependents))
 	if !ok {
 		return dependents, nil
 	}
@@ -150,7 +152,7 @@ func (e *Engine) narrowTSDependents(ctx context.Context, changed, dependents []s
 // returns per language the top-level names that changed, keyed like
 // dependentFiles' targets. A language without a changed file is absent: its
 // importers are not narrowed. ok is false when nothing can be narrowed.
-func (e *Engine) changedExports(ctx context.Context, changed []string) (map[string]map[string]*exportChange, bool) {
+func (e *Engine) changedExports(ctx context.Context, changed []string, imported func(rel string) bool) (map[string]map[string]*exportChange, bool) {
 	root := e.WS.Root()
 	var files []reviewFile
 	out := map[string]map[string]*exportChange{}
@@ -184,6 +186,12 @@ func (e *Engine) changedExports(ctx context.Context, changed []string) (map[stri
 		tracked := exec.CommandContext(ctx, "git", "-C", root, "cat-file", "-e", "HEAD:./"+rel).Run() == nil
 		if !lang.sources[path.Ext(rel)] || statErr != nil || !tracked || !s.Capabilities().DocumentSymbol || !capable(s.Capabilities(), "hover") {
 			change.all = true
+			continue
+		}
+		if !imported(rel) {
+			// No dependent or other changed file names this module (a test
+			// file): nothing reads its exports, so its signatures are not
+			// compared and its committed content is not shown to the server.
 			continue
 		}
 		files = append(files, reviewFile{rel: rel, full: full, p: p, s: s, tracked: true})
@@ -249,6 +257,20 @@ func (e *Engine) changedExports(ctx context.Context, changed []string) (map[stri
 	for _, f := range files {
 		mark(f, nowSyms[f.rel], curRanges[f.rel], current[f.rel])
 	}
+	// A file whose every edit is inside the body of a function that returns
+	// no value keeps its exported types: nothing to compare, and its
+	// committed content need not be shown to the server.
+	files = slices.DeleteFunc(files, func(f reviewFile) bool {
+		if changes[f.rel].all || len(touched[f.rel]) == 0 {
+			return false
+		}
+		for key := range touched[f.rel] {
+			if !voidBodyEdit(nowSyms[f.rel], key, curRanges[f.rel], oldRanges[f.rel], current[f.rel], committed[f.rel]) {
+				return false
+			}
+		}
+		return true
+	})
 	// Signatures now and at HEAD of the declarations compared so far. A
 	// round compares the pending keys; the next one adds the declarations
 	// that mention a name whose signature changed, since their inferred type
@@ -579,6 +601,91 @@ func tsCommentOnly(lines []string, r lineRange) bool {
 		t := strings.TrimSpace(lines[n-1])
 		if !strings.HasPrefix(t, "//") && !strings.HasPrefix(t, "/*") && !strings.HasPrefix(t, "*") {
 			return false
+		}
+	}
+	return true
+}
+
+// importedBy reports whether a changed file may be imported: the text of a
+// dependent or of another changed file spells its module stem (the base
+// name without extension; the directory for index and __init__ files).
+// Spelling it elsewhere only costs a comparison.
+func importedBy(root string, changed, dependents []string) func(string) bool {
+	texts := map[string][]byte{}
+	for _, rel := range append(append([]string{}, dependents...), changed...) {
+		if _, ok := texts[rel]; !ok {
+			texts[rel], _ = os.ReadFile(filepath.Join(root, rel))
+		}
+	}
+	return func(rel string) bool {
+		stem := strings.TrimSuffix(path.Base(rel), path.Ext(rel))
+		if stem == "index" || stem == "__init__" {
+			stem = path.Base(path.Dir(rel))
+		}
+		if stem == "" || stem == "." {
+			return true
+		}
+		for other, text := range texts {
+			if other != rel && bytes.Contains(text, []byte(stem)) {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+// valuedReturn matches a statement that gives a function a result type:
+// `return <expr>` or `yield` (TypeScript and Python).
+var valuedReturn = regexp.MustCompile(`\breturn\s*[^\s;})]|\byield\b`)
+
+// voidBodyEdit reports whether every edit touching the function-like
+// declaration key lies strictly inside its block body, and neither the body
+// now nor the lines the change removed return a value. Its signature line
+// and closing line are then the same at HEAD, and its type is the declared
+// parameters returning void (None), so its importers see no change.
+func voidBodyEdit(syms []reviewSymbol, key string, cur, old []lineRange, current, committed []byte) bool {
+	var sym *reviewSymbol
+	for i := range syms {
+		if syms[i].key == key {
+			sym = &syms[i]
+		}
+	}
+	const method, constructor, function = 6, 9, 12
+	if sym == nil || (sym.kind != method && sym.kind != constructor && sym.kind != function) {
+		return false
+	}
+	lines := strings.Split(string(current), "\n")
+	if sym.line < 1 || sym.endLine > len(lines) || sym.endLine <= sym.line+1 {
+		return false
+	}
+	head := strings.TrimSpace(lines[sym.line-1])
+	if !strings.HasSuffix(head, "{") && !strings.HasSuffix(head, ":") {
+		return false // a multi-line signature or an expression body
+	}
+	inside := false
+	for _, r := range cur {
+		if !r.overlaps(sym.line, sym.endLine) {
+			continue
+		}
+		if r.start <= sym.line || r.end >= sym.endLine {
+			return false
+		}
+		inside = true
+	}
+	if !inside {
+		return false
+	}
+	for n := sym.line; n <= sym.endLine; n++ {
+		if valuedReturn.MatchString(lines[n-1]) {
+			return false
+		}
+	}
+	before := strings.Split(string(committed), "\n")
+	for _, r := range old {
+		for n := r.start; n <= r.end && n <= len(before); n++ {
+			if n >= 1 && valuedReturn.MatchString(before[n-1]) {
+				return false
+			}
 		}
 	}
 	return true
