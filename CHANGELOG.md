@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-12-20
+
+### Changed
+
+- `check_errors` does less work after an edit. It compares the signatures of a changed file only when another changed file or an importer names it (a test file is skipped), and not at all when every edit is inside the body of a function that returns no value. When it re-runs recent `find_references` queries to report changed answers, it skips the declaration quote and the project-wide text search. On a small TypeScript project with a spec-change edit: 0.42 s → 0.28 s, same result.
+
 ## [0.18.0] - 2026-12-19
 
 ### Fixed
@@ -444,7 +450,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   exposing symbol search, definitions, references, implementations, type
   definitions, declarations, call hierarchy, type hierarchy, and diagnostics.
 
-[Unreleased]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.18.0...HEAD
+[Unreleased]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.18.1...HEAD
+[0.18.1]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.15.1...v0.16.0
