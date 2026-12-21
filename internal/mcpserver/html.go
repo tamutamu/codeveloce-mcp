@@ -1,4 +1,4 @@
-package main
+package mcpserver
 
 import (
 	"encoding/json"
@@ -6,9 +6,7 @@ import (
 	"html/template"
 	"io"
 	"sort"
-	"strings"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/tamutamu/codeveloce-mcp/internal/core"
 )
 
@@ -26,16 +24,14 @@ type htmlSection struct {
 }
 
 type htmlRow struct {
-	Name, Path, Kind, Preview, Declaration, Source, Message, Reason string
-	SymbolName                                                      string `json:"symbol_name"`
-	Line                                                            int
-	EndLine                                                         int `json:"end_line"`
-	Range                                                           core.Range
-	FromRanges                                                      []core.Range `json:"from_ranges"`
-	SourceCode                                                      string       `json:"source_code"`
-	Depth                                                           int
-	Members, Context                                                []string
-	SourceTruncated                                                 bool `json:"source_truncated"`
+	Name, Path, Kind, Preview, Declaration string
+	SymbolName                             string `json:"symbol_name"`
+	Line                                   int
+	EndLine                                int `json:"end_line"`
+	Range                                  core.Range
+	FromRanges                             []core.Range `json:"from_ranges"`
+	Depth                                  int
+	Members, Context                       []string
 }
 
 func (r htmlRow) Location() string {
@@ -52,56 +48,39 @@ func (r htmlRow) Location() string {
 	return r.Path
 }
 
-func renderHTML(w io.Writer, tool string, arguments map[string]any, result *mcp.CallToolResult) error {
+func renderHTML(w io.Writer, tool string, arguments map[string]any, result map[string]any) error {
 	report := htmlReport{Tool: tool}
 	for key, value := range arguments {
 		report.Arguments = append(report.Arguments, fmt.Sprintf("%s=%v", key, value))
 	}
 	sort.Strings(report.Arguments)
-	for _, key := range []string{"symbol_path", "name", "query", "symbol_id", "path"} {
+	for _, key := range []string{"symbol_path", "path"} {
 		if value, ok := arguments[key].(string); ok && value != "" {
 			report.Target = value
 			break
 		}
 	}
+	raw, err := json.MarshalIndent(result, "", "  ")
+	if err != nil {
+		return err
+	}
+	report.Raw = string(raw)
 	var data map[string]json.RawMessage
-	if result.StructuredContent != nil {
-		raw, err := json.MarshalIndent(result.StructuredContent, "", "  ")
-		if err != nil {
-			return err
-		}
-		report.Raw = string(raw)
-		// Older servers may return a different shape. Keep their complete
-		// response available even if it cannot be rendered as a list.
-		_ = json.Unmarshal(raw, &data)
-	} else {
-		var parts []string
-		for _, content := range result.Content {
-			if tc, ok := content.(*mcp.TextContent); ok {
-				parts = append(parts, tc.Text)
-			}
-		}
-		report.Raw = strings.Join(parts, "\n")
-		_ = json.Unmarshal([]byte(report.Raw), &data)
+	if err := json.Unmarshal(raw, &data); err != nil {
+		return err
 	}
 	var meta core.Meta
-	switch {
-	case result.IsError:
-		report.Status = "Tool error"
-	case json.Unmarshal(data["meta"], &meta) == nil:
+	report.Status = "Result"
+	if json.Unmarshal(data["meta"], &meta) == nil {
 		report.Status = "Complete"
 		if !meta.Complete || meta.Truncated || meta.SourceTruncated {
 			report.Status = "Incomplete / truncated"
 		}
 		report.Warnings = meta.Warnings
-	default:
-		report.Status = "Result"
 	}
 	for _, section := range []struct{ Key, Title string }{
 		{"calls", "Incoming calls"}, {"locations", "Locations"},
-		{"outline", "File outline"}, {"symbols", "Symbols"},
-		{"diagnostics", "Diagnostics"}, {"findings", "Review findings"},
-		{"chain", "Definition chain"},
+		{"outline", "File outline"},
 	} {
 		raw, ok := data[section.Key]
 		if !ok {
@@ -176,13 +155,10 @@ details{margin-top:12px}summary{cursor:pointer;font-weight:600}
 {{if .FromRanges}}<div class="location">Call sites: {{range .FromRanges}}<code>{{.Start.Line}}:{{.Start.Column}}</code> &nbsp;{{end}}</div>{{end}}
 {{if .Declaration}}<pre>{{.Declaration}}</pre>{{end}}
 {{if .Preview}}<pre>{{.Preview}}</pre>{{end}}
-{{if .Message}}<p>{{.Message}}</p>{{end}}
-{{if .Reason}}<p>{{.Reason}}</p>{{end}}
 {{if .Members}}<details><summary>Members</summary><pre>{{range .Members}}{{.}}
 {{end}}</pre></details>{{end}}
 {{if .Context}}<details><summary>Context</summary><pre>{{range .Context}}{{.}}
 {{end}}</pre></details>{{end}}
-{{if or .Source .SourceCode}}<details><summary>Source{{if .SourceTruncated}} (truncated){{end}}</summary><pre>{{.Source}}{{.SourceCode}}</pre></details>{{end}}
 </article>
 {{else}}<p>No results returned.</p>{{end}}
 </section>

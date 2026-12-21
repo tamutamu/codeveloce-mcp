@@ -71,7 +71,7 @@ func TestRealAutoDetectedLanguageServers(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	for _, path := range []string{"hello.go", "backend/app.py", "frontend/src/app.ts"} {
-		got, err := engine.DocumentSymbols(ctx, map[string]any{"path": path})
+		got, err := engine.FileOutline(ctx, map[string]any{"path": path})
 		if err != nil {
 			t.Fatalf("%s: %v", path, err)
 		}

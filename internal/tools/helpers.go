@@ -182,60 +182,6 @@ func (e *Engine) symbolFromWorkspace(p language.Profile, v protocol.WorkspaceSym
 	return core.SymbolSummary{SymbolID: id, Name: v.Name, Kind: r.Kind, ContainerName: v.ContainerName, Language: p.Name, Path: l.Path, Range: l.Range, SelectionRange: l.Range}, nil
 }
 
-// symbolFromInfo registers a flat document-symbol response for later use.
-func (e *Engine) symbolFromInfo(p language.Profile, s *session.Session, d document.Document, v protocol.SymbolInformation) (core.SymbolSummary, error) {
-	l, err := e.location(v.Location, s.Capabilities().PositionEncoding)
-	if err != nil {
-		return core.SymbolSummary{}, err
-	}
-	r := symbol.Record{SessionKey: p.SessionKey, Name: v.Name, Kind: normalize.Kind(v.Kind), ContainerName: v.ContainerName, Path: l.Path, URI: v.Location.URI, Range: l.Range, SelectionRange: l.Range, FileHash: e.fileHash(l.Path)}
-	id := e.Symbols.Register(r)
-	return core.SymbolSummary{SymbolID: id, Name: v.Name, Kind: r.Kind, ContainerName: v.ContainerName, Language: p.Name, Path: l.Path, Range: l.Range, SelectionRange: l.Range}, nil
-}
-
-// documentTree converts and registers recursive document symbols.
-func (e *Engine) documentTree(p language.Profile, s *session.Session, d document.Document, vs []protocol.DocumentSymbol) []any {
-	path := relativeMust(e, d.Path)
-	nodes := walkDocument(d.Text, s.Capabilities().PositionEncoding, vs, nil, "")
-	out := make([]any, 0, len(nodes))
-	for _, n := range nodes {
-		out = append(out, e.nodeMap(p, path, d.URI, d.Hash, n))
-	}
-	return out
-}
-
-// registerNode stores one walked node in the symbol registry and returns its handle.
-func (e *Engine) registerNode(p language.Profile, path, uri, fileHash string, n symbolNode) string {
-	r := symbol.Record{
-		SessionKey:     p.SessionKey,
-		Name:           n.Name,
-		Kind:           n.Kind,
-		ContainerName:  n.ContainerName,
-		Path:           path,
-		URI:            uri,
-		FileHash:       fileHash,
-		Range:          n.Range,
-		SelectionRange: n.SelectionRange,
-		SymbolPath:     n.SymbolPath,
-		Detail:         n.Detail,
-	}
-	return e.Symbols.Register(r)
-}
-
-// nodeMap renders one walked node for tool output, registering it and recursing into children.
-func (e *Engine) nodeMap(p language.Profile, path, uri, fileHash string, n symbolNode) map[string]any {
-	id := e.registerNode(p, path, uri, fileHash, n)
-	x := map[string]any{"symbol_id": id, "name": n.Name, "kind": n.Kind, "language": p.Name, "path": path, "range": n.Range, "selection_range": n.SelectionRange}
-	if len(n.Children) > 0 {
-		children := make([]any, 0, len(n.Children))
-		for _, c := range n.Children {
-			children = append(children, e.nodeMap(p, path, uri, fileHash, c))
-		}
-		x["children"] = children
-	}
-	return x
-}
-
 func (e *Engine) locationsIn(c *fileCache, raw json.RawMessage, encoding string) ([]core.Location, error) {
 	var links []protocol.LocationLink
 	if json.Unmarshal(raw, &links) == nil && len(links) > 0 && links[0].TargetURI != "" {
@@ -496,16 +442,12 @@ func capable(c protocol.Capabilities, name string) bool {
 		return c.Implementation
 	case "typeDefinition":
 		return c.TypeDefinition
-	case "declaration":
-		return c.Declaration
 	case "hover":
 		return c.Hover
 	case "documentSymbol":
 		return c.DocumentSymbol
 	case "callHierarchy":
 		return c.CallHierarchy
-	case "typeHierarchy":
-		return c.TypeHierarchy
 	case "workspaceSymbol":
 		return c.WorkspaceSymbol
 	}

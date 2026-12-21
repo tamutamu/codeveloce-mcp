@@ -47,17 +47,6 @@ func main() {
 		fmt.Print(agentGuidance)
 		return
 	}
-	if len(os.Args) > 1 && os.Args[1] == "call" {
-		err := runCall(os.Args[2:], os.Stdout)
-		if errors.Is(err, errToolFailed) {
-			os.Exit(1)
-		}
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(2)
-		}
-		return
-	}
 	if len(os.Args) > 1 && os.Args[1] == "shared" {
 		if err := runSharedCommand(os.Args[2:], os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -91,6 +80,10 @@ func main() {
 	flag.DurationVar(&sharedIdle, "shared-idle", 15*time.Minute, "with --shared: stop the daemon after this long without clients")
 	flag.StringVar(&daemonKey, "daemon-key", "", "internal: run as the shared daemon for this key")
 	flag.Parse()
+	if flag.NArg() != 0 {
+		fmt.Fprintln(os.Stderr, "unexpected arguments:", flag.Args())
+		os.Exit(2)
+	}
 
 	ver := getVersion()
 	if showVersion {

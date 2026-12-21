@@ -51,7 +51,9 @@ func (e *Engine) callHierarchy(ctx context.Context, name string, p language.Prof
 	if tr {
 		out = out[:limit]
 	}
-	e.populateHierarchySources(ctx, out, in)
+	if stringVal(in, "relation_view") == "lines" {
+		e.populateHierarchyPreviews(out)
+	}
 	return map[string]any{"calls": out, "meta": core.Meta{Complete: !tr, Truncated: tr}}, nil
 }
 func (e *Engine) callItem(p language.Profile, s *session.Session, x protocol.CallHierarchyItem, from []protocol.Range) map[string]any {

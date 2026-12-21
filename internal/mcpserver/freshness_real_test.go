@@ -16,6 +16,7 @@ import (
 )
 
 type liveMCP struct {
+	root    string
 	write   func(string, string)
 	connect func() *mcp.ClientSession
 	call    func(*mcp.ClientSession, string, map[string]any) string
@@ -74,7 +75,7 @@ func newLiveMCP(t *testing.T, profile, command string, args ...string) liveMCP {
 		}
 		return text
 	}
-	return liveMCP{write, connect, call}
+	return liveMCP{root, write, connect, call}
 }
 
 // Two MCP clients share one gopls, as they do with --shared.

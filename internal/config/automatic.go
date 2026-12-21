@@ -63,7 +63,7 @@ func automaticServer(profile string, allowDownload bool) Server {
 	}
 	// Without the flag nothing is downloaded, but a pinned server an earlier
 	// --auto-install-lsp run already put in the cache is used when PATH has
-	// none: `codeveloce-mcp call` after `setup --auto-install-lsp` answered
+	// none: a client without the flag after `setup --auto-install-lsp` answered
 	// "language server executable not found" although the server was installed.
 	if _, err := exec.LookPath(executable); err != nil {
 		if _, ready, missing, err := managedlsp.Status(profile); err == nil && ready && missing == "" {

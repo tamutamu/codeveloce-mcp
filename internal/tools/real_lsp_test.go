@@ -49,7 +49,7 @@ func TestRealGoMonorepoSearchesEveryServer(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	for _, path := range []string{"apps/a/a.go", "apps/b/b.go"} {
-		if _, err := e.DocumentSymbols(ctx, map[string]any{"path": path}); err != nil {
+		if _, err := e.FileOutline(ctx, map[string]any{"path": path}); err != nil {
 			t.Fatalf("monorepo document symbols %s: %v", path, err)
 		}
 	}

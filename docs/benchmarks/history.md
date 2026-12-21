@@ -57,7 +57,7 @@ Logs and `results.csv` are written under `~/.local/share/codeveloce-ab/gpt-6-lun
 
 ## Source-budget measurement (November 2026, older response options)
 
-This measured response options that agents can no longer select: the six-tool catalog always returns matching lines from the relation tools and does not expose `relation_view` or `source_limit`. The engine logic is still covered by tests.
+This measured response options that agents can no longer select: the six-tool catalog always returns matching lines from the relation tools and does not expose `relation_view` or `source_limit`. The obsolete relation body mode has since been removed.
 
 In a real **gopls** fixture, a function has 13 callsites (12 in one caller, one in a different caller). `find_references(relation_view=source, source_limit=3)` returned all 14 semantic locations, including its declaration:
 

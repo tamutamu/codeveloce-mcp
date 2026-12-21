@@ -6,7 +6,7 @@ Details moved out of the README: output format, the shared daemon, command line,
 
 `find_references` shows a call that spans lines up to its closing parenthesis (at most 12 more lines, numbered). With at most six uses outside imports and test files, it also quotes the lines around each use (4 before, 6 after, numbered, never repeated) and the queried declaration itself when it is at most 60 lines. A complete list ends with what a text search of the project adds: the lines that spell the name without being uses (quoted when at most eight, otherwise counted) and the doc files naming it. `find_implementations` lists each implementing class's members with their lines; classes with identical members and lines are shown once. Claude Code loads every tool up front (`_meta` `anthropic/alwaysLoad`), so no ToolSearch turn precedes the first call.
 
-`setup` and the plugin `.mcp.json` register `--result-format readable`: empty results say what to check, partial results carry an `Incomplete: …` line, errors are `Error (CODE): message` plus `Next: <what to do>` with stack traces stripped, and an applied rename quotes the lines it changed. `--result-format both` (the default) returns JSON text plus structured content; `call --json` prints the structured result.
+`setup` and the plugin `.mcp.json` register `--result-format readable`: empty results say what to check, partial results carry an `Incomplete: …` line, errors are `Error (CODE): message` plus `Next: <what to do>` with stack traces stripped, and an applied rename quotes the lines it changed. `--result-format both` (the default) returns JSON text plus structured content.
 
 ## Detecting stale answers after edits
 
@@ -28,7 +28,7 @@ The comparison runs when the client calls `check_errors`. It cannot observe what
 
 ## Shared daemon
 
-With `--shared`, the stdio process the agent starts is a thin pipe to a background daemon keyed by workspace, binary and server flags. The first session spawns it; later sessions, subagents and `codeveloce-mcp call` attach to it and find the language servers already warm.
+With `--shared`, the stdio process the agent starts is a thin pipe to a background daemon keyed by workspace, binary and server flags. The first session spawns it; later MCP sessions attach to it and find the language servers already warm.
 
 ```sh
 codeveloce-mcp shared status    # running daemons, their workspace and log file
@@ -45,7 +45,6 @@ codeveloce-mcp shared stop      # stop them all
 | Command | Purpose |
 | --- | --- |
 | `codeveloce-mcp [flags]` | Run the MCP server on stdio. |
-| `codeveloce-mcp call [--workspace DIR] [--json \| --html] <tool> key=value…` | Run one tool through the shared daemon. Values are typed by the tool schema; repeat a key for arrays. Exit status 1 on a tool error. |
 | `codeveloce-mcp shared status\|stop` | Inspect or stop shared daemons. |
 | `codeveloce-mcp setup claude\|codex [--apply] [--auto-install-lsp] [--no-guidance]` | Register with the client (preview without `--apply`). |
 | `codeveloce-mcp doctor --workspace . [--probe FILE]` | Show detected language servers; `--probe` really starts one. |
@@ -53,15 +52,15 @@ codeveloce-mcp shared stop      # stop them all
 
 ### HTML reports
 
-Use `--html` to export a standalone report to standard output. Open the saved file in a browser.
+Call the MCP tool `visualize_code` with a view, source path and new HTML output path. For symbol views provide `symbol_path` as well.
 
-```sh
-codeveloce-mcp call --html get_incoming_calls path=src/a.go symbol_path=Parse > callers.html
-codeveloce-mcp call --html find_references path=src/a.go symbol_path=Parse > references.html
-codeveloce-mcp call --html file_outline path=src/a.go > outline.html
+```text
+visualize_code(view="callers", path="src/a.go", symbol_path="Parse", output="callers.html")
+visualize_code(view="references", path="src/a.go", symbol_path="Parse", output="references.html")
+visualize_code(view="outline", path="src/a.go", output="outline.html")
 ```
 
-Use the filter to find symbols, paths and source snippets. Caller reports show direct incoming calls and call-site locations. Outline reports show declaration locations and nesting. The full tool response is available in every report, including warnings and errors. Reports can contain local source code. The HTML works offline and requires no external libraries. `--html` and `--json` are mutually exclusive.
+The `implementations` view shows interface implementers. Reports are searchable, include source previews and completeness warnings, and work offline. The output must be a new .html file in an existing directory within the workspace. Existing files are never overwritten. Reports may contain local source code.
 
 ### Server options
 

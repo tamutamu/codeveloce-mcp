@@ -7,11 +7,10 @@ import (
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/tamutamu/codeveloce-mcp/internal/tools"
 )
 
 func TestServerAdvertisesDiscoverableMetadata(t *testing.T) {
-	server := New(nil, "test-version")
+	server := NewWithOptions(nil, "test-version", "both")
 	clientTransport, serverTransport := mcp.NewInMemoryTransports()
 	serverSession, err := server.Connect(context.Background(), serverTransport, nil)
 	if err != nil {
@@ -46,7 +45,7 @@ var expectedTools = []string{
 	"search_symbols", "get_definition", "find_references",
 	"get_incoming_calls", "find_implementations", "rename_symbol",
 	"describe_symbol", "file_outline", "check_errors", "refactor",
-	"follow_definition", "resolve_imports", "review_changes",
+	"follow_definition", "resolve_imports", "review_changes", "visualize_code",
 }
 
 func TestMinimalLSPToolSurface(t *testing.T) {
@@ -194,6 +193,10 @@ func TestWritesAreExplicitAndReadsStayReadOnly(t *testing.T) {
 			if a.DestructiveHint == nil || !*a.DestructiveHint || a.ReadOnlyHint {
 				t.Fatalf("missing write annotation: %s", d.name)
 			}
+		} else if d.name == "visualize_code" {
+			if a.ReadOnlyHint || a.DestructiveHint == nil || *a.DestructiveHint {
+				t.Fatal("visualization must be marked as a non-destructive write")
+			}
 		} else if !a.ReadOnlyHint {
 			t.Fatalf("read tool unmarked: %s", d.name)
 		}
@@ -219,32 +222,18 @@ func TestCatalogHasTheTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Resent on every model turn, but a stable prefix the prompt cache serves.
-	if len(data) > 6800 {
-		t.Fatalf("catalog is %d bytes, want <= 6800", len(data))
+	if len(data) > 7300 {
+		t.Fatalf("catalog is %d bytes, want <= 7300", len(data))
 	}
 }
 
 func TestRelationToolsReturnMatchingLines(t *testing.T) {
-	for _, name := range []string{"get_definition", "find_implementations", "get_incoming_calls"} {
+	for _, name := range []string{"get_definition", "find_implementations", "get_incoming_calls", "find_references"} {
 		in := map[string]any{}
 		prepareRelationInput(name, in)
 		if in["relation_view"] != "lines" {
 			t.Fatalf("%s view = %v", name, in["relation_view"])
 		}
-	}
-}
-
-func TestReferencesAlwaysReturnLines(t *testing.T) {
-	base := definition{call: func(_ context.Context, _ *tools.Engine, in map[string]any) (map[string]any, error) {
-		return map[string]any{"relation_view": in["relation_view"], "reference_view": in["reference_view"]}, nil
-	}}
-	in := map[string]any{"path": "a.go", "symbol_path": "Run", "reference_view": "files"}
-	out, err := referenceLines(context.Background(), nil, base, in)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if out["relation_view"] != "lines" || out["reference_view"] != nil {
-		t.Fatalf("references = %#v, want every matching line", out)
 	}
 }
 
@@ -286,7 +275,7 @@ func TestTextOnlyModeDoesNotDuplicateStructuredPayload(t *testing.T) {
 func TestRequiredFieldsIdentifyATarget(t *testing.T) {
 	for _, d := range definitions() {
 		switch d.name {
-		case "search_symbols", "file_outline", "check_errors", "refactor", "resolve_imports", "review_changes":
+		case "search_symbols", "file_outline", "check_errors", "refactor", "resolve_imports", "review_changes", "visualize_code":
 			continue // file-level or workspace-level, not a symbol target
 		}
 		required := map[string]bool{}

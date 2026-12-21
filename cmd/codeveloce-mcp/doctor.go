@@ -127,7 +127,7 @@ func runDoctor(args []string, out io.Writer) error {
 				probeTimeout = 190 * time.Second
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
-			_, probeErr := engine.DocumentSymbols(ctx, map[string]any{"path": *probe})
+			_, probeErr := engine.FileOutline(ctx, map[string]any{"path": *probe})
 			cancel()
 			shutdownCtx, stop := context.WithTimeout(context.Background(), 3*time.Second)
 			engine.Sessions.Shutdown(shutdownCtx)

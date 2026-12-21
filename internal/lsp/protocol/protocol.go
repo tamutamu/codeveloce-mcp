@@ -112,10 +112,6 @@ type CallHierarchyIncomingCall struct {
 	From       CallHierarchyItem `json:"from"`
 	FromRanges []Range           `json:"fromRanges"`
 }
-type CallHierarchyOutgoingCall struct {
-	To         CallHierarchyItem `json:"to"`
-	FromRanges []Range           `json:"fromRanges"`
-}
 
 // Hover is the textDocument/hover response. Contents is one of
 // MarkupContent, MarkedString, or MarkedString[], and is decoded by the
@@ -136,15 +132,6 @@ type MarkedString struct {
 	Language string `json:"language"`
 	Value    string `json:"value"`
 }
-type TypeHierarchyItem struct {
-	Name           string `json:"name"`
-	Kind           int    `json:"kind"`
-	URI            string `json:"uri"`
-	Range          Range  `json:"range"`
-	SelectionRange Range  `json:"selectionRange"`
-	Detail         string `json:"detail,omitempty"`
-	Data           any    `json:"data,omitempty"`
-}
 type Capabilities struct {
 	PositionEncoding string
 	WorkspaceSymbol  bool
@@ -154,9 +141,7 @@ type Capabilities struct {
 	References       bool
 	Implementation   bool
 	TypeDefinition   bool
-	Declaration      bool
 	CallHierarchy    bool
-	TypeHierarchy    bool
 	Diagnostics      bool
 	// DiagnosticsOpenOnly: textDocument/diagnostic answers only for a
 	// document the client has opened (Pyright returns "unchanged" otherwise).
@@ -164,8 +149,6 @@ type Capabilities struct {
 	WorkspaceDiagnostics bool
 	Rename               bool
 	PrepareRename        bool
-	Formatting           bool
-	RangeFormatting      bool
 	CodeAction           bool
 	CodeActionResolve    bool
 }

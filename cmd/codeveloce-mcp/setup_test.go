@@ -16,12 +16,12 @@ func TestSetupCommandUsesOfficialCLIAndRejectsUnknownClients(t *testing.T) {
 		{"claude", []string{"mcp", "add", "--scope", "user", "codeveloce", "--", "/tmp/codeveloce-mcp", "--result-format", "readable", "--shared"}},
 		{"codex", []string{"mcp", "add", "codeveloce", "--", "/tmp/codeveloce-mcp", "--result-format", "readable", "--shared"}},
 	} {
-		command, args, err := setupCommand(tc.client, "/tmp/codeveloce-mcp")
+		command, args, err := setupCommandOptions(tc.client, []string{"/tmp/codeveloce-mcp"}, false)
 		if err != nil || command != tc.client || !reflect.DeepEqual(args, tc.expected) {
 			t.Fatalf("%s: command=%s args=%#v err=%v", tc.client, command, args, err)
 		}
 	}
-	if _, _, err := setupCommand("unknown", "/tmp/codeveloce-mcp"); err == nil {
+	if _, _, err := setupCommandOptions("unknown", []string{"/tmp/codeveloce-mcp"}, false); err == nil {
 		t.Fatal("unsupported client accepted")
 	}
 }

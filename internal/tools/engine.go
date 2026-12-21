@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -22,7 +21,6 @@ import (
 	"github.com/tamutamu/codeveloce-mcp/internal/language"
 	"github.com/tamutamu/codeveloce-mcp/internal/lsp/protocol"
 	"github.com/tamutamu/codeveloce-mcp/internal/lsp/session"
-	"github.com/tamutamu/codeveloce-mcp/internal/lsp/transport"
 	"github.com/tamutamu/codeveloce-mcp/internal/normalize"
 	"github.com/tamutamu/codeveloce-mcp/internal/symbol"
 	"github.com/tamutamu/codeveloce-mcp/internal/workspace"
@@ -71,13 +69,9 @@ func (e *Engine) SearchSymbols(ctx context.Context, in map[string]any) (map[stri
 		return nil, err
 	}
 	withSource := boolValDefault(in, "include_source", false)
-	maxLines, sourceLimit := 0, 0
+	maxLines := 0
 	if withSource {
-		maxLines, err = relationSourceMaxLines(in, "source")
-		if err != nil {
-			return nil, err
-		}
-		sourceLimit, err = e.relationSourceLimit(in, "source")
+		maxLines, err = searchSourceMaxLines(in)
 		if err != nil {
 			return nil, err
 		}
@@ -164,7 +158,8 @@ func (e *Engine) SearchSymbols(ctx context.Context, in map[string]any) (map[stri
 		// same-named declarations (every Sanitize). Source for either set is
 		// what the agent re-reads from the file the test already named.
 		if len(exact) == 1 {
-			exactRows, _ := e.summariesWithSource(ctx, exact, projectSymbols(exact, "compact"), maxLines, sourceLimit).([]map[string]any)
+			exactRows := projectSymbols(exact, "compact").([]map[string]any)
+			e.attachSearchSource(ctx, exact[0], exactRows[0], maxLines)
 			otherRows, _ := projectSymbols(other, "compact").([]map[string]any)
 			output = append(exactRows, otherRows...)
 		}
@@ -426,115 +421,6 @@ func searchSymbolPriority(item core.SymbolSummary, query string) int {
 	return match*3 + scope
 }
 
-// DocumentSymbols returns hierarchical symbols when supported by the server.
-func (e *Engine) DocumentSymbols(ctx context.Context, in map[string]any) (map[string]any, error) {
-	detail := stringVal(in, "detail")
-	if detail != "" && detail != "outline" && detail != "compact" && detail != "full" {
-		return nil, core.NewError(core.InvalidArgument, "detail must be compact, outline or full")
-	}
-	withSource := boolValDefault(in, "include_source", false)
-	maxLines, sourceLimit := 0, 0
-	limit := 0
-	if withSource {
-		var err error
-		maxLines, err = relationSourceMaxLines(in, "source")
-		if err != nil {
-			return nil, err
-		}
-		sourceLimit, err = e.relationSourceLimit(in, "source")
-		if err != nil {
-			return nil, err
-		}
-		if intVal(in, "limit") != 0 {
-			limit, err = e.limit(in)
-			if err != nil {
-				return nil, err
-			}
-		}
-	}
-	path := stringVal(in, "path")
-	p, s, d, err := e.document(ctx, path, stringVal(in, "language"))
-	if err != nil {
-		return nil, err
-	}
-	raw, err := e.requestDocumentSymbolTree(ctx, p, s, d)
-	if err != nil {
-		return nil, err
-	}
-
-	var tree []protocol.DocumentSymbol
-	if json.Unmarshal(raw, &tree) == nil && tree != nil {
-		symbols := e.documentTree(p, s, d, tree)
-		if withSource {
-			var projected []any
-			if detail == "full" {
-				projected = symbols
-			} else {
-				projected = outlineDocumentSymbols(symbols)
-			}
-			total := len(projected)
-			truncated := limit > 0 && total > limit
-			if truncated {
-				projected = projected[:limit]
-			}
-			for i, rawItem := range projected {
-				if i >= sourceLimit {
-					rawItem.(map[string]any)["source_omitted"] = "source_limit"
-					continue
-				}
-				target := rawItem.(map[string]any)
-				full := symbols[i].(map[string]any)
-				declaration, ok := full["range"].(core.Range)
-				if !ok {
-					target["source_unavailable"] = "LSP declaration range unavailable"
-					continue
-				}
-				source, cut, err := extractSymbolSource(d.Text, declaration, maxLines, maxSymbolSourceBytes, false)
-				if err != nil {
-					target["source_unavailable"] = "LSP declaration range invalid for current file"
-					continue
-				}
-				target["source"] = source
-				target["source_range"] = declaration
-				if cut {
-					target["source_truncated"] = true
-				}
-			}
-			return map[string]any{"path": path, "symbols": projected, "total_symbols": total,
-				"meta": core.Meta{Complete: true, Truncated: truncated}}, nil
-		}
-		if detail == "full" {
-			return map[string]any{"symbols": symbols}, nil
-		}
-		return map[string]any{"path": path, "symbols": outlineDocumentSymbols(symbols)}, nil
-	}
-
-	var flat []protocol.SymbolInformation
-	if err := json.Unmarshal(raw, &flat); err != nil {
-		return nil, err
-	}
-	out := make([]core.SymbolSummary, 0, len(flat))
-	for _, v := range flat {
-		if x, err := e.symbolFromInfo(p, s, d, v); err == nil {
-			out = append(out, x)
-		}
-	}
-	if withSource {
-		total := len(out)
-		truncated := limit > 0 && total > limit
-		if truncated {
-			out = out[:limit]
-		}
-		projection := projectSymbols(out, detail)
-		return map[string]any{"path": path, "symbols": e.summariesWithSource(ctx, out, projection, maxLines, sourceLimit),
-			"total_symbols": total, "meta": core.Meta{Complete: true, Truncated: truncated}}, nil
-	}
-	if detail == "full" {
-		return map[string]any{"symbols": out}, nil
-	}
-	return map[string]any{"path": path, "symbols": outlineFlatSymbols(out)}, nil
-}
-
 // requestDocumentSymbolTree fetches the raw textDocument/documentSymbol
 // response for an already-resolved document, in whichever of the two
 // shapes (hierarchical or flat) the server returns.
@@ -552,21 +438,8 @@ func (e *Engine) requestDocumentSymbolTree(ctx context.Context, p language.Profi
 // Relationship resolves a target and invokes one location-based LSP method.
 func (e *Engine) Relationship(ctx context.Context, name, method, cap string, in map[string]any) (map[string]any, error) {
 	view := stringVal(in, "relation_view")
-	if view != "" && view != "locations" && view != "lines" && view != "source" {
-		return nil, core.NewError(core.InvalidArgument, "relation_view must be locations, lines or source")
-	}
-	referenceView := stringVal(in, "reference_view")
-	if referenceView != "" {
-		if name != "find_references" || referenceView != "files" {
-			return nil, core.NewError(core.InvalidArgument, "reference_view=files is only valid for find_references")
-		}
-		if view == "lines" || view == "source" {
-			return nil, core.NewError(core.InvalidArgument, "reference_view=files cannot be combined with relation_view")
-		}
-	}
-	maxLines, err := relationSourceMaxLines(in, view)
-	if err != nil {
-		return nil, err
+	if view != "" && view != "locations" && view != "lines" {
+		return nil, core.NewError(core.InvalidArgument, "relation_view must be locations or lines")
 	}
 	p, s, d, pos, err := e.target(ctx, in)
 	if err != nil {
@@ -632,15 +505,6 @@ func (e *Engine) Relationship(ctx context.Context, name, method, cap string, in 
 	if err != nil {
 		return nil, err
 	}
-	if referenceView == "files" {
-		// Cap unique files, not individual hits, or one busy file hides the rest.
-		files, truncated := uniqueReferenceFilePaths(locs, limit)
-		return map[string]any{
-			"files":           files,
-			"reference_count": len(locs),
-			"meta":            core.Meta{Complete: !truncated, Truncated: truncated},
-		}, nil
-	}
 	tr := len(locs) > limit
 	if tr {
 		locs = locs[:limit]
@@ -651,20 +515,13 @@ func (e *Engine) Relationship(ctx context.Context, name, method, cap string, in 
 			sortImplementations(locs)
 		}
 	}
-	switch view {
-	case "lines":
+	if view == "lines" {
 		if err := e.populateLinePreviews(locs, name == "find_references"); err != nil {
 			return nil, err
 		}
 		if name == "find_implementations" {
 			e.attachImplementationMembers(ctx, locs)
 		}
-	case "source":
-		sourceLimit, err := e.relationSourceLimit(in, view)
-		if err != nil {
-			return nil, err
-		}
-		e.populateLocationSources(ctx, locs, maxLines, sourceLimit)
 	}
 	out := map[string]any{"locations": locs, "meta": core.Meta{Complete: !tr, Truncated: tr}}
 	// A re-run that only compares locations (check_errors' freshness check)
@@ -687,24 +544,6 @@ func (e *Engine) Relationship(ctx context.Context, name, method, cap string, in 
 // needs none of the text around them.
 const AnswerOnly = "_answer_only"
 
-func uniqueReferenceFilePaths(locs []core.Location, limit int) ([]string, bool) {
-	seen := map[string]struct{}{}
-	files := make([]string, 0)
-	for _, loc := range locs {
-		if _, ok := seen[loc.Path]; ok {
-			continue
-		}
-		seen[loc.Path] = struct{}{}
-		files = append(files, loc.Path)
-	}
-	sort.Strings(files)
-	truncated := len(files) > limit
-	if truncated {
-		files = files[:limit]
-	}
-	return files, truncated
-}
-
 // locationsAt runs one location-based LSP method against an already-resolved
 // target without re-resolving or re-syncing the document.
 func (e *Engine) locationsAt(ctx context.Context, c *fileCache, s *session.Session, uri string, pos protocol.Position, method string, extra map[string]any) ([]core.Location, error) {
@@ -722,17 +561,11 @@ func (e *Engine) locationsAt(ctx context.Context, c *fileCache, s *session.Sessi
 	return e.locationsIn(c, raw, s.Capabilities().PositionEncoding)
 }
 
-// Hierarchy prepares a call or type hierarchy before reading one level.
+// Hierarchy prepares an incoming call hierarchy before reading one level.
 func (e *Engine) Hierarchy(ctx context.Context, name string, in map[string]any) (map[string]any, error) {
 	view := stringVal(in, "relation_view")
-	if view != "" && view != "locations" && view != "lines" && view != "source" {
-		return nil, core.NewError(core.InvalidArgument, "relation_view must be locations, lines or source")
-	}
-	if _, err := relationSourceMaxLines(in, view); err != nil {
-		return nil, err
-	}
-	if _, err := e.relationSourceLimit(in, view); err != nil {
-		return nil, err
+	if view != "" && view != "locations" && view != "lines" {
+		return nil, core.NewError(core.InvalidArgument, "relation_view must be locations or lines")
 	}
 	p, s, d, pos, err := e.target(ctx, in)
 	if err != nil {
@@ -761,80 +594,4 @@ func (e *Engine) Hierarchy(ctx context.Context, name string, in map[string]any) 
 		return nil, err
 	}
 	return e.callHierarchy(ctx, name, p, s, raw, in)
-}
-
-// Diagnostics uses pull diagnostics when available and push diagnostics otherwise.
-func (e *Engine) Diagnostics(ctx context.Context, in map[string]any) (map[string]any, error) {
-	path := stringVal(in, "path")
-	view := stringVal(in, "relation_view")
-	if view != "" && view != "locations" && view != "lines" && view != "source" {
-		return nil, core.NewError(core.InvalidArgument, "relation_view must be locations, lines or source")
-	}
-	if path == "" && view != "" && view != "locations" {
-		return nil, core.NewError(core.InvalidArgument, "path is required for diagnostic source context")
-	}
-	maxLines, err := relationSourceMaxLines(in, view)
-	if err != nil {
-		return nil, err
-	}
-	sourceLimit, err := e.relationSourceLimit(in, view)
-	if err != nil {
-		return nil, err
-	}
-	limit, err := e.limit(in)
-	if err != nil {
-		return nil, err
-	}
-	var ds []core.Diagnostic
-	complete := true
-	if path != "" {
-		_, s, d, err := e.document(ctx, path, stringVal(in, "language"))
-		if err != nil {
-			return nil, err
-		}
-		var raw struct {
-			Items []protocol.Diagnostic `json:"items"`
-		}
-		callCtx, cancel := e.callContext(ctx)
-		pullErr := s.Request(callCtx, "textDocument/diagnostic", map[string]any{"textDocument": protocol.TextDocumentIdentifier{URI: d.URI}, "previousResultId": nil}, &raw)
-		cancel()
-		diagnosticPath := relativeMust(e, d.Path)
-		if pullErr == nil {
-			ds = e.diagnostics(diagnosticPath, raw.Items, s.Capabilities().PositionEncoding)
-		} else {
-			var protocolErr *transport.ProtocolError
-			unsupported := errors.As(pullErr, &protocolErr) && protocolErr.Code == -32601
-			// Some servers (including gopls versions in the real-LSP suite)
-			// implement pull diagnostics without advertising diagnosticProvider.
-			// Probe first; when an unadvertised server rejects the method, fall
-			// back to its publishDiagnostics cache. Advertised pull failures remain
-			// real errors and must not be hidden.
-			if s.Capabilities().Diagnostics && !unsupported {
-				return nil, pullErr
-			}
-			if e.DiagnosticsWait > 0 {
-				timer := time.NewTimer(e.DiagnosticsWait)
-				select {
-				case <-ctx.Done():
-					timer.Stop()
-					return nil, ctx.Err()
-				case <-timer.C:
-				}
-			}
-			ds = e.diagnostics(diagnosticPath, s.Diagnostics(d.URI), s.Capabilities().PositionEncoding)
-		}
-	} else {
-		complete = false
-	}
-	ds = filterDiagnostics(ds, in)
-	tr := len(ds) > limit
-	if tr {
-		ds = ds[:limit]
-	}
-	if view == "lines" || view == "source" {
-		if err := e.populateDiagnosticSources(ctx, ds, view, maxLines, sourceLimit); err != nil {
-			return nil, err
-		}
-	}
-	return map[string]any{"diagnostics": ds, "meta": core.Meta{Complete: complete, Truncated: tr}}, nil
 }
