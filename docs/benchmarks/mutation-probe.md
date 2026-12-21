@@ -1,33 +1,33 @@
-# 変更した関数を呼ぶテストは本当に故障を検出できるか
+# Can tests that call a changed function catch faults?
 
-参照の変化を知らせる機能自体を対象に、実際の Go ソースから 10 個の変異を作った。目的は AI が「関連テストは通った」と言う前に、そのテストが変更を検証しているか調べること。
+We created 10 mutations in the Go source that reports reference changes. Before an AI agent reports that related tests passed, we want to know whether those tests actually check the changed behavior.
 
-[実験コード](mutation_probe.py)は MCP の `get_incoming_calls` に対象シンボルを渡し、同一パッケージ内の直接呼び出し元からテストを選ぶ。まず元のソースで成功を確認し、次に 1 変異ずつ `go test -overlay` で差し替える。作業ツリーのファイルには変異を書き込まない。ビルド失敗、選択漏れでテストが空、対象テストのスキップ、タイムアウトは検出成功に算入しない。
+The [experiment script](mutation_probe.py) passes the target symbol to the MCP tool `get_incoming_calls` and selects tests that call it directly in the same package. It verifies that the tests pass on the original source, then substitutes 1 mutation at a time with `go test -overlay`. It leaves working tree files untouched. Build failures, empty test selections, skipped target tests, and timeouts do not count as detections.
 
-## 生き残った変異を使ってテストを改善
+## Improving tests with surviving mutations
 
-|ID|意図的な故障|当初の直接テスト|テスト追加後|
+|ID|Fault introduced|Original direct tests|After adding tests|
 |---|---|---:|---:|
-|1–3|参照の追加、削除、同じ位置の内容変更を違う記号で表示|0/3|3/3|
-|4|最大 5 件の通知で 6 件目を省略しない|0/1|1/1|
-|5|通知後に比較元を更新しない|0/1|1/1|
-|6|履歴上限を 1 件増やす|1/1|1/1|
-|7|途中で切れたソースを完全な情報として保存|0/1|1/1|
-|8|参照行の内容が変わっても同じとみなす|0/1|1/1|
-|9–10|メソッドの区切り文字や宣言行を間違える|2/2|2/2|
+|1–3|Show the wrong marker for an added reference, a removed reference, or changed content at the same location|0/3|3/3|
+|4|Show more than 5 notifications by including the 6th|0/1|1/1|
+|5|Leave the comparison baseline unchanged after a notification|0/1|1/1|
+|6|Increase the history limit by 1 entry|1/1|1/1|
+|7|Save truncated source as complete|0/1|1/1|
+|8|Treat a reference line as unchanged even when its contents change|0/1|1/1|
+|9–10|Use the wrong method separator or declaration line|2/2|2/2|
 
-[追加した 3 テスト](../../internal/mcpserver/freshness_delta_test.go)で、正しい位置と記号、通知件数の境界、同一変更の再通知、プレビューの内容と完全性を検証した。直接呼び出すテスト群の検出数は **3/10 から 10/10** に増えた。追加前にパッケージ全体が 7 件を見逃していたという意味ではない。間接的に呼び出す結合テストは直接テストの集合から外れる。
+The [3 new tests](../../internal/mcpserver/freshness_delta_test.go) check locations and markers, the notification limit, repeated notifications for the same change, and preview content and completeness. Detection by tests that call the target directly rose **from 3/10 to 10/10**. The full package suite may already have caught some of the 7 missed mutations because the direct tests exclude integration tests that reach the target indirectly.
 
-選んだ変異を見てテストを追加したため未知の故障に対する推定値ではない。直接テストが全件成功しても、配下の結合テストや利用側で発生する問題は残り得る。MCP サーバー自身は任意のテストを実行しない。
+We wrote the tests after seeing the selected mutations, so the results cannot predict detection rates for unknown faults. Even when all direct tests pass, integration tests or downstream callers may still expose problems. The MCP server itself does not run arbitrary tests.
 
-## 再現
+## Reproduction
 
-Go、gopls、Python 3.11 以上を用意してリポジトリ直下から実行する。比較オプションは直接テストと対象パッケージ全体を交互の順で実行する。外部言語サーバーを要求する任意の結合テストは無効にしている。
+Install Go, gopls, and Python 3.11 or later. Run the command from the repository root. The comparison alternates the order of the direct tests and the full target package suite. Optional integration tests that require external language servers are disabled.
 
 ```sh
 python3 docs/benchmarks/mutation_probe.py --compare
 ```
 
-`--original` で追加したファイルだけを直接テスト候補から外すと、当初と同じテストが選ばれ同じ 7 変異が生き残った。[変異別データ](mutation-trials.jsonl)には、この再現実行と追加後の比較実行を収録した。
+With `--original`, the script excludes only the new file from direct test selection. This reproduced the original selection and the same 7 mutations survived. The [per-mutation data](mutation-trials.jsonl) includes this rerun and the comparison after adding tests.
 
-追加後の 10 変異は直接テスト、パッケージ全体の両方で検出した。変異実行だけの合計は 5.77 秒と 66.02 秒、中央値は 0.58 秒と 0.62 秒。合計差の大半は internal/tools の 2 変異によるもの。internal/mcpserver の 8 変異ではほぼ差がない。ビルドキャッシュあり、各変異 1 回、他の実験も同時に実行した。MCP の起動、呼び出し元の探索、初期テスト、モデルの時間は含まない。エージェントの総時間が同率で減るとは結論できない。
+After the additions, both suites detected all 10 mutations. Running the mutations alone took 5.77 seconds for direct tests and 66.02 seconds for full packages, with medians of 0.58 and 0.62 seconds respectively. Most of the difference in total time came from 2 mutations in `internal/tools`. The 8 mutations in `internal/mcpserver` showed little difference. We used a warm build cache and ran each mutation 1 time while other experiments were running. Timings exclude MCP startup, caller discovery, baseline tests, and model time. We cannot infer a proportional reduction in total agent time.

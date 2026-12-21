@@ -45,11 +45,23 @@ codeveloce-mcp shared stop      # stop them all
 | Command | Purpose |
 | --- | --- |
 | `codeveloce-mcp [flags]` | Run the MCP server on stdio. |
-| `codeveloce-mcp call [--workspace DIR] [--json] <tool> key=value…` | Run one tool through the shared daemon. Values are typed by the tool schema; repeat a key for arrays. Exit status 1 on a tool error. |
+| `codeveloce-mcp call [--workspace DIR] [--json \| --html] <tool> key=value…` | Run one tool through the shared daemon. Values are typed by the tool schema; repeat a key for arrays. Exit status 1 on a tool error. |
 | `codeveloce-mcp shared status\|stop` | Inspect or stop shared daemons. |
 | `codeveloce-mcp setup claude\|codex [--apply] [--auto-install-lsp] [--no-guidance]` | Register with the client (preview without `--apply`). |
 | `codeveloce-mcp doctor --workspace . [--probe FILE]` | Show detected language servers; `--probe` really starts one. |
 | `codeveloce-mcp guidance` | Print the agent usage block `setup` writes. |
+
+### HTML reports
+
+Use `--html` to export a standalone report to standard output. Open the saved file in a browser.
+
+```sh
+codeveloce-mcp call --html get_incoming_calls path=src/a.go symbol_path=Parse > callers.html
+codeveloce-mcp call --html find_references path=src/a.go symbol_path=Parse > references.html
+codeveloce-mcp call --html file_outline path=src/a.go > outline.html
+```
+
+Use the filter to find symbols, paths and source snippets. Caller reports show direct incoming calls and call-site locations. Outline reports show declaration locations and nesting. The full tool response is available in every report, including warnings and errors. Reports can contain local source code. The HTML works offline and requires no external libraries. `--html` and `--json` are mutually exclusive.
 
 ### Server options
 

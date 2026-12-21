@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Export standalone, searchable HTML reports from CLI queries with `--html`.
+
+### Changed
+
+- Translate three benchmark reports into English and remove obsolete design documents.
+
 ## [0.18.1] - 2026-12-20
 
 ### Changed

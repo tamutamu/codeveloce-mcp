@@ -1,21 +1,21 @@
-# Go の 18 ファイルにまたがる API 移行
+# Migrating an API across 18 Go files
 
-[先の並行編集課題](context-freshness.md)では MCP なしでも全件成功した。今回は編集の量を増やし、同じ名前でも異なる対象を含むコードで、宣言を保持した一括移行が役立つかを検証した。
+Every trial of the [earlier concurrent editing task](context-freshness.md) succeeded even without MCP. We increased the number of edits and included identical names that refer to different symbols to test whether bulk migration helps when declarations must stay intact.
 
-## 条件
+## Experimental setup
 
-- [Go モジュール](wide_migration.py)は 18 ファイルに旧 API の参照を一つずつ持つ。別名 import は 6 種類、関数値経由は 6 件。各ファイルには同じ名前のローカル変数のメソッド、別パッケージの同名関数、旧名を含むコメントもある。今回は途中の追加編集なし。
-- 依頼文は全条件で共通。ツール名を指定せず、新 API への移行、宣言と対象外コードの維持、テストによる確認を依頼。MCP のある条件では各バージョンの guidance を入れた。ツールとガイダンスをセットで比較している。
-- [採点](test_wide_migration.py)はファイル集合、gofmt 後の全コード、go.mod の一致と、回答後に追加する境界値テストによる。18 通りの一箇所漏れと対象外の変更 5 通りを失格にし、正解を合格にすることを確認した。等価な書き換えでも期待差分と異なると失格になる。
-- [実行器](agent_freshness.py)は試行ごとに一時ディレクトリと新規クライアントを使う。baseline は MCP なし、on は試作、lsp は Claude Code で gopls プラグインを提供。奇数周はこの順、偶数周は逆順。Codex は lsp を省略。release は v0.15.1 相当の 976487a を別系列で実行。エージェント間と release 系列では一部並行実行した。release との同じ周番号は時間的なペアを保証しない。
-- 試作バイナリは実験開始時に作成した。実験開始後に移行結果の表示を JSON からファイル別件数と残件数の短い形式に変更した。今回の数値にはこの表示変更の効果を含めない。
-- 各条件 5 回。時間はクライアント起動から終了まで、採点時間を除く。総 tokens はキャッシュ込みの入出力。費用は Claude の報告値で、Codex は不明。単一の合成課題のため一般の開発作業への外挿はできない。
+- The [Go module](wide_migration.py) contains one reference to the old API in each of 18 files, with 6 distinct import aliases and 6 uses through function values. Each file also contains a method on a local variable with the same name, a same-named function from another package, and a comment mentioning the old name. We made no edits during the trials.
+- Every condition used the same prompt. It asked the agent to migrate to the new API, preserve declarations and unrelated code, and verify the result with tests. It named no tools. MCP conditions included the guidance for each version, so the comparison covers tools and guidance together.
+- The [grader](test_wide_migration.py) checks the exact file set, all code after `gofmt`, and `go.mod`. It also runs boundary tests added after the agent responds. We verified that it rejected all 18 single omissions and 5 unrelated edits and accepted the correct solution. Equivalent rewrites can fail if they differ from the expected diff.
+- The [runner](agent_freshness.py) uses a temporary directory and a fresh client per trial. The conditions were `baseline` (no MCP), `on` (prototype), and `lsp` (Claude Code with the gopls plugin available). Odd rounds followed this order and even rounds reversed it. Codex omitted `lsp`. A separate `release` series used the v0.15.1 equivalent, commit `976487a`. Some runs overlapped across agents and with the release series. Matching round numbers across series do not guarantee simultaneous runs.
+- We built the prototype binary at the start of the experiment. Later we replaced JSON migration output with a short summary of counts per file and remaining uses. These measurements exclude the effect of that change.
+- We ran 5 trials per condition. Elapsed time covers client startup through exit and excludes grading. Total tokens include input, output, and cached tokens. Claude reported costs. Codex costs are unknown. Results from a single synthetic task cannot be generalized to development work overall.
 
-## 実測値
+## Results
 
-[全試行](wide-trials.jsonl)の中央値と四分位範囲。成功はユーザーの追加指示なしに採点を通過した回数。意味解析使用は記録対象ツールを一回以上使った試行、移行適用は MCP の移行成功メッセージが記録された試行。下表の変化率は同じ周番号の試作値を各対照値で割った変化率の中央値。
+The tables summarize [all trials](wide-trials.jsonl) using medians and interquartile ranges. Success counts trials that passed without further user instructions. Semantic tool use counts trials with at least one tracked semantic tool call. Migration counts trials with a recorded MCP migration success message. For each percentage in the second table, we divided the prototype value by the control value for the same round, converted the ratio to a percentage change, and took the median across rounds.
 
-|実行環境|条件|成功|意味解析使用|移行適用|秒|総 tokens|USD|ツール数|
+|Client|Condition|Success|Semantic tool use|Migration|Seconds|Total tokens|USD|Tool calls|
 |---|---|---:|---:|---:|---:|---:|---:|---:|
 |codex|baseline|5/5|0/5|0/5|51.28 (45.13–67.43)|186877 (181380–210632)|—|10 (9–11)|
 |codex|release|5/5|5/5|0/5|55.93 (41.56–60.10)|237931 (206353–246245)|—|12 (11–14)|
@@ -25,7 +25,7 @@
 |claude|lsp|5/5|0/5|0/5|71.41 (66.60–76.75)|376975 (364074–385974)|0.468 (0.402–0.471)|50 (48–50)|
 |claude|on|5/5|5/5|5/5|23.55 (23.16–23.75)|198855 (198295–200211)|0.197 (0.196–0.198)|10 (10–11)|
 
-|環境|比較対象|時間|総 tokens|USD|両方成功し時間と tokens が減少した組数|
+|Client|Control|Time|Total tokens|USD|Pairs where both passed and the prototype reduced time and tokens|
 |---|---|---:|---:|---:|---:|
 |codex|baseline|-25.4%|+9.4%|—|0|
 |codex|release|-37.5%|-8.3%|—|3|
@@ -33,15 +33,15 @@
 |claude|release|-60.1%|-49.1%|-51.3%|5|
 |claude|lsp|-66.7%|-47.2%|-58.2%|5|
 
-## 判定
+## Interpretation
 
-Claude Code は MCP なしに対して、各周の時間と総 tokens が全 5 組で減った。周別の変化率の中央値で時間と報告費用がともに半分以下になった。ツール操作の中央値は 48 回から 10 回。Codex では MCP なしに対して時間が減る一方、総 tokens は増えた。両クライアントとも移行機能を全 5 回で利用し、旧版との比較では時間と総 tokens の変化率の中央値が負になった。
+Claude Code used less time and fewer total tokens than the baseline in all 5 pairs. The median percentage changes across rounds showed reductions of at least half in both time and reported cost. Median tool calls fell from 48 to 10. Codex took less time than the baseline but used more tokens. Both clients used migration in all 5 prototype trials. Compared with the earlier release, both clients showed negative median percentage changes in time and total tokens.
 
-全 35 試行が合格したため、初回成功率の改善は確認できない。lsp 条件のツール呼び出し記録は 0/5 で、プラグインを提供した際の比較に限る。1 課題 5 周では、他課題を含む信頼区間で半減を保証できない。小規模な[並行編集課題](context-freshness.md)では同じ効果は出なかった。
+All 35 trials passed, so we could not establish an improvement in first-attempt success. In the `lsp` condition, we recorded plugin tool calls in 0/5 trials. The comparison therefore covers plugin availability only. With 1 task and 5 rounds, we cannot establish a confidence interval supporting a reduction of half across tasks. The smaller [concurrent editing task](context-freshness.md) did not show the same effect.
 
-## 再集計と追試
+## Recomputing results and rerunning trials
 
-保存した数値の再集計には Python 3.11 以上を使用する。
+Use Python 3.11 or later to summarize the saved measurements.
 
 ```sh
 cd docs/benchmarks
@@ -49,7 +49,7 @@ python3 migration_report.py wide-trials.jsonl
 python3 -m unittest test_wide_migration
 ```
 
-追試には Go、gopls、Git 履歴と認証済みの Codex、Claude Code が必要。以下は有料の試行を含む。同じ出力ファイルの完了済みの周と条件はスキップする。
+Rerunning the trials requires Go, gopls, Git history, and authenticated Codex and Claude Code clients. The following commands include paid trials. The runner skips completed round and condition combinations in the same output file.
 
 ```sh
 out=$(mktemp -d)
