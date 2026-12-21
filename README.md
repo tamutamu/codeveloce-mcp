@@ -61,6 +61,16 @@ A teammate adds a caller while your agent is editing. Both APIs still compile. W
 
 Every list is complete and sorted, or says `Incomplete:`; that wording stops agents from re-checking with `rg`. Sessions on one repository share a warm daemon (`--shared`), so a new session's first answer takes 0.2 s instead of the 13 s tsserver needs to load Hono. The same tools run from the shell: `codeveloce-mcp call find_references path=src/app.ts symbol_path=createApp`.
 
+## HTML reports
+
+Export live language-server results to a standalone HTML file and open it in a browser.
+
+```sh
+codeveloce-mcp call --html get_incoming_calls path=src/a.go symbol_path=Parse > callers.html
+```
+
+Reports include searchable results, source previews, call sites, and completeness warnings. See the [usage guide](docs/usage.md#html-reports).
+
 ## Measured effect
 
 Claude Code (`claude-sonnet-5-5`) on ordinary requests that name no tool, a fresh clone per session, arms alternated, graded against the compiler, tests and `go vet`. Three arms: Claude Code alone, Claude Code with its built-in `LSP` tool (the official `typescript-lsp` / `gopls-lsp` plugin's server config), and Claude Code with codeveloce-mcp (its shared daemon already running, as a second session in a repository finds it).

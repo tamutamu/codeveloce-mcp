@@ -1,71 +1,71 @@
-# 編集後に古くなった回答を MCP が検出できるか
+# Can MCP detect stale answers after an edit?
 
-同じ MCP 接続で調査、外部編集、型検査の順に実行した。変更前のサーバーでは参照を追加しても型エラー 0 件とだけ返り、追加位置を期待するテストが失敗した。試作版は型検査の結果と独立に、以前の回答との差分を返す。
+We queried the server, edited the source externally, and checked types over the same MCP connection. After we added a reference, the original server reported only 0 type errors. The test expecting the new location failed. The prototype reports changes to earlier answers independently of the type check.
 
-|実サーバーでの検証|結果|
+|Test with live language servers|Result|
 |---|---|
-|Go、TypeScript、Python で別ファイルに呼び出しを追加|3 言語で新しい参照位置を検出|
-|Go で呼び出し削除、戻り値型変更、別ファイルに新規実装追加|削除位置、定義・型情報の変更、新規実装を検出|
-|Go で型を維持して計算式だけ変更|follow_definition で取得済みの実装の変化を検出|
-|Go で宣言と利用側を一緒に改名|古いシンボルを未確認として通知。消えた参照の数は推定しない|
-|無関係な行の追記、再チェック、別接続での確認、明示的な無効化|変更通知なし|
+|Added a call in another file in Go, TypeScript, and Python|Detected the new reference location in all 3 languages|
+|Removed a call, changed a return type, and added an implementation in another Go file|Detected the removed location, changes to the definition and type information, and the new implementation|
+|Changed only a Go expression, preserving its type|Detected a change to the implementation previously returned by `follow_definition`|
+|Renamed a Go declaration and its uses together|Flagged the old symbol as unverified without estimating how many references disappeared|
+|Appended an unrelated line, checked again, checked from another connection, or explicitly disabled rechecking|No change notifications|
 
-## 処理コスト
+## Recheck overhead
 
-作業ツリーの internal、cmd 以下の Go ファイル 136 件とモジュール設定を一時コピーし、ビルドしたサーバーと標準入出力で通信した。gopls 起動後に ClampLimit の参照、呼び出し元、型、定義を取得。対象 1 ファイルの check_errors を有効・無効で各 20 回、順番を交互に変えて測定した。2 回の独立した実行結果を示す。
+We copied 136 Go files from `internal` and `cmd` in the working tree, along with the module configuration, to a temporary directory. We communicated with the compiled server over standard input and output. After gopls started, we queried references, callers, type information, and the definition of `ClampLimit`. We timed `check_errors` on 1 file with rechecking enabled and disabled, taking 20 measurements per condition and alternating the order. The table shows 2 independent runs.
 
-|実行|再確認なし 中央値（範囲）|4 件再確認 中央値（範囲）|中央値の差|
+|Run|No rechecks, median (range)|4 answers rechecked, median (range)|Difference in medians|
 |---|---:|---:|---:|
-|1|1.66 ms（1.22–2.59）|17.27 ms（15.33–29.72）|15.61 ms|
-|2|3.48 ms（1.61–4.75）|31.36 ms（18.39–48.43）|27.88 ms|
+|1|1.66 ms (1.22–2.59)|17.27 ms (15.33–29.72)|15.61 ms|
+|2|3.48 ms (1.61–4.75)|31.36 ms (18.39–48.43)|27.88 ms|
 
-両実行とも未編集時の全応答は再確認なしと同一。測定後に新規ファイルに追加した呼び出しを、参照と呼び出し元の双方で検出した。ツール定義のトークン、モデルの再調査回数、タスク完遂率は測っていない。大規模なプロジェクトや低速な言語サーバーでは待ち時間が増える可能性がある。
+In both runs, every response before editing matched the response with rechecking disabled. After timing, we added a call in a new file. Both the reference and caller queries detected it. We did not measure tool definition tokens, how often the model repeated its investigation, or task completion rates. Larger projects or slower language servers may increase latency.
 
-## 再現
+## Reproduction
 
-Go、gopls、typescript-language-server、TypeScript、pyright-langserver、Python 3 を用意し、リポジトリ直下で実行する。
+Install Go, gopls, typescript-language-server, TypeScript, pyright-langserver, and Python 3. Run these commands from the repository root.
 
 ```sh
 CODEVELOCE_REAL_LSP=1 go test -count=1 -v ./internal/mcpserver -run Freshness
 python3 docs/benchmarks/freshness.py
 ```
 
-## 修正漏れを意図的に作る検証
+## Simulating missed API migrations
 
-実際の MCP で Go の利用箇所を移行し、正常な状態で境界値テストの成功を確認。その後、通常の呼び出し、別名 import、関数値、後から加わったファイルの計 4 箇所を一つずつ旧 API に戻した。各回で正常なソースに復元した。
+We migrated Go uses through a live MCP server and verified that the boundary tests passed. We then reverted 4 uses to the old API one at a time, restoring the correct source after each trial. The cases covered a regular call, an aliased import, a function value, and a file added later.
 
-|検査|検出した変異|
+|Check|Mutations detected|
 |---|---:|
-|型エラー|0/4|
-|端数のない入力だけのテスト|0/4|
-|半端な値を含むテスト|4/4|
-|以前の参照一覧と再照合して復活した位置を通知|4/4|
+|Type errors|0/4|
+|Tests using only inputs that require no rounding|0/4|
+|Tests including fractional cases|4/4|
+|Comparing against the previous reference list and reporting locations that reappeared|4/4|
 
-対照として丸め式の加算値を 5 から 4 または 6 に変更した。旧 API の参照一覧だけを監視した場合は 0/2、境界値テストは 2/2 を検出した。
+As a control, we changed the constant added in the rounding expression from 5 to either 4 or 6. Monitoring only references to the old API caught 0/2 mutations. The boundary tests caught 2/2.
 
-これは移行漏れに限定したミューテーションテスト。MCP が通知するのは参照の変化であり、その変更が仕様に反するかはテストで判断する。計算式全般の誤りを検出する能力はこの数値から推定できない。
+This mutation test covers missed migrations only. MCP reports reference changes. Tests determine whether a change violates the specification. These results cannot predict how well the checks detect arithmetic errors in general.
 
-## Codex と Claude Code による実作業
+## Task trials with Codex and Claude Code
 
-各条件 5 回、同じ自然言語の依頼で最初の編集後に別名 import を使うファイルを追加した。変更範囲、整形後のコード、非公開の Go テストで採点。初回成功は全条件 5/5。表は中央値と順序統計量の第 2〜4 値。トークンはキャッシュ込みの入出力合計。費用は Claude の報告額のみ。
+We ran each condition 5 times with the same natural-language request and added a file with an aliased import after the first edit. We graded the scope of changes, formatted code, and hidden Go tests. First-attempt success was 5/5 in every condition. The table shows medians with the range from the 2nd through the 4th sorted observations. Token totals include input, output, and cached tokens. Only Claude reported costs.
 
-|クライアント|条件|秒|トークン|米ドル|通知|
+|Client|Condition|Seconds|Tokens|USD|Notifications|
 |---|---|---:|---:|---:|---:|
-|Codex|MCP なし|35.93 (34.72–37.74)|204645 (176648–231842)|不明|対象外|
-|Codex|再確認なし|43.00 (42.90–43.18)|256343 (250358–257517)|不明|0|
-|Codex|再確認あり|38.82 (35.69–39.81)|237168 (207650–253161)|不明|5|
-|Claude|MCP なし|27.74 (27.34–28.88)|273909 (252571–275610)|0.198|対象外|
-|Claude|LSP|28.83 (26.28–29.16)|255810 (228901–275431)|0.196|対象外|
-|Claude|再確認なし|27.37 (26.95–28.54)|247365 (247299–271933)|0.211|0|
-|Claude|再確認あり|27.80 (27.55–29.61)|273373 (247685–274471)|0.217|4|
-|Codex|移行機能追加後|35.97 (33.91–37.78)|227574 (205704–248861)|不明|4|
-|Claude|移行機能追加後|24.49 (21.02–24.83)|218554 (193771–219344)|0.184|3|
+|Codex|No MCP|35.93 (34.72–37.74)|204645 (176648–231842)|Unknown|N/A|
+|Codex|Rechecks off|43.00 (42.90–43.18)|256343 (250358–257517)|Unknown|0|
+|Codex|Rechecks on|38.82 (35.69–39.81)|237168 (207650–253161)|Unknown|5|
+|Claude|No MCP|27.74 (27.34–28.88)|273909 (252571–275610)|0.198|N/A|
+|Claude|LSP|28.83 (26.28–29.16)|255810 (228901–275431)|0.196|N/A|
+|Claude|Rechecks off|27.37 (26.95–28.54)|247365 (247299–271933)|0.211|0|
+|Claude|Rechecks on|27.80 (27.55–29.61)|273373 (247685–274471)|0.217|4|
+|Codex|After adding migration|35.97 (33.91–37.78)|227574 (205704–248861)|Unknown|4|
+|Claude|After adding migration|24.49 (21.02–24.83)|218554 (193771–219344)|0.184|3|
 
-最初の 35 試行は条件順を周回ごとに反転。移行機能とレビュー追加後の 10 試行は別枠で、一部並行実行。MCP 提供時の意味解析ツール利用は 30/30。追加後の移行機能の利用は Codex 5/5、Claude 4/5。[試行別の集計値](context-trials.jsonl)の notified は通知の観測を表す。通知と修正成功の因果関係は不明。
+We reversed the order of conditions each round for the first 35 trials. We ran the 10 trials after adding migration and review separately, with some overlap in execution. Agents used semantic tools in 30/30 trials where MCP was available. Once migration was available, Codex used it in 5/5 trials and Claude in 4/5. In the [trial summaries](context-trials.jsonl), `notified` indicates whether we observed a notification. We cannot tell whether notifications caused successful fixes.
 
-再確認単独では Codex の時間とトークンが減り、Claude では増えた。追加後の Claude は MCP なしと比べ約 12% 短時間、約 20% 少ないトークンだが、Codex のトークンは約 11% 多い。小規模な一課題で、50% 削減も初回成功率の向上も実証できなかった。
+Enabling rechecks alone reduced time and token use for Codex and increased both for Claude. After adding migration and review, Claude took about 12% less time and used about 20% fewer tokens than without MCP. Codex used about 11% more tokens. This single small task demonstrated neither a 50% reduction nor an improvement in first-attempt success.
 
-再実行には Go、gopls が必要。後半の 2 コマンドは認証済みの各クライアントを実行し利用料が発生し得る。現在のソースから両条件を作るため、移行機能追加前のバイナリとは異なる。出力先は新規ファイルを指定する。
+Reruns require Go and gopls. The last 2 commands run authenticated clients and may incur charges. Both recheck conditions use builds from the current source, so the binaries differ from those used before migration support. Choose new output files.
 
 ```sh
 python3 -m unittest discover -s docs/benchmarks -p test_migration_mutants.py
@@ -73,6 +73,6 @@ python3 docs/benchmarks/agent_freshness.py codex /tmp/new-codex.jsonl
 python3 docs/benchmarks/agent_freshness.py claude /tmp/new-claude.jsonl --arms off on baseline lsp
 ```
 
-MCP 自体のソースに変異を入れてテストの弱点を探す[追加実験](mutation-probe.md)も実施した。
+A [follow-up experiment](mutation-probe.md) introduced mutations into the MCP server itself to identify gaps in test coverage.
 
-[18 ファイルへ拡大した結果](wide-migration.md)では、Claude Code で時間と報告費用の半減を観測した。
+When we [expanded the migration to 18 files](wide-migration.md), Claude Code cut both time and reported cost by half or more.

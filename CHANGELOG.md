@@ -8,6 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-21
+
+### Added
+
+- Export standalone, searchable HTML reports from CLI queries with `--html`.
+
+### Changed
+
+- Translate three benchmark reports into English and remove obsolete design documents.
+
 ## [0.18.1] - 2026-12-20
 
 ### Changed
@@ -450,7 +460,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   exposing symbol search, definitions, references, implementations, type
   definitions, declarations, call hierarchy, type hierarchy, and diagnostics.
 
-[Unreleased]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.18.1...HEAD
+[Unreleased]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.19.0...HEAD
+[0.19.0]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.18.1...v0.19.0
 [0.18.1]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.16.0...v0.17.0

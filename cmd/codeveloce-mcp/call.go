@@ -19,7 +19,7 @@ import (
 	"github.com/tamutamu/codeveloce-mcp/internal/workspace"
 )
 
-const callUsage = `usage: codeveloce-mcp call [--workspace DIR] [--auto-install-lsp] [--json] <tool> [key=value ...]
+const callUsage = `usage: codeveloce-mcp call [--workspace DIR] [--auto-install-lsp] [--json | --html] <tool> [key=value ...]
 
 Runs one tool against the workspace's shared daemon, starting it when needed,
 so repeated calls from a shell, script or git hook reuse warm language servers.
@@ -41,9 +41,16 @@ func runCall(args []string, stdout io.Writer) error {
 	root := flags.String("workspace", "", "workspace root (default: current directory)")
 	autoInstall := flags.Bool("auto-install-lsp", false, "allow downloading pinned language servers")
 	asJSON := flags.Bool("json", false, "print the structured JSON result")
+	asHTML := flags.Bool("html", false, "print a standalone HTML report")
 	timeout := flags.Duration("timeout", 5*time.Minute, "overall timeout")
 	if err := flags.Parse(args); err != nil {
 		return fmt.Errorf("%v\n\n%s", err, callUsage)
+	}
+	if *asJSON && *asHTML {
+		return fmt.Errorf("--json and --html are mutually exclusive")
+	}
+	if *asHTML && flags.NArg() == 0 {
+		return fmt.Errorf("--html requires a tool name")
 	}
 	if *root == "" {
 		wd, err := os.Getwd()
@@ -57,7 +64,7 @@ func runCall(args []string, stdout io.Writer) error {
 		return err
 	}
 	format := "readable"
-	if *asJSON {
+	if *asJSON || *asHTML {
 		format = "both"
 	}
 	o := serverOptions{root: ws.Root(), logLevel: "info", resultFormat: format, wait: 2 * time.Second, max: 500, prewarm: true, autoInstallLSP: *autoInstall}
@@ -101,7 +108,11 @@ func runCall(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if *asJSON && res.StructuredContent != nil {
+	if *asHTML {
+		if err := renderHTML(stdout, tool.Name, arguments, res); err != nil {
+			return err
+		}
+	} else if *asJSON && res.StructuredContent != nil {
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
 		if err := enc.Encode(res.StructuredContent); err != nil {
