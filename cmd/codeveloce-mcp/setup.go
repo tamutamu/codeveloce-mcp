@@ -12,12 +12,6 @@ import (
 	"strings"
 )
 
-// setupCommand uses each client's own MCP CLI, not direct edits to JSON/TOML.
-// The generated command is displayed first; --apply is an explicit opt-in.
-func setupCommand(client, binary string) (string, []string, error) {
-	return setupCommandOptions(client, []string{binary}, false)
-}
-
 // npm's launcher (npm/launcher.js) sets these when it runs the binary.
 const (
 	npmLauncherEnv = "CODEVELOCE_NPM_LAUNCHER"

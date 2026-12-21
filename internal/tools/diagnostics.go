@@ -39,22 +39,3 @@ func severity(n int) string {
 		return "hint"
 	}
 }
-func filterDiagnostics(xs []core.Diagnostic, in map[string]any) []core.Diagnostic {
-	v, ok := in["severities"].([]any)
-	if !ok || len(v) == 0 {
-		return xs
-	}
-	allow := map[string]bool{}
-	for _, x := range v {
-		if s, ok := x.(string); ok {
-			allow[s] = true
-		}
-	}
-	out := xs[:0]
-	for _, x := range xs {
-		if allow[x.Severity] {
-			out = append(out, x)
-		}
-	}
-	return out
-}

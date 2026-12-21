@@ -29,11 +29,7 @@ import (
 // (2026-11-27). Keep them verbatim. The refactor phrase must stay inside the
 // preview: placed after it, refactor was never chosen for a missing-import fix
 // (2026-11-28).
-const serverInstructions = "Rename: rename_symbol first, not rg or sed. Who calls it: get_incoming_calls. Every use, tests included: find_references. Implementers: find_implementations. Declaration a call runs: get_definition. Missing imports: resolve_imports(apply=true). Verify an edit: check_errors. Review edits: review_changes. Members: describe_symbol. Outline: file_outline. Unknown file: search_symbols. Call chain: follow_definition. Fixes: refactor."
-
-func New(engine *tools.Engine, version string) *mcp.Server {
-	return NewWithOptions(engine, version, "both")
-}
+const serverInstructions = "Rename: rename_symbol first, not rg or sed. Who calls it: get_incoming_calls. Every use, tests included: find_references. Implementers: find_implementations. Declaration a call runs: get_definition. Missing imports: resolve_imports(apply=true). Verify an edit: check_errors. Review edits: review_changes. Members: describe_symbol. Outline: file_outline. Unknown file: search_symbols. Chain: follow_definition. Fixes: refactor. HTML: visualize_code."
 
 // Text-only responses avoid transmitting the same JSON twice.
 // The original dual response remains the compatible default.
@@ -127,7 +123,7 @@ func NewWithOptions(engine *tools.Engine, version, resultFormat string) *mcp.Ser
 				}
 			}
 			if resultFormat == "readable" {
-				if in["include_source"] == true || in["relation_view"] == "source" || in["relation_view"] == "lines" {
+				if in["include_source"] == true || in["relation_view"] == "lines" {
 					if formatted, ok := renderAgentSourceResponse(def.name, out); ok {
 						return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: formatted}}}, nil
 					}
@@ -180,7 +176,7 @@ func toolTitle(name string) string {
 // only added context.
 func prepareRelationInput(name string, in map[string]any) {
 	switch name {
-	case "get_definition", "get_incoming_calls", "find_implementations":
+	case "get_definition", "get_incoming_calls", "find_implementations", "find_references":
 		in["relation_view"] = "lines"
 	}
 }
@@ -409,11 +405,14 @@ func editedPaths(out map[string]any) []string {
 // alwaysLoad keeps every tool in Claude Code's first prompt. Deferred tools
 // cost a ToolSearch turn (about 20k tokens of resent context) before the first
 // call, and a tool the agent did not plan for was never loaded at all
-// (docs/benchmarks/claude-2026-12-18.md). Thirteen lean schemas cost less.
+// (docs/benchmarks/claude-2026-12-18.md). Lean schemas cost less.
 var alwaysLoad = mcp.Meta{"anthropic/alwaysLoad": true}
 
 func toolAnnotations(name string) *mcp.ToolAnnotations {
 	closedWorld := false
+	if name == "visualize_code" {
+		return &mcp.ToolAnnotations{DestructiveHint: &closedWorld, OpenWorldHint: &closedWorld}
+	}
 	if name == "rename_symbol" || name == "refactor" || name == "resolve_imports" {
 		destructive := true
 		return &mcp.ToolAnnotations{DestructiveHint: &destructive, OpenWorldHint: &closedWorld}
@@ -424,9 +423,8 @@ func toolAnnotations(name string) *mcp.ToolAnnotations {
 // definitions is the only tool catalog. Schemas stay short because a large tool
 // list is resent on every model turn after the first call.
 func definitions() []definition {
-	calls := engineCalls()
-	wrap := func(name, description string, schema map[string]any, required ...string) definition {
-		base := definition{name: name, call: calls[name]}
+	wrap := func(name, description string, call func(context.Context, *tools.Engine, map[string]any) (map[string]any, error), schema map[string]any, required ...string) definition {
+		base := definition{name: name, call: call}
 		return definition{name: name, description: description, schema: leanSchema(schema, required...), call: func(c context.Context, e *tools.Engine, in map[string]any) (out map[string]any, err error) {
 			// One daemon serves every session of a workspace: a panic in a
 			// tool must fail that call, not disconnect all of them.
@@ -454,12 +452,8 @@ func definitions() []definition {
 				e.OverlayMu.RLock()
 				defer e.OverlayMu.RUnlock()
 			}
-			if name == "find_references" {
-				out, err = referenceLines(c, e, base, in)
-			} else {
-				prepareRelationInput(name, in)
-				out, err = base.call(c, e, in)
-			}
+			prepareRelationInput(name, in)
+			out, err = base.call(c, e, in)
 			if err == nil {
 				finish(out)
 			}
@@ -472,74 +466,66 @@ func definitions() []definition {
 		"name":   leanString("Identifier on the line, e.g. Lang in s.Lang()."),
 		"column": leanInt("Only if name repeats."),
 	}
-	return []definition{
-		wrap("search_symbols", "Find declarations by exact identifier.", map[string]any{
+	catalog := []definition{
+		wrap("search_symbols", "Find declarations by exact identifier.", engineMethod((*tools.Engine).SearchSymbols), map[string]any{
 			"query":          leanString("Exact identifier, not an English word."),
 			"include_source": leanBool("Include source only when exactly one declaration matches."),
 			"limit":          leanInt("Maximum matches."),
 		}, "query"),
-		wrap("get_definition", "Resolve a call to its declaration by path and name.", position, "path", "name"),
-		wrap("find_references", "Every use, including tests and aliases, sorted by path and line. Same-named symbols omitted.", map[string]any{
+		wrap("get_definition", "Resolve a call to its declaration by path and name.", engineMethod((*tools.Engine).Definition), position, "path", "name"),
+		wrap("find_references", "Every use, including tests and aliases, sorted by path and line. Same-named symbols omitted.", relation("find_references", "textDocument/references", "references"), map[string]any{
 			"path":        leanString("File containing the declaration."),
 			"symbol_path": leanString("Symbol name inside that file."),
 		}, "path", "symbol_path"),
-		wrap("get_incoming_calls", "Direct callers of this declaration. For all uses see find_references.", map[string]any{
+		wrap("get_incoming_calls", "Direct callers of this declaration. For all uses see find_references.", hierarchy("get_incoming_calls"), map[string]any{
 			"path":        leanString("File containing the declaration."),
 			"symbol_path": leanString("Symbol name inside that file; Go method as Type.Method."),
 		}, "path", "symbol_path"),
-		wrap("find_implementations", "All implementers, including aliases and inherited implementations.", map[string]any{
+		wrap("find_implementations", "All implementers, including aliases and inherited implementations.", relation("find_implementations", "textDocument/implementation", "implementation"), map[string]any{
 			"path":        leanString("File declaring the interface."),
 			"symbol_path": leanString("Interface name inside that file."),
 		}, "path", "symbol_path"),
-		wrap("rename_symbol", "Rename everywhere. For migration to an existing Go function use uses_only=true.", map[string]any{
+		wrap("rename_symbol", "Rename everywhere. For migration to an existing Go function use uses_only=true.", engineMethod((*tools.Engine).RenameSymbol), map[string]any{
 			"path":        leanString("File containing the declaration."),
 			"symbol_path": leanString("Symbol name inside that file."),
 			"new_name":    leanString("New name."),
 			"uses_only":   leanBool("Go: redirect uses to an existing function in the same file. Keep both declarations."),
 			"apply":       leanBool("Write changes. Default preview."),
 		}, "symbol_path", "new_name"),
-		wrap("describe_symbol", "Signature, type, docs and members, including library types.", map[string]any{
+		wrap("describe_symbol", "Signature, type, docs and members, including library types.", engineMethod((*tools.Engine).DescribeSymbol), map[string]any{
 			"path": leanString("File."),
 			"name": leanString("Identifier."),
 			"line": leanInt("Line, if name repeats."),
 		}, "path", "name"),
-		wrap("file_outline", "Declarations of one file with line ranges.", map[string]any{
+		wrap("file_outline", "Declarations of one file with line ranges.", engineMethod((*tools.Engine).FileOutline), map[string]any{
 			"path": leanString("File."),
 		}, "path"),
-		wrap("check_errors", "Type and vet errors in Git changes and importers, or given paths. Flags stale answers.", map[string]any{
+		wrap("check_errors", "Type and vet errors in Git changes and importers, or given paths. Flags stale answers.", engineMethod((*tools.Engine).CheckErrors), map[string]any{
 			"refresh_context": leanBool("Recheck recent queries on this connection (default true)."),
 			"paths":           map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Default: changed files."},
 		}),
-		wrap("refactor", "Language-server fixes: implement interface, extract, organize imports (missing imports: resolve_imports). No action: list for a line (no line: file). action: apply one.", map[string]any{
+		wrap("refactor", "Language-server fixes: implement interface, extract, organize imports (missing imports: resolve_imports). No action: list for a line (no line: file). action: apply one.", engineMethod((*tools.Engine).Refactor), map[string]any{
 			"path":     leanString("File."),
 			"line":     leanInt("Line."),
 			"name":     leanString("Identifier on the line."),
 			"end_line": leanInt("Range end."),
 			"action":   leanString("Number or title."),
 		}, "path"),
-		wrap("follow_definition", "Follow getters, wrappers, aliases and re-exports to the implementation body. One line per hop.", map[string]any{
+		wrap("follow_definition", "Follow getters, wrappers, aliases and re-exports to the implementation body. One line per hop.", engineMethod((*tools.Engine).FollowDefinition), map[string]any{
 			"path": leanString("File with the call."),
 			"name": leanString("Called name, e.g. query in c.req.query('q')."),
 			"line": leanInt("Line of the call."),
 		}, "path", "name"),
-		wrap("resolve_imports", "Find project exports and add all missing imports in file style with apply=true. Lists ambiguous modules.", map[string]any{
+		wrap("resolve_imports", "Find project exports and add all missing imports in file style with apply=true. Lists ambiguous modules.", engineMethod((*tools.Engine).ResolveImports), map[string]any{
 			"path":  leanString("File that needs the imports."),
 			"names": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Names to import."},
 			"apply": leanBool("Write the lines into the file. False only lists them."),
 		}, "path", "names"),
-		wrap("review_changes", "Review your diff vs HEAD (Go, TypeScript, Python): new errors, unchanged uses, implementations and tests of edited or removed declarations.", map[string]any{
+		wrap("review_changes", "Review your diff vs HEAD (Go, TypeScript, Python): new errors, unchanged uses, implementations and tests of edited or removed declarations.", engineMethod((*tools.Engine).ReviewChanges), map[string]any{
 			"limit": leanInt("Findings (default 50, max 200)."),
 		}),
 	}
-}
-
-// referenceLines returns every matching line. A file list hid function-value
-// uses such as "return FirstUpper", and past 40 hits it hid the lines an edit
-// has to change. The readable renderer keys off relation_view=lines.
-func referenceLines(c context.Context, e *tools.Engine, base definition, in map[string]any) (map[string]any, error) {
-	delete(in, "reference_view")
-	in["relation_view"] = "lines"
-	return base.call(c, e, in)
+	return append(catalog, visualizationDefinition(catalog))
 }
 
 // argumentExamples fill the example call of a missing-argument error.
@@ -601,43 +587,9 @@ type definition struct {
 	call              func(context.Context, *tools.Engine, map[string]any) (map[string]any, error)
 }
 
-// engineCalls binds each public tool name to its engine operation. The
-// public description and schema are in definitions().
-func engineCalls() map[string]func(context.Context, *tools.Engine, map[string]any) (map[string]any, error) {
-	return map[string]func(context.Context, *tools.Engine, map[string]any) (map[string]any, error){
-		"search_symbols": func(c context.Context, e *tools.Engine, i map[string]any) (map[string]any, error) {
-			return e.SearchSymbols(c, i)
-		},
-		"get_definition": func(c context.Context, e *tools.Engine, i map[string]any) (map[string]any, error) {
-			return e.Definition(c, i)
-		},
-		"find_references":      relation("find_references", "textDocument/references", "references"),
-		"get_incoming_calls":   hierarchy("get_incoming_calls"),
-		"find_implementations": relation("find_implementations", "textDocument/implementation", "implementation"),
-		"rename_symbol": func(c context.Context, e *tools.Engine, i map[string]any) (map[string]any, error) {
-			return e.RenameSymbol(c, i)
-		},
-		"describe_symbol": func(c context.Context, e *tools.Engine, i map[string]any) (map[string]any, error) {
-			return e.DescribeSymbol(c, i)
-		},
-		"file_outline": func(c context.Context, e *tools.Engine, i map[string]any) (map[string]any, error) {
-			return e.FileOutline(c, i)
-		},
-		"review_changes": func(c context.Context, e *tools.Engine, i map[string]any) (map[string]any, error) {
-			return e.ReviewChanges(c, i)
-		},
-		"check_errors": func(c context.Context, e *tools.Engine, i map[string]any) (map[string]any, error) {
-			return e.CheckErrors(c, i)
-		},
-		"follow_definition": func(c context.Context, e *tools.Engine, i map[string]any) (map[string]any, error) {
-			return e.FollowDefinition(c, i)
-		},
-		"resolve_imports": func(c context.Context, e *tools.Engine, i map[string]any) (map[string]any, error) {
-			return e.ResolveImports(c, i)
-		},
-		"refactor": func(c context.Context, e *tools.Engine, i map[string]any) (map[string]any, error) {
-			return e.Refactor(c, i)
-		},
+func engineMethod(method func(*tools.Engine, context.Context, map[string]any) (map[string]any, error)) func(context.Context, *tools.Engine, map[string]any) (map[string]any, error) {
+	return func(ctx context.Context, engine *tools.Engine, in map[string]any) (map[string]any, error) {
+		return method(engine, ctx, in)
 	}
 }
 

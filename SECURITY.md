@@ -22,6 +22,7 @@ a bug that breaks one of them is a vulnerability, not a feature request:
 
 - **Workspace writes require an explicit request.** `rename_symbol` and `resolve_imports` write with `apply=true`. `refactor` applies a selected action. These tools are marked destructive. Go usage migration checks proposed bindings in memory before writing. Review the resulting diff and run tests.
 - **Review shows the servers committed content.** `review_changes` and `check_errors` briefly show the running language servers the `git show HEAD:` content of changed files, in memory, and then their real content. They do not write files, apply edits or run tests.
+- **HTML reports.** `visualize_code` creates a new .html file at an explicit workspace-relative path. It refuses existing files and confines writes with a workspace-rooted file handle. Source text is HTML-escaped.
 - **No shell.** `command` and `args` from `.codeveloce.yaml` are passed directly
   to the process launcher. There is no shell interpretation, so `~`,
   environment-variable expansion, pipes, globbing, and shell argument splitting

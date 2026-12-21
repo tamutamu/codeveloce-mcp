@@ -11,10 +11,8 @@ import (
 
 	"github.com/tamutamu/codeveloce-mcp/internal/config"
 	"github.com/tamutamu/codeveloce-mcp/internal/core"
-	"github.com/tamutamu/codeveloce-mcp/internal/document"
 	"github.com/tamutamu/codeveloce-mcp/internal/language"
 	"github.com/tamutamu/codeveloce-mcp/internal/lsp/protocol"
-	"github.com/tamutamu/codeveloce-mcp/internal/lsp/session"
 	"github.com/tamutamu/codeveloce-mcp/internal/workspace"
 )
 
@@ -56,59 +54,6 @@ func TestSearchSymbolsRequiresNonEmptyQuery(t *testing.T) {
 				t.Fatalf("error message = %q, want non-empty query message", appErr.Message)
 			}
 		})
-	}
-}
-
-func TestDocumentTreeConvertsDocumentAbsolutePathToWorkspaceRelativePath(t *testing.T) {
-	ws, err := workspace.Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	full := filepath.Join(ws.Root(), "greeting.ts")
-	text := []byte("export function greeting() {}\n")
-	if err := os.WriteFile(full, text, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	engine := New(ws, config.Runtime{MaxResults: 10})
-	doc := document.Document{Path: full, URI: "file://" + full, Hash: "test", Text: text}
-	symbols := engine.documentTree(language.Profile{Name: "typescript", SessionKey: "typescript-javascript"}, session.New("typescript-javascript", ws.Root(), config.Server{}), doc, []protocol.DocumentSymbol{{
-		Name:           "greeting",
-		Kind:           12,
-		Range:          protocol.Range{Start: protocol.Position{}, End: protocol.Position{Line: 0, Character: 29}},
-		SelectionRange: protocol.Range{Start: protocol.Position{Character: 16}, End: protocol.Position{Character: 24}},
-	}})
-	if len(symbols) != 1 {
-		t.Fatalf("symbols = %#v, want one symbol", symbols)
-	}
-	if got := symbols[0].(map[string]any)["path"]; got != "greeting.ts" {
-		t.Fatalf("path = %#v, want greeting.ts", got)
-	}
-}
-
-func TestDocumentTreeStillEmitsLegacyKeys(t *testing.T) {
-	ws, err := workspace.Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	full := filepath.Join(ws.Root(), "greeting.ts")
-	text := []byte("export function greeting() {}\n")
-	if err := os.WriteFile(full, text, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	engine := New(ws, config.Runtime{MaxResults: 10})
-	doc := document.Document{Path: full, URI: "file://" + full, Hash: "test", Text: text}
-	symbols := engine.documentTree(language.Profile{Name: "typescript", SessionKey: "typescript-javascript"}, session.New("typescript-javascript", ws.Root(), config.Server{}), doc, []protocol.DocumentSymbol{{
-		Name: "greeting",
-		Kind: 12,
-	}})
-	if len(symbols) != 1 {
-		t.Fatalf("symbols = %#v, want one symbol", symbols)
-	}
-	m := symbols[0].(map[string]any)
-	for _, key := range []string{"symbol_id", "name", "kind", "language", "path", "range", "selection_range"} {
-		if _, ok := m[key]; !ok {
-			t.Fatalf("legacy key %q missing from %#v", key, m)
-		}
 	}
 }
 

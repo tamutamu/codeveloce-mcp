@@ -59,17 +59,17 @@ A teammate adds a caller while your agent is editing. Both APIs still compile. W
 | Add the missing imports | `resolve_imports` |
 | Outline, declarations by name, quick fixes | `file_outline`, `search_symbols`, `refactor` |
 
-Every list is complete and sorted, or says `Incomplete:`; that wording stops agents from re-checking with `rg`. Sessions on one repository share a warm daemon (`--shared`), so a new session's first answer takes 0.2 s instead of the 13 s tsserver needs to load Hono. The same tools run from the shell: `codeveloce-mcp call find_references path=src/app.ts symbol_path=createApp`.
+Every list is complete and sorted, or says `Incomplete:`; that wording stops agents from re-checking with `rg`. Sessions on one repository share a warm daemon (`--shared`), so a new session's first answer takes 0.2 s instead of the 13 s tsserver needs to load Hono.
 
 ## HTML reports
 
-Export live language-server results to a standalone HTML file and open it in a browser.
+Ask your MCP-enabled agent to create a searchable HTML report of a symbol's callers, references or implementations, or a file's outline.
 
-```sh
-codeveloce-mcp call --html get_incoming_calls path=src/a.go symbol_path=Parse > callers.html
+```text
+visualize_code(view="callers", path="src/a.go", symbol_path="Parse", output="callers.html")
 ```
 
-Reports include searchable results, source previews, call sites, and completeness warnings. See the [usage guide](docs/usage.md#html-reports).
+Open the generated file in a browser. See the [usage guide](docs/usage.md#html-reports).
 
 ## Measured effect
 

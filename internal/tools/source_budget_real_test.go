@@ -15,7 +15,7 @@ import (
 	"github.com/tamutamu/codeveloce-mcp/internal/workspace"
 )
 
-func TestSemanticSourceLimitKeepsAllPositions(t *testing.T) {
+func TestReferenceLinesKeepAllPositions(t *testing.T) {
 	if _, err := exec.LookPath("pyright-langserver"); err != nil {
 		t.Skip("requires Pyright")
 	}
@@ -51,99 +51,31 @@ func TestSemanticSourceLimitKeepsAllPositions(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Second)
 	defer cancel()
 
-	query := map[string]any{
-		"path": "target.py", "line": 1, "column": 6,
-		"relation_view":       "source",
-		"include_declaration": false,
-	}
+	query := map[string]any{"path": "target.py", "line": 1, "column": 6, "relation_view": "lines"}
 	result, err := e.Relationship(ctx, "find_references", "textDocument/references", "references", query)
 	if err != nil {
 		t.Fatal(err)
 	}
 	hits := result["locations"].([]core.Location)
-	if len(hits) != 9 {
-		t.Fatalf("lost semantic reference positions (8 calls plus import): %d of 9: %#v", len(hits), hits)
+	if len(hits) != 9 || result["meta"].(core.Meta).Truncated {
+		t.Fatalf("lost semantic reference positions: %#v", result)
 	}
-	if result["meta"].(core.Meta).Truncated {
-		t.Fatal("location list was unexpectedly truncated")
-	}
-	included, omitted, unavailable := 0, 0, 0
-	for _, loc := range hits {
-		if loc.Source != "" {
-			included++
-		}
-		if loc.SourceOmitted == "source_limit" {
-			omitted++
-		}
-		if loc.SourceUnavailable != "" {
-			unavailable++
+	calls := 0
+	for _, hit := range hits {
+		if strings.Contains(hit.Preview, "return compute(") {
+			calls++
 		}
 	}
-	if included != 5 || omitted != 3 || unavailable != 1 {
-		t.Fatalf("body limit must count actual code, not un-enrichable imports: included=%d omitted=%d unavailable=%d", included, omitted, unavailable)
+	if calls != 8 {
+		t.Fatalf("expected eight call previews, got %d", calls)
 	}
-
-	all := map[string]any{
-		"path": "target.py", "line": 1, "column": 6, "relation_view": "source",
-		"source_limit": 20,
-	}
-	result, err = e.Relationship(ctx, "find_references", "textDocument/references", "references", all)
+	query["limit"] = 3
+	result, err = e.Relationship(ctx, "find_references", "textDocument/references", "references", query)
 	if err != nil {
 		t.Fatal(err)
 	}
-	hits = result["locations"].([]core.Location)
-	if len(hits) != 9 {
-		t.Fatalf("explicit source limit changed position count: %d", len(hits))
-	}
-	available := 0
-	for _, loc := range hits {
-		if strings.Contains(loc.Source, "return compute(") {
-			available++
-		} else if loc.Range.Start.Line == 1 && loc.SourceUnavailable != "" {
-			// Import reference is real, but is outside any LSP declaration.
-		} else {
-			t.Fatalf("reference not represented accurately: %#v", loc)
-		}
-		if loc.SourceOmitted != "" {
-			t.Fatalf("source was unexpectedly omitted: %#v", loc)
-		}
-	}
-	if available != 8 {
-		t.Fatalf("expected eight complete caller bodies, got %d", available)
-	}
-
-	limited := map[string]any{
-		"path": "target.py", "line": 1, "column": 6, "relation_view": "source",
-		"source_limit": 1, "limit": 3,
-	}
-	result, err = e.Relationship(ctx, "find_references", "textDocument/references", "references", limited)
-	if err != nil {
-		t.Fatal(err)
-	}
-	hits = result["locations"].([]core.Location)
-	if len(hits) != 3 || !result["meta"].(core.Meta).Truncated {
-		t.Fatalf("explicit location limit not honored: %#v", result)
-	}
-	included, omitted, unavailable = 0, 0, 0
-	for _, loc := range hits {
-		if loc.Source != "" {
-			included++
-		}
-		if loc.SourceOmitted != "" {
-			omitted++
-		}
-		if loc.SourceUnavailable != "" {
-			unavailable++
-		}
-	}
-	if included != 1 || omitted != 1 || unavailable != 1 {
-		t.Fatalf("different limits were not independent: included=%d omitted=%d unavailable=%d", included, omitted, unavailable)
-	}
-
-	_, err = e.Relationship(ctx, "find_references", "textDocument/references", "references",
-		map[string]any{"path": "target.py", "line": 1, "column": 6, "relation_view": "source", "source_limit": -1})
-	if err == nil {
-		t.Fatal("negative source_limit should be rejected")
+	if len(result["locations"].([]core.Location)) != 3 || !result["meta"].(core.Meta).Truncated {
+		t.Fatalf("reference limit not respected: %#v", result)
 	}
 }
 
@@ -191,7 +123,7 @@ func TestSemanticDiscoverySourceLimitKeepsFullOutline(t *testing.T) {
 		t.Fatalf("search dropped semantic names: %#v", found)
 	}
 	for _, x := range symbols {
-		if v, _ := x["source"].(string); v != "" || x["source_omitted"] != nil {
+		if v, _ := x["source"].(string); v != "" {
 			t.Fatalf("a prefix query must stay locations: %#v", x)
 		}
 	}
@@ -201,7 +133,7 @@ func TestSemanticDiscoverySourceLimitKeepsFullOutline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	included, omitted := 0, 0
+	included := 0
 	for _, x := range one["symbols"].([]map[string]any) {
 		if v, _ := x["source"].(string); v != "" {
 			included++
@@ -217,47 +149,11 @@ func TestSemanticDiscoverySourceLimitKeepsFullOutline(t *testing.T) {
 		t.Fatal("search mistakenly reported truncated positions")
 	}
 
-	file, err := e.DocumentSymbols(ctx, map[string]any{"path": "worker.py", "include_source": true})
+	file, err := e.FileOutline(ctx, map[string]any{"path": "worker.py"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	outline := file["symbols"].([]any)
-	if len(outline) != 8 || file["meta"].(core.Meta).Truncated {
+	if len(file["outline"].([]map[string]any)) != 8 || file["meta"].(core.Meta).Truncated {
 		t.Fatalf("complete outline lost declarations: %#v", file)
-	}
-	included, omitted = 0, 0
-	for _, raw := range outline {
-		x := raw.(map[string]any)
-		if v, _ := x["source"].(string); v != "" {
-			included++
-		}
-		if x["source_omitted"] == "source_limit" {
-			omitted++
-		}
-	}
-	if included != 5 || omitted != 3 {
-		t.Fatalf("file outline/implementation split broken: %d source %d omitted", included, omitted)
-	}
-
-	full, err := e.DocumentSymbols(ctx, map[string]any{
-		"path": "worker.py", "include_source": true, "source_limit": 20,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, raw := range full["symbols"].([]any) {
-		x := raw.(map[string]any)
-		if v, _ := x["source"].(string); v == "" {
-			t.Fatalf("body missing: %#v", x)
-		}
-	}
-	limited, err := e.DocumentSymbols(ctx, map[string]any{
-		"path": "worker.py", "include_source": true, "limit": 3,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(limited["symbols"].([]any)) != 3 || !limited["meta"].(core.Meta).Truncated {
-		t.Fatalf("explicit document outline limit not honored: %#v", limited)
 	}
 }

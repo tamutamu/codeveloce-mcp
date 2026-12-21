@@ -3,21 +3,19 @@ package mcpserver
 import (
 	"strings"
 	"testing"
-
-	"github.com/tamutamu/codeveloce-mcp/internal/core"
 )
 
-func TestReadableRelationIncludesUnescapedCodeAndPosition(t *testing.T) {
-	value := map[string]any{"locations": []core.Location{{
-		Path: "pkg/service.py", Range: core.Range{Start: core.Position{Line: 7, Column: 12}},
-		Source:      "def load() -> int:\n    return 42\n",
-		SourceRange: &core.Range{Start: core.Position{Line: 5, Column: 1}, End: core.Position{Line: 9, Column: 1}},
+func TestReadableSearchIncludesUnescapedCodeAndPosition(t *testing.T) {
+	value := map[string]any{"symbols": []map[string]any{{
+		"path": "pkg/service.py", "name": "load", "line": 7,
+		"source":       "def load() -> int:\n    return 42\n",
+		"source_range": map[string]any{"start": map[string]int{"line": 5}, "end": map[string]int{"line": 9}},
 	}}}
-	rendered, ok := renderAgentSourceResponse("get_definition", value)
+	rendered, ok := renderAgentSourceResponse("search_symbols", value)
 	if !ok {
 		t.Fatal("not rendered")
 	}
-	for _, part := range []string{"pkg/service.py:7:12", "def load() -> int:\n    return 42\n", "Declaration range: 5-9"} {
+	for _, part := range []string{"pkg/service.py:7", "def load() -> int:\n    return 42\n", "Declaration range: 5-9"} {
 		if !strings.Contains(rendered, part) {
 			t.Fatalf("missing %q in %s", part, rendered)
 		}

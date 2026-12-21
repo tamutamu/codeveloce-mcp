@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- Remove the standalone `call` command. Agents and automation use the MCP protocol directly.
+- Remove retired document-symbol and diagnostic handlers, unused LSP capabilities, and obsolete relation views.
+
+### Changed
+
+- Export HTML reports through the MCP tool `visualize_code`.
+
 ## [0.19.0] - 2026-12-21
 
 ### Added

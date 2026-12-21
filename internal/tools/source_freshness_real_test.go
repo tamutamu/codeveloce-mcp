@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/tamutamu/codeveloce-mcp/internal/config"
-	"github.com/tamutamu/codeveloce-mcp/internal/core"
 	"github.com/tamutamu/codeveloce-mcp/internal/workspace"
 )
 
@@ -45,19 +44,19 @@ func TestSemanticSourceReflectsLatestSavedFile(t *testing.T) {
 	defer engine.Sessions.Shutdown(context.Background())
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	defer cancel()
-	args := map[string]any{"path": "main.py", "line": 4, "column": 13, "relation_view": "source"}
-
 	getBody := func() string {
-		result, err := engine.Relationship(ctx, "get_definition", "textDocument/definition", "definition", args)
+		result, err := engine.SearchSymbols(ctx, map[string]any{"query": "calculate", "include_source": true})
 		if err != nil {
 			t.Fatal(err)
 		}
-		locs := result["locations"].([]core.Location)
-		if len(locs) != 1 || locs[0].Path != "model.py" {
-			t.Fatalf("definition not found: %#v", locs)
+		rows := result["symbols"].([]map[string]any)
+		if len(rows) != 1 || rows[0]["path"] != "model.py" {
+			t.Fatalf("definition not found: %#v", rows)
 		}
-		return locs[0].Source
+		body, _ := rows[0]["source"].(string)
+		return body
 	}
+
 	initial := getBody()
 	if !strings.Contains(initial, "return n + 1") {
 		t.Fatalf("incorrect initial source %q", initial)

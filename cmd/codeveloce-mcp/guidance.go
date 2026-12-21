@@ -40,7 +40,7 @@ For TypeScript, JavaScript, Go and Python, the questions below have a one-call a
 
 After edits, check_errors also reports changes to recent answers in this connection. Use the reported locations to revisit affected assumptions, even when there are no type errors.
 
-Also available: refactor(path) lists compiler quick fixes such as implementing an interface.
+Also available: refactor(path) lists compiler quick fixes such as implementing an interface. For HTML reports requested by the user, visualize_code(view, path, symbol_path, output) saves a new .html file.
 
 Do not use these tools to explore code broadly or file by file during an edit you can make by reading: rg and reading the files are faster there. When debugging, follow_definition is the one to use once you know which call misbehaves.
 ` + guidanceEnd + "\n"

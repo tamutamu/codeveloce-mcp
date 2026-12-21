@@ -13,11 +13,3 @@ func TestPartitionExactNameKeepsSimilarNamesSeparate(t *testing.T) {
 		t.Fatalf("exact=%v other=%v", exact, other)
 	}
 }
-
-func TestUniqueReferenceFilePathsCapsFilesNotHits(t *testing.T) {
-	locs := []core.Location{{Path: "b.go"}, {Path: "a.go"}, {Path: "b.go"}, {Path: "c.go"}}
-	files, truncated := uniqueReferenceFilePaths(locs, 2)
-	if !truncated || len(files) != 2 || files[0] != "a.go" || files[1] != "b.go" {
-		t.Fatalf("files=%v truncated=%v", files, truncated)
-	}
-}

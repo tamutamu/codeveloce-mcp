@@ -63,22 +63,22 @@ func TestReferenceAndCallerReadablesAreCompleteLists(t *testing.T) {
 	}
 }
 
-func TestImplementationSourceExplainsScope(t *testing.T) {
+func TestImplementationPreviewExplainsScope(t *testing.T) {
 	text, ok := renderAgentSourceResponse("find_implementations", map[string]any{
 		"locations": []map[string]any{{
-			"path":   "src/router/linear-router/router.ts",
-			"source": "export class LinearRouter<T> implements Router<T> {\n  add() {}\n}\n",
-			"range":  map[string]any{"start": map[string]any{"line": float64(9), "column": float64(1)}},
+			"path":    "src/router/linear-router/router.ts",
+			"preview": "export class LinearRouter<T> implements Router<T> {",
+			"range":   map[string]any{"start": map[string]any{"line": float64(9), "column": float64(1)}},
 		}},
 	})
 	if !ok {
 		t.Fatal("find_implementations did not render")
 	}
-	if !strings.Contains(text, "These class bodies implement the interface") || strings.Contains(text, "Do not rg") {
+	if !strings.Contains(text, "Each result implements the queried type") || strings.Contains(text, "Do not rg") {
 		t.Fatalf("missing implementation scope:\n%s", text)
 	}
-	if !strings.Contains(text, "export class LinearRouter") {
-		t.Fatalf("missing class body:\n%s", text)
+	if !strings.Contains(text, "LinearRouter") {
+		t.Fatalf("missing class name:\n%s", text)
 	}
 }
 

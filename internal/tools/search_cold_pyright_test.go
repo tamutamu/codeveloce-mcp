@@ -132,27 +132,12 @@ func TestDiscoveryCanReturnSourceInOneLSPRequest(t *testing.T) {
 		t.Fatalf("search did not return declaration source: %#v", rows)
 	}
 
-	doc, err := e.DocumentSymbols(ctx, map[string]any{"path": "service.py", "include_source": true})
+	doc, err := e.FileOutline(ctx, map[string]any{"path": "service.py"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	decls := doc["symbols"].([]any)
-	if len(decls) == 0 || !strings.Contains(decls[0].(map[string]any)["source"].(string), "return self.total * 2") {
-		t.Fatalf("document symbols did not include full body: %#v", doc)
-	}
-	bounded, err := e.DocumentSymbols(ctx, map[string]any{"path": "service.py", "include_source": true, "max_lines": 1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if bounded["symbols"].([]any)[0].(map[string]any)["source_truncated"] != true {
-		t.Fatalf("max_lines was not enforced: %#v", bounded)
-	}
-
-	plain, err := e.DocumentSymbols(ctx, map[string]any{"path": "service.py"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := plain["symbols"].([]any)[0].(map[string]any)["source"]; ok {
-		t.Fatal("source must remain opt-in")
+	decls := doc["outline"].([]map[string]any)
+	if len(decls) == 0 || decls[0]["name"] != "InvoiceReport" {
+		t.Fatalf("outline omitted class: %#v", doc)
 	}
 }

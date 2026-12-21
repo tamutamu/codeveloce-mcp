@@ -31,6 +31,7 @@ import shutil
 import statistics
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -39,6 +40,7 @@ os.environ.setdefault("CLAUDE_AB_OUTPUT", str(Path.home() / ".local/share/codeve
 os.environ["SESSION_OUTPUT"] = os.environ["CLAUDE_AB_OUTPUT"]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import compare_session as cs  # noqa: E402
+from freshness import Client  # noqa: E402
 
 # COMPARE_CORPUS=hono (default), hugo or fastapi; compare_session picks the task module.
 m = cs.m
@@ -72,8 +74,25 @@ def warm_daemon(work: Path) -> float:
     second session in a repository the user already works in would find it."""
     env = m.go_env(OUT / "cache")
     start = time.monotonic()
-    subprocess.run([MCP_BIN, "call", "--workspace", str(work), *WARM_CALL], cwd=work, env=env,
-                   capture_output=True, text=True, timeout=300)
+    with subprocess.Popen(
+        [MCP_BIN, "--workspace", str(work), "--shared", "--result-format", "readable"],
+        cwd=work, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL, text=True,
+    ) as process:
+        timer = threading.Timer(300, process.kill)
+        timer.start()
+        try:
+            tool, *pairs = WARM_CALL
+            result = Client(process).send("tools/call", {"name": tool, "arguments": dict(pair.split("=", 1) for pair in pairs)})
+            if result.get("isError"):
+                raise RuntimeError(result["content"])
+        finally:
+            process.stdin.close()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+            timer.cancel()
     # Background work the daemon started (Pyright's workspace analysis takes
     # about 45 s on FastAPI) would long be done in a repository the user
     # already works in; wait until the language servers are idle.

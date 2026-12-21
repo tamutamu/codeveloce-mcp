@@ -517,16 +517,12 @@ func clientCapabilities() map[string]any {
 			"references":         map[string]any{},
 			"implementation":     map[string]any{"linkSupport": true},
 			"typeDefinition":     map[string]any{"linkSupport": true},
-			"declaration":        map[string]any{"linkSupport": true},
 			"callHierarchy":      map[string]any{},
-			"typeHierarchy":      map[string]any{},
 			"diagnostic":         map[string]any{},
 			"rename": map[string]any{
 				"dynamicRegistration": false,
 				"prepareSupport":      true,
 			},
-			"formatting":      map[string]any{"dynamicRegistration": false},
-			"rangeFormatting": map[string]any{"dynamicRegistration": false},
 			"codeAction": map[string]any{
 				"dynamicRegistration": false,
 				"resolveSupport":      map[string]any{"properties": []string{"edit"}},
@@ -566,10 +562,9 @@ func decodeCaps(m map[string]json.RawMessage, encoding string) protocol.Capabili
 	return protocol.Capabilities{
 		PositionEncoding: encoding, WorkspaceSymbol: has("workspaceSymbolProvider"), DocumentSymbol: has("documentSymbolProvider"),
 		Hover: has("hoverProvider"), Definition: has("definitionProvider"), References: has("referencesProvider"),
-		Implementation: has("implementationProvider"), TypeDefinition: has("typeDefinitionProvider"), Declaration: has("declarationProvider"),
-		CallHierarchy: has("callHierarchyProvider"), TypeHierarchy: has("typeHierarchyProvider"), Diagnostics: has("diagnosticProvider"),
+		Implementation: has("implementationProvider"), TypeDefinition: has("typeDefinitionProvider"),
+		CallHierarchy: has("callHierarchyProvider"), Diagnostics: has("diagnosticProvider"),
 		WorkspaceDiagnostics: has("diagnosticProvider"), Rename: rename, PrepareRename: prepareRename,
-		Formatting: has("documentFormattingProvider"), RangeFormatting: has("documentRangeFormattingProvider"),
 		CodeAction: codeAction, CodeActionResolve: codeActionResolve,
 	}
 }

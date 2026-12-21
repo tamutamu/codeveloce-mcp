@@ -282,16 +282,10 @@ func renderAgentSourceResponse(name string, data map[string]any) (string, bool) 
 	}
 
 	var output strings.Builder
-	// Avoid repeating the same LSP declaration source in one readable reply.
-	// This map exists only during response rendering.
 	seenMembers := map[string]string{}
-	seenSource := make(map[string]string)
 	fmt.Fprintf(&output, "## %s — %d result(s)\n", name, len(items))
 	if total, ok := data["total_matches"].(int); ok {
 		fmt.Fprintf(&output, "Total semantic matches: %d\n", total)
-	}
-	if total, ok := data["total_symbols"].(int); ok {
-		fmt.Fprintf(&output, "Total file declarations: %d\n", total)
 	}
 	truncated := false
 	if meta, ok := data["meta"]; ok {
@@ -323,18 +317,10 @@ func renderAgentSourceResponse(name string, data map[string]any) (string, bool) 
 		// The calls on the line answer the question; the declaration of the
 		// passed name follows for reference.
 	} else if name == "get_definition" && !truncated {
-		if itemsHaveSource(items) {
-			output.WriteString("This is the body the call runs.\n")
-		} else {
-			output.WriteString("This is the declaration the call runs.\n")
-		}
+		output.WriteString("This is the declaration the call runs.\n")
 	}
 	if name == "find_implementations" && !truncated {
-		if itemsHaveSource(items) && !itemsOmitSource(items) {
-			output.WriteString("These class bodies implement the interface, including through a base type.\n")
-		} else {
-			output.WriteString("Each result implements the queried type, including through a base type or import alias.\n")
-		}
+		output.WriteString("Each result implements the queried type, including through a base type or import alias.\n")
 	}
 	if name == "find_references" {
 		// Codex called the tool three times when the reply sounded like an
@@ -416,6 +402,7 @@ func renderAgentSourceResponse(name string, data map[string]any) (string, bool) 
 			fmt.Fprintf(&output, "## %s — %d line(s)\n", name, len(seenLine))
 			output.WriteString(rendered[len(header):])
 		}
+		return output.String(), true
 	}
 	if name == "get_incoming_calls" && !truncated {
 		output.WriteString("These functions and methods call it. Tests and other uses are in find_references.\n")
@@ -435,28 +422,13 @@ func renderAgentSourceResponse(name string, data map[string]any) (string, bool) 
 			if preview, _ := item["preview"].(string); preview != "" {
 				symbolName = classNameFromPreview(preview)
 			}
-			if symbolName == "" {
-				if source, _ := item["source"].(string); source != "" {
-					symbolName = classNameFromPreview(source)
-				}
-			}
+
 		}
 		kind, _ := item["kind"].(string)
 		if path == "" {
 			continue
 		}
-		if name == "find_references" {
-			source, _ := item["source"].(string)
-			_, reused := item["source_reused"].(string)
-			_, omitted := item["source_omitted"].(string)
-			_, unavailable := item["source_unavailable"].(string)
-			// A lines-only hit is already in the sorted list above. Repeating
-			// its matching line made the model re-check every site. Declaration
-			// source still belongs with the location that carries it.
-			if source == "" && !reused && !omitted && !unavailable {
-				continue
-			}
-		}
+
 		line, column := sourceItemPosition(item)
 		extraCalls := 0
 		if name == "get_incoming_calls" {
@@ -512,13 +484,6 @@ func renderAgentSourceResponse(name string, data map[string]any) (string, bool) 
 		}
 		sourceField := "source"
 		if source, ok := item[sourceField].(string); ok && source != "" {
-			if key, known := declarationKey(path, item["source_range"]); known {
-				if first, duplicated := seenSource[key]; duplicated {
-					fmt.Fprintf(&output, "Declaration source already shown at %s (same LSP range).\n", first)
-					continue
-				}
-				seenSource[key] = fmt.Sprintf("%s:%d:%d", path, line, column)
-			}
 			lang := ""
 			switch {
 			case strings.HasSuffix(path, ".py"):
@@ -547,10 +512,6 @@ func renderAgentSourceResponse(name string, data map[string]any) (string, bool) 
 			if preview, ok := item["preview"].(string); ok && preview != "" {
 				fmt.Fprintf(&output, "Matching line: %s\n", preview)
 			}
-		} else if previous, ok := item["source_reused"].(string); ok && previous != "" {
-			fmt.Fprintf(&output, "Declaration source already shown at %s (same LSP range).\n", previous)
-		} else if _, ok := item["source_omitted"].(string); ok {
-			output.WriteString("Source omitted (source_limit); semantic location retained.\n")
 		} else if preview, ok := item["preview"].(string); ok {
 			// Listing answers already have the class name in the heading; repeating
 			// the matching line burned tokens without helping the next action.
@@ -582,51 +543,6 @@ func classNameFromPreview(s string) string {
 		break
 	}
 	return rest[:end]
-}
-
-func itemsHaveSource(items []map[string]any) bool {
-	for _, item := range items {
-		if source, _ := item["source"].(string); source != "" {
-			return true
-		}
-	}
-	return false
-}
-
-func itemsOmitSource(items []map[string]any) bool {
-	for _, item := range items {
-		if item["source_truncated"] == true {
-			return true
-		}
-		if omitted, _ := item["source_omitted"].(string); omitted != "" {
-			return true
-		}
-	}
-	return false
-}
-
-// declarationKey is local to a single response; it is not a symbol identifier.
-func declarationKey(path string, value any) (string, bool) {
-	rng, ok := value.(map[string]any)
-	if !ok {
-		return "", false
-	}
-	start, ok := rng["start"].(map[string]any)
-	if !ok {
-		return "", false
-	}
-	end, ok := rng["end"].(map[string]any)
-	if !ok {
-		return "", false
-	}
-	a, okA := start["line"].(float64)
-	b, okB := start["column"].(float64)
-	c, okC := end["line"].(float64)
-	d, okD := end["column"].(float64)
-	if !okA || !okB || !okC || !okD {
-		return "", false
-	}
-	return fmt.Sprintf("%s:%g:%g-%g:%g", path, a, b, c, d), true
 }
 
 // emptyRelationText replaces the final-answer wording for an empty list. An
