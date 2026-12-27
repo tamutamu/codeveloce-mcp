@@ -14,8 +14,9 @@ Sanitize") make the second task free, and the comparison stops measuring search.
 The planted edit is also not its own commit: `git show` of that commit would be
 the bug itself. The warmup task reads a file that no counted task uses.
 
-Tasks and graders come from compare_mcp.py. The same AGENTS.md and model are used
-for both arms; the only difference is the codeveloce MCP server.
+The corpus supplies tasks and graders. All arms use the same model. The skills
+arm installs a local skill. The hint arm adds one line to AGENTS.md, while the
+instructions arm puts the skill body directly in AGENTS.md.
 
 Example:
   python3 docs/benchmarks/compare_session.py --laps 1 --tasks impact-absurl
@@ -30,6 +31,7 @@ import csv
 import json
 import os
 import select
+import re
 import shutil
 import statistics
 import subprocess
@@ -64,6 +66,8 @@ TASK_FILES = {
     "callers-sanitize": ["common/paths/path.go"],
     "rename-logger": ["common/loggers/logger.go"],
     "rename-method": ["cache/dynacache/dynacache.go"],
+    "rename-method-plain": ["cache/dynacache/dynacache.go"],
+    "rename-logger-plain": ["common/loggers/logger.go"],
     "refs-getorcreate": ["cache/dynacache/dynacache.go"],
     "feature-bytecount": ["helpers/general.go"],
     "search-bytesize": ["helpers/general.go"],
@@ -123,7 +127,7 @@ WARMUP_PROMPT = (
 # baseline agent searched for the answer and spent up to 400k tokens that are
 # not counted but drain the usage limit.
 BASELINE_WARMUP_PROMPT = "Reply with the word ready. Do not run any command and do not modify any file."
-if CORPUS in ("typeorm", "hono"):
+if CORPUS in ("typeorm", "hono", "fastapi"):
     TASK_FILES, GROUPS = m.TASK_FILES, m.GROUPS
     WARMUP_FILES, WARMUP_PROMPT = m.WARMUP_FILES, m.WARMUP_PROMPT
 RETRY_PROMPT = "That is not correct yet. Look again and fix it."
@@ -136,6 +140,10 @@ TASK_PREFIX = "New task. The working tree was reset to a clean commit, so change
 FIELDS = ["group", "lap", "position", "task", "arm", "attempts", "passed", "seconds", "input_tokens", "cached_input_tokens",
           "noncached_input_tokens", "output_tokens", "mcp_calls", "tools", "model_requests", "profile", "error",
           "first_mcp_seconds"]
+
+
+def used_cli(command):
+    return bool(re.search(r"\bcodeveloce\s+(search|def|refs|callers|impl|describe|outline|follow|rename|imports|refactor|check|review|call)\b", command or ""))
 
 
 class Session:
@@ -157,6 +165,9 @@ class Session:
                 "-c", 'mcp_servers.codeveloce.args=["--workspace","' + str(work) + '","--result-format","readable"]',
                 "-c", 'mcp_servers.codeveloce.default_tools_approval_mode="approve"',
             ]
+        if arm in ("skills", "instructions", "hint"):
+            # The workspace-write sandbox denies Unix socket creation.
+            env = dict(env, CODEVELOCE_IN_PROCESS="1")
         self.work = work
         self.trace = (log_dir / "trace.jsonl").open("w")
         self.errs = (log_dir / "stderr.txt").open("w")
@@ -285,6 +296,8 @@ class Session:
                 if item.get("error") or item.get("status") not in (None, "completed"):
                     name += "!"
                 tools.append(name)
+            if method == "item/completed" and item.get("type") == "commandExecution" and used_cli(item.get("command")):
+                tools.append("codeveloce-cli")
             if method == "item/completed" and item.get("type") == "agentMessage":
                 answer = str(item.get("text") or answer)
 
@@ -359,7 +372,7 @@ def validate_group(tasks: list[str]) -> None:
             owner[path] = task
 
 
-def make_workspace(name: str, arm: str = "baseline") -> tuple[Path, str]:
+def make_workspace(name: str, arm: str = "baseline", *, claude=False) -> tuple[Path, str]:
     dest = OUT / "work" / name
     suffix = 1
     while dest.exists():
@@ -375,6 +388,18 @@ def make_workspace(name: str, arm: str = "baseline") -> tuple[Path, str]:
         if proc.returncode:
             raise RuntimeError(proc.stderr[-400:])
         (dest / "AGENTS.md").write_text(m.AGENTS)
+    if arm in ("skills", "instructions", "hint"):
+        source = Path(__file__).resolve().parents[2] / "skills/codeveloce"
+        if arm in ("skills", "hint"):
+            root = ".claude" if claude else ".agents"
+            shutil.copytree(source, dest / root / "skills/codeveloce")
+            if arm == "hint":
+                with (dest / "AGENTS.md").open("a") as rules:
+                    rules.write("\nFor symbol references and callers, use the codeveloce skill.\n")
+        else:
+            with (dest / "AGENTS.md").open("a") as rules:
+                rules.write("\n" + (source / "SKILL.md").read_text().split("---", 2)[2])
+            shutil.copytree(source / "references", dest / "references")
     if arm == "mcp" and GUIDANCE:
         # What `codeveloce-mcp setup --apply` writes to ~/.codex/AGENTS.md;
         # Codex reads the global and the project AGENTS.md together.
@@ -540,15 +565,15 @@ def summarize() -> None:
                   f"in={float(row['input_tokens']) / 1000:.0f}k unc={float(row['noncached_input_tokens']) / 1000:.1f}k "
                   f"att={row['attempts']} pass={row['passed']} mcp={row['mcp_calls']} {row.get('tools') or ''}")
         print(f"{'task':22} {'arm':9} {'n':>2} {'correct':>8} {'sec min/med/max':>16} {'input k':>8} {'uncached k':>10} calls")
-        sums = {"baseline": [0.0, 0.0, 0.0], "mcp": [0.0, 0.0, 0.0]}
+        sums = {arm: [0.0] * 3 for arm in ("baseline", "mcp", "skills", "instructions", "hint")}
         for task in tasks:
-            for arm in ("baseline", "mcp"):
+            for arm in ("baseline", "mcp", "skills", "instructions", "hint"):
                 xs = [x for x in grouped if x["task"] == task and x["arm"] == arm]
                 if not xs:
                     continue
                 ok = sum(x["passed"] == "True" for x in xs)
                 secs = [float(x["seconds"]) for x in xs]
-                calls = ",".join(str(int(float(x["mcp_calls"]))) for x in xs)
+                calls = ",".join(str(int(float(x["mcp_calls"])) + x["tools"].split().count("codeveloce-cli")) for x in xs)
                 print(f"{task:22} {arm:9} {len(xs):>2} {ok:>4}/{len(xs):<3} "
                       f"{min(secs):>5.0f}/{statistics.median(secs):>4.0f}/{max(secs):>4.0f} "
                       f"{med(xs, 'input_tokens') / 1000:>8.0f} {med(xs, 'noncached_input_tokens') / 1000:>10.1f} {calls}")
@@ -566,7 +591,7 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--tasks", default="", help="one disjoint group; overrides --groups")
     parser.add_argument("--groups", default="sem-impl,sem-def,sem-callers,sem-rename,overhead")
-    parser.add_argument("--arms", default="baseline,mcp", help="comma-separated: baseline,mcp")
+    parser.add_argument("--arms", default="baseline,mcp", help="comma-separated: baseline,mcp,skills,instructions,hint")
     parser.add_argument("--laps", type=int, default=2)
     parser.add_argument("--timeout", type=int, default=600)
     parser.add_argument("--summary", action="store_true")
@@ -598,7 +623,7 @@ def main() -> None:
     runs = []
     for lap in range(1, args.laps + 1):
         selected = [arm for arm in args.arms.split(",") if arm]
-        arms = [arm for arm in (["baseline", "mcp"] if lap % 2 else ["mcp", "baseline"]) if arm in selected]
+        arms = selected if lap % 2 else selected[::-1]
         for group, tasks in groups.items():
             shift = (lap - 1) % len(tasks)
             order = tasks[shift:] + tasks[:shift]

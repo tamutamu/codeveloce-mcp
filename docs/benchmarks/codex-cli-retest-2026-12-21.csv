@@ -1,0 +1,13 @@
+repo,task,lap,arm,attempts,passed,seconds,input_tokens,cached_input_tokens,noncached_input_tokens,output_tokens,model_requests,skill_read,cli_commands,cli_ok
+hono,hono-plain-refs,1,skills,1,True,28.4,58062,52327,5735,1354,4,False,0,0
+hono,hono-plain-refs,2,skills,1,True,24.2,57927,51687,6240,1081,4,False,0,0
+hono,hono-plain-refs,3,skills,1,True,30.7,57349,51895,5454,1402,4,False,0,0
+hugo,refs-getorcreate,1,skills,1,True,64.2,100591,83899,16692,3200,5,False,0,0
+hugo,refs-getorcreate,2,skills,1,True,64.6,123403,99899,23504,3064,5,False,0,0
+hugo,refs-getorcreate,3,skills,3,False,348.0,432318,388910,43408,18303,13,False,0,0
+hono,hono-plain-refs,1,hint,1,True,30.4,71208,65588,5620,1381,5,True,1,0
+hono,hono-plain-refs,2,hint,1,True,36.1,56766,51056,5710,1100,4,True,1,1
+hono,hono-plain-refs,3,hint,1,True,41.4,103133,96236,6897,1832,7,True,1,0
+hugo,refs-getorcreate,1,hint,1,True,77.2,104588,95325,9263,1736,7,True,3,3
+hugo,refs-getorcreate,2,hint,1,True,76.9,62278,51912,10366,2859,4,True,2,2
+hugo,refs-getorcreate,3,hint,1,True,53.9,69930,58029,11901,1672,4,True,2,2

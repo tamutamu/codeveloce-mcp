@@ -64,3 +64,17 @@ A session costs $0.05–0.40 with `claude-sonnet-5-5`. The Hono set (13 tasks ×
 - The agent decides whether to call a tool. `sessions_calling` in the summary is the number of sessions in which it called the MCP or the LSP tool at least once; a task where it called neither measures only run-to-run variation.
 - Two laps per task is a small sample. Single slow runs move the totals; the reports list them.
 - Reports: [Claude Code runs](claude-hono-2026-12-04.md), [18 December runs](claude-2026-12-18.md), [older Codex runs](history.md).
+
+## Skills + CLI comparison
+
+Prepare the pinned corpora and dependencies described in each task module. Use clean client profiles without user MCP registrations, instructions or skills. Put both executables on PATH, set COMPARE_CODEX and COMPARE_MCP for overrides and use a fresh result directory per build. Run from this directory.
+
+```sh
+python skills_matrix.py --out ~/bench/skills-v1
+python skills_matrix.py --out ~/bench/skills-v1 --run
+python skills_matrix.py --out ~/bench/skills-v1 --summary
+```
+
+The default prints the schedule. A full run launches 800 trials across both clients with alternating order and up to three attempts each. Filter with --corpus for a single repository. The instructions arm puts the skill body in AGENTS.md (mirrored to CLAUDE.md for Claude). Adoption counts shell commands naming a semantic operation or MCP calls. Codex usage combines cached and normal input and does not report creation or USD separately. Unknowns print as None. Compare success, cumulative input, output, cost, median seconds and adoption against the MCP arm before release.
+
+Measured with tiktoken o200k_base, the initial development skill uses 40 metadata tokens and 212 body tokens excluding delimiters. Navigation, editing and diagnostics use 113, 100 and 95 tokens respectively. These are static sizes. The [Codex adoption study](codex-cli-2026-12-21.md) includes a second description (68 metadata tokens) and the optional one-line hint.

@@ -47,6 +47,7 @@ m = cs.m
 # One call that makes the shared daemon load the project before an mcp-warm
 # session. It names a file no task uses.
 WARM_CALL = {
+    "typeorm": ["file_outline", "path=" + cs.m.WARMUP_FILES[0]] if cs.CORPUS == "typeorm" else [],
     "hono": ["find_references", "path=src/compose.ts", "symbol_path=compose"],
     "hugo": ["find_references", "path=markup/rst/convert.go", "symbol_path=Supports"],
     "fastapi": ["find_references", "path=fastapi/background.py", "symbol_path=BackgroundTasks"],
@@ -57,7 +58,7 @@ MCP_BIN = os.environ.get("COMPARE_MCP") or str(Path.home() / "bench/bin/codevelo
 MCP_ARGS = os.environ.get("COMPARE_MCP_ARGS", "--result-format readable").split()
 # The official typescript-lsp / gopls-lsp plugins carry only this server config
 # (in the marketplace entry); a local copy loads without user settings.
-LSP_PLUGIN = Path(__file__).resolve().parent / "lsp-plugins" / {"hono": "typescript-lsp", "hugo": "gopls-lsp", "fastapi": "pyright-lsp"}[cs.CORPUS]
+LSP_PLUGIN = Path(__file__).resolve().parent / "lsp-plugins" / {"typeorm": "typescript-lsp", "hono": "typescript-lsp", "hugo": "gopls-lsp", "fastapi": "pyright-lsp"}[cs.CORPUS]
 MAX_ATTEMPTS = 3
 RETRY_PROMPT = "That is not correct yet. Look again and fix it."
 FIELDS = ["lap", "task", "arm", "attempts", "passed", "seconds", "api_seconds", "turns", "input_tokens",
@@ -187,6 +188,8 @@ def run_claude(work: Path, arm: str, prompt: str, model: str, timeout: int, log:
             for block in event.get("message", {}).get("content", []):
                 if block.get("type") == "tool_use":
                     tools.append(block.get("name", ""))
+                    if block.get("name") == "Bash" and cs.used_cli(block.get("input", {}).get("command")):
+                        tools.append("codeveloce-cli")
         elif event.get("type") == "result":
             result = event
     usage = result.get("usage", {})
@@ -209,7 +212,7 @@ def run_claude(work: Path, arm: str, prompt: str, model: str, timeout: int, log:
 
 def run_one(task_id: str, lap: int, arm: str, model: str, timeout: int) -> dict:
     name = f"lap{lap}-{task_id}-{arm}"
-    work, base = cs.make_workspace(name, "baseline")
+    work, base = cs.make_workspace(name, arm, claude=True)
     # Claude Code reads CLAUDE.md, not the AGENTS.md the workspace already has.
     agents = work / "AGENTS.md"
     (work / "CLAUDE.md").write_text(agents.read_text() if agents.exists() else "")
@@ -270,7 +273,7 @@ def summarize() -> None:
     by = {}
     for r in rows:
         by.setdefault((r["task"], r["arm"]), []).append(r)
-    calls = lambda r: int(r["mcp_calls"] or 0) + int(r.get("lsp_calls") or 0)
+    calls = lambda r: r["tools"].split().count("codeveloce-cli") + int(r["mcp_calls"] or 0) + int(r.get("lsp_calls") or 0)
     first = lambda rs: sum(1 for r in rs if r["passed"] == "True" and r["attempts"] == "1")
     print(f"{'task':28} {'arm':8} {'n':>2} {'pass':>5} {'1st':>4} {'sec':>7} {'cost$':>7} {'out_tok':>8} {'turns':>5} {'reqs':>5} {'calls':>5}")
     for (task, arm), rs in sorted(by.items()):
