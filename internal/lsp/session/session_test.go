@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -131,11 +132,11 @@ func TestFakeLanguageServer(t *testing.T) {
 	if notification, err := readMessage(r); err != nil || notification.Method != "initialized" {
 		t.Fatalf("initialized = %#v, %v", notification, err)
 	}
+	configuration, err := readMessage(r)
+	if err != nil || configuration.Method != "workspace/didChangeConfiguration" {
+		t.Fatalf("configuration = %#v, %v", configuration, err)
+	}
 	if os.Getenv("CODEVELOCE_FAKE_SERVER_ASSERT_CONFIG") == "1" {
-		configuration, err := readMessage(r)
-		if err != nil || configuration.Method != "workspace/didChangeConfiguration" {
-			t.Fatalf("configuration = %#v, %v", configuration, err)
-		}
 		var params map[string]any
 		if err := json.Unmarshal(configuration.Params, &params); err != nil {
 			t.Fatal(err)
@@ -146,6 +147,14 @@ func TestFakeLanguageServer(t *testing.T) {
 			t.Fatalf("settings = %#v", settings)
 		}
 	}
+	shutdown, err := readMessage(r)
+	if err != nil || shutdown.Method != "shutdown" {
+		t.Fatalf("shutdown = %#v, %v", shutdown, err)
+	}
+	writeMessage(t, transport.Message{JSONRPC: "2.0", ID: shutdown.ID, Result: json.RawMessage("null")})
+	if exit, err := readMessage(r); err != nil || exit.Method != "exit" {
+		t.Fatalf("exit = %#v, %v", exit, err)
+	}
 }
 
 func readMessage(r *bufio.Reader) (transport.Message, error) {
@@ -154,7 +163,7 @@ func readMessage(r *bufio.Reader) (transport.Message, error) {
 		return transport.Message{}, err
 	}
 	body := make([]byte, length)
-	if _, err := r.Read(body); err != nil {
+	if _, err := io.ReadFull(r, body); err != nil {
 		return transport.Message{}, err
 	}
 	var message transport.Message
