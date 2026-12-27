@@ -29,7 +29,7 @@ import (
 // (2026-11-27). Keep them verbatim. The refactor phrase must stay inside the
 // preview: placed after it, refactor was never chosen for a missing-import fix
 // (2026-11-28).
-const serverInstructions = "Rename: rename_symbol first, not rg or sed. Who calls it: get_incoming_calls. Every use, tests included: find_references. Implementers: find_implementations. Declaration a call runs: get_definition. Missing imports: resolve_imports(apply=true). Verify an edit: check_errors. Review edits: review_changes. Members: describe_symbol. Outline: file_outline. Unknown file: search_symbols. Chain: follow_definition. Fixes: refactor. HTML: visualize_code."
+const serverInstructions = "Rename: rename_symbol first, not rg or sed. Who calls it: get_incoming_calls. Every use, tests included: find_references. Implementers: find_implementations. Declaration a call runs: get_definition. Missing imports: resolve_imports(apply=true). Verify an edit: check_errors. Review: review_changes. Members: describe_symbol. file_outline, search_symbols, follow_definition, refactor. HTML: visualize_code, visualize_changes before edits."
 
 // Text-only responses avoid transmitting the same JSON twice.
 // The original dual response remains the compatible default.
@@ -77,6 +77,9 @@ func NewWithOptions(engine *tools.Engine, version, resultFormat string) *mcp.Ser
 			renameCheck := def.name == "rename_symbol" && in["apply"] == true && in["uses_only"] != true && resultFormat == "readable"
 			if renameCheck {
 				in["keep_original"] = true
+			}
+			if def.name == "visualize_changes" {
+				ctx = context.WithValue(ctx, changeSessionKey{}, req.Session)
 			}
 			out, err := def.call(ctx, engine, in)
 			var originals map[string][]byte
@@ -410,7 +413,7 @@ var alwaysLoad = mcp.Meta{"anthropic/alwaysLoad": true}
 
 func toolAnnotations(name string) *mcp.ToolAnnotations {
 	closedWorld := false
-	if name == "visualize_code" {
+	if name == "visualize_code" || name == "visualize_changes" {
 		return &mcp.ToolAnnotations{DestructiveHint: &closedWorld, OpenWorldHint: &closedWorld}
 	}
 	if name == "rename_symbol" || name == "refactor" || name == "resolve_imports" {
@@ -525,7 +528,8 @@ func definitions() []definition {
 			"limit": leanInt("Findings (default 50, max 200)."),
 		}),
 	}
-	return append(catalog, visualizationDefinition(catalog))
+	store := new(changeStore)
+	return append(catalog, visualizationDefinition(catalog), wrap("visualize_changes", "Before edits pass paths for a snapshot. After edits pass base=snapshot ID, output=.html and notes from chat (default after). Or base=HEAD with paths.", store.run, changeSchema()))
 }
 
 // argumentExamples fill the example call of a missing-argument error.

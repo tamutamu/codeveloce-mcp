@@ -47,6 +47,7 @@ A teammate adds a caller while your agent is editing. Both APIs still compile. W
 | Question | Tool |
 | --- | --- |
 | Move Go uses to an existing function and keep both declarations | `rename_symbol(uses_only=true, apply=true)` |
+| What changed in this turn, and why? | [`visualize_changes`](docs/usage.md#turn-comparisons) before and after editing |
 | Which uses and tests did my edits miss? | `review_changes` |
 | Who calls this? | `get_incoming_calls` |
 | Every use, tests and aliased imports included | `find_references` |
@@ -61,15 +62,19 @@ A teammate adds a caller while your agent is editing. Both APIs still compile. W
 
 Every list is complete and sorted, or says `Incomplete:`; that wording stops agents from re-checking with `rg`. Sessions on one repository share a warm daemon (`--shared`), so a new session's first answer takes 0.2 s instead of the 13 s tsserver needs to load Hono.
 
-## HTML reports
+## Interactive code graphs
 
-Ask your MCP-enabled agent to create a searchable HTML report of a symbol's callers, references or implementations, or a file's outline.
+Ask your MCP-enabled agent to visualize the structure and flow of existing code. In Calls, expand individual calls from the source line or choose **All calls** to explore the captured graph. The standalone HTML graph supports node selection, linked source files with exact line highlighting, search, zoom, and animated traversal of directed relationships.
 
 ```text
-visualize_code(view="callers", path="src/a.go", symbol_path="Parse", output="callers.html")
+visualize_code(view="overview", path="src/a.go", symbol_path="Parse", output="overview.html")
+visualize_code(view="architecture", path=".", output="architecture.html")
+visualize_code(view="call_graph", path="src/a.go", symbol_path="Parse", output="calls.html", depth=2)
+visualize_code(view="data_flow", path="src/a.go", symbol_path="Parse", output="flow.html")
+visualize_code(view="impact", path="src/a.go", symbol_path="Parse", output="impact.html")
 ```
 
-Open the generated file in a browser. See the [usage guide](docs/usage.md#html-reports).
+Architecture and SSA value-flow analysis currently support Go. The call graph and direct impact graph use live language-server results. Animation follows static graph edges. See the [usage guide](docs/usage.md#html-reports).
 
 ## Measured effect
 
