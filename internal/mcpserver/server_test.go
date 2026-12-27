@@ -45,7 +45,7 @@ var expectedTools = []string{
 	"search_symbols", "get_definition", "find_references",
 	"get_incoming_calls", "find_implementations", "rename_symbol",
 	"describe_symbol", "file_outline", "check_errors", "refactor",
-	"follow_definition", "resolve_imports", "review_changes", "visualize_code",
+	"follow_definition", "resolve_imports", "review_changes", "visualize_code", "visualize_changes",
 }
 
 func TestMinimalLSPToolSurface(t *testing.T) {
@@ -193,7 +193,7 @@ func TestWritesAreExplicitAndReadsStayReadOnly(t *testing.T) {
 			if a.DestructiveHint == nil || !*a.DestructiveHint || a.ReadOnlyHint {
 				t.Fatalf("missing write annotation: %s", d.name)
 			}
-		} else if d.name == "visualize_code" {
+		} else if d.name == "visualize_code" || d.name == "visualize_changes" {
 			if a.ReadOnlyHint || a.DestructiveHint == nil || *a.DestructiveHint {
 				t.Fatal("visualization must be marked as a non-destructive write")
 			}
@@ -222,8 +222,13 @@ func TestCatalogHasTheTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Resent on every model turn, but a stable prefix the prompt cache serves.
-	if len(data) > 7300 {
-		t.Fatalf("catalog is %d bytes, want <= 7300", len(data))
+	// Keep the original catalog budget and account for the new report schema separately.
+	existing, err := json.Marshal(catalog[:len(catalog)-1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(existing) > 7300 || len(data)-len(existing) > 800 {
+		t.Fatalf("catalog is %d bytes (%d original, %d for visualize_changes), want <= 7300 + 800", len(data), len(existing), len(data)-len(existing))
 	}
 }
 
@@ -275,7 +280,7 @@ func TestTextOnlyModeDoesNotDuplicateStructuredPayload(t *testing.T) {
 func TestRequiredFieldsIdentifyATarget(t *testing.T) {
 	for _, d := range definitions() {
 		switch d.name {
-		case "search_symbols", "file_outline", "check_errors", "refactor", "resolve_imports", "review_changes", "visualize_code":
+		case "search_symbols", "file_outline", "check_errors", "refactor", "resolve_imports", "review_changes", "visualize_code", "visualize_changes":
 			continue // file-level or workspace-level, not a symbol target
 		}
 		required := map[string]bool{}

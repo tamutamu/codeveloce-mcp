@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-27
+
+### Added
+
+- Add `visualize_changes` for side-by-side HTML comparisons against a pre-edit snapshot or Git HEAD, with line-specific conversation notes.
+
+- Add animated, interactive Go package architecture, multi-level LSP call hierarchy, Go SSA value flow and direct impact graphs to `visualize_code`. The Go `overview` view combines all four graphs in one HTML file with a resizable inspector. The Calls tab starts with a focused path and supports expanding individual branches from source lines. Deep call graphs use wider spacing and support horizontal dragging. Inline code folds gaps between call sites and can expand upstream and downstream nodes together. Graphs link to embedded source files, highlighted call sites and related nodes.
+
 ## [0.20.0] - 2026-12-21
 
 ### Removed
@@ -471,7 +479,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   exposing symbol search, definitions, references, implementations, type
   definitions, declarations, call hierarchy, type hierarchy, and diagnostics.
 
-[Unreleased]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.20.0...HEAD
+[Unreleased]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.21.0...HEAD
+[0.21.0]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.18.1...v0.19.0
 [0.18.1]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.18.0...v0.18.1

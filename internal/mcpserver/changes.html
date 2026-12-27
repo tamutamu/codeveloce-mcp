@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{if .Title}}{{.Title}}{{else}}Changes{{end}} · codeveloce</title>
+<style>
+:root{color-scheme:dark;--bg:#101116;--muted:#9da2b4;--panel:#191b22;--line:#2b2e39;--accent:#c3afff;--green:#84e5c2;--red:#ffa5aa;--mono:ui-monospace,"DejaVu Sans Mono",monospace}
+*{box-sizing:border-box;scrollbar-width:thin}
+body{margin:0;background:var(--bg);color:#eceef5;font:14px/1.5 system-ui,sans-serif}
+header,nav,.bar,.labels,.stats,.caption,.tools{display:flex;align-items:center;gap:10px}
+header{position:sticky;top:0;z-index:5;padding:16px 22px;flex-wrap:wrap;border-bottom:1px solid var(--line);background:#14151b}
+header b{font-size:16px;letter-spacing:-.5px}header b span{color:var(--accent)}
+h1{font-size:16px;margin:0;font-weight:550}
+.muted,small{color:var(--muted)}small{font-size:12px}
+button{font:inherit;font-size:13px;background:var(--panel);border:1px solid #383b47;color:inherit;cursor:pointer;padding:6px 11px;border-radius:7px}
+button:hover,button:focus-visible{border-color:var(--accent)}
+button[aria-pressed=true]{color:var(--accent);background:#312943;border-color:#594e78}
+button:disabled{opacity:.4;cursor:default}
+.tools,.stats{margin-left:auto}
+nav{padding:12px 20px;overflow:auto}
+nav button{font:12px var(--mono);white-space:nowrap}
+.stats{font:12px var(--mono);white-space:nowrap}
+.add{color:var(--green)}.del{color:var(--red)}
+main{margin:0 20px 35px;border:1px solid var(--line);border-radius:10px}
+#head{position:sticky;top:65px;z-index:3;background:#1a1c24;border-radius:10px 10px 0 0}
+.bar{padding:10px 14px;flex-wrap:wrap}
+#path{font:13px var(--mono);overflow-wrap:anywhere}
+.labels{gap:0;color:var(--muted);border-block:1px solid var(--line);font:12px var(--mono)}
+.labels span{width:50%;padding:8px 14px}
+.labels span+span{border-left:1px solid var(--line)}
+.row{display:grid;grid-template-columns:1fr 1fr;font:13px/1.65 var(--mono);scroll-margin-top:125px}
+.cell{min-width:0;display:flex;align-items:flex-start}
+.cell:nth-child(2){border-left:1px solid #343745}
+.cell code{display:block;flex:1;min-width:0;font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;tab-size:3;padding:1px 10px 1px 4px}
+.num{flex:none;user-select:none;display:block;width:54px;text-align:right;padding:1px 10px 1px 2px;font-size:12px;color:#85899c}
+.cell i{display:block;font-style:normal;width:14px;text-align:center}
+.removed{background:#311c25}.removed i,.removed .num{color:var(--red)}
+.inserted{background:#132e29}.inserted i,.inserted .num{color:var(--green)}
+.blank{background:repeating-linear-gradient(-45deg,#15161c,#15161c 4px,#191a21 4px,#191a21 5px)}
+.removed mark{background:#6a323f;color:#ffdee3}
+.inserted mark{background:#235443;color:#ccffec}
+.cell.anchor{box-shadow:inset 3px 0 #a68afb;background:#302844}
+.cell .num.pin{border:0;padding:1px 6px;color:var(--accent);font:inherit;background:#473b64;border-radius:5px}
+.gap{display:block;background:#191b24;border:0;border-block:1px solid var(--line);border-radius:0;color:#939ab2;width:100%;padding:5px;font-size:12px}
+.gap:hover{color:var(--accent);background:#242335}
+.comments{display:grid;grid-template-columns:1fr 1fr;align-items:start}
+.bubble{position:relative;margin:12px 5% 16px;grid-column:1;grid-row:var(--slot);padding:12px 16px;border:1px solid #514469;border-radius:12px;background:#252034;min-width:0;scroll-margin-top:150px}
+.bubble.after{grid-column:2}
+.bubble:before{content:"";position:absolute;top:-7px;left:25px;width:12px;height:12px;border-left:1px solid #514469;border-top:1px solid #514469;transform:rotate(45deg);background:inherit}
+.bubble.selected,.bubble.selected:before{border-color:#c2a4ff}
+.caption{gap:9px;color:#e7dfff}
+.caption button{background:#463766;color:#e4d8ff;font:12px var(--mono);border:none;padding:3px 7px}
+.caption strong{overflow-wrap:anywhere}.caption small{margin-left:auto;white-space:nowrap}
+.bubble p{margin:6px 0 0;white-space:pre-wrap;line-height:1.7;overflow-wrap:anywhere;color:#d3cde2}
+#progress{min-width:52px;text-align:center;font:12px var(--mono)}
+#body{overflow:hidden;border-radius:0 0 10px 10px}
+[hidden]{display:none!important}
+@media(max-width:760px){header{padding:10px;position:static}#head{top:0}.tools{margin:0}nav{padding:8px}main{margin:0 5px}.row{font-size:11px}.num{width:29px;padding-right:4px;font-size:10px}.cell i{display:none}.comments{display:block}.bubble,.bubble.after{margin:12px 4%}.bubble.after:before{left:70%}.caption{font-size:12px}.bar{padding:8px}}
+</style>
+<header><b><span>⌘</span> codeveloce</b><span class="muted">/</span><h1>{{if .Title}}{{.Title}}{{else}}変更の比較{{end}}</h1>
+<div class="tools" id="guide"><button id="notes" aria-pressed="true">会話の要点</button><button id="prev" aria-label="前の要点">←</button><span id="progress"></span><button id="next" aria-label="次の要点">→</button></div></header>
+<nav aria-label="ファイル"></nav>
+<main>
+<div id="head"><div class="bar"><span id="path"></span><div class="stats"><span id="status"></span><span id="adds" class="add"></span><span id="dels" class="del"></span></div><button id="full">全文を表示</button></div>
+<div class="labels"><span>変更前　{{.Base}}</span><span>変更後　作業ツリー</span></div></div>
+<div id="body"></div>
+</main>
+<script>
+const report={{.}};
+const files=report.Files,notes=report.Notes||[];
+const $=s=>document.querySelector(s);
+const make=(tag,cls='',txt='')=>{const e=document.createElement(tag);e.className=cls;e.textContent=txt;return e};
+const btn=(label,fn)=>{const b=make('button','',label);b.onclick=fn;return b};
+let fileIndex=0,selected=-1,annotate=true,full=false;
+const expanded=new Set();
+$('#guide').hidden=!notes.length;
+files.forEach((f,i)=>{
+ const tab=btn(f.Path,()=>{selected=-1;fileIndex=i;render();history.replaceState(null,'',location.pathname+location.search);window.scrollTo(0,0)});
+ $('nav').append(tab);
+});
+function jump(i){
+ if(i<0||i>=notes.length)return;
+ selected=i;annotate=true;fileIndex=files.findIndex(f=>f.Path===notes[i].path);
+ render();
+ history.replaceState(null,'','#note-'+(i+1));
+ const row=$('#note-'+(i+1)).parentElement.previousElementSibling;
+ const offset=$('header').offsetHeight+$('#head').offsetHeight;
+ window.scrollBy(0,row.getBoundingClientRect().top-offset-Math.min(140,innerHeight*.16));
+}
+function paintCode(code,text,other){
+ if(other===undefined||text===other){code.textContent=text;return}
+ let a=0,b=0,limit=Math.min(text.length,other.length);
+ while(a<limit&&text[a]===other[a])a++;
+ while(b<limit-a&&text.at(-1-b)===other.at(-1-b))b++;
+ if(a+b<3||a+b===text.length){code.textContent=text;return}
+ code.append(text.slice(0,a),make('mark','',text.slice(a,text.length-b)),text.slice(text.length-b));
+}
+function render(){
+ const f=files[fileIndex],body=$('#body'),frag=document.createDocumentFragment();
+ $('nav').childNodes.forEach((b,i)=>b.setAttribute('aria-pressed',String(i===fileIndex)));
+ $('#path').textContent=f.Path;
+ $('#status').textContent=({added:'追加',deleted:'削除',modified:'変更'})[f.Status];
+ $('#adds').textContent='+'+f.Edits.reduce((n,[a,b,c,d])=>n+d-c,0);
+ $('#dels').textContent='−'+f.Edits.reduce((n,[a,b])=>n+b-a,0);
+ $('#full').textContent=full?'差分のみ':'全文を表示';
+ $('#notes').setAttribute('aria-pressed',String(annotate));
+ $('#progress').textContent=(selected+1)+' / '+notes.length;
+ $('#prev').disabled=selected<=0;$('#next').disabled=selected===notes.length-1;
+ const pins=new Map();
+ if(annotate)notes.forEach((n,i)=>{
+  if(n.path!==f.Path)return;
+  const key=n.side+n.line;
+  if(!pins.has(key))pins.set(key,[]);
+  pins.get(key).push(i);
+ });
+ function row(a,b,changed){
+  const r=make('div','row'),hits=[];
+  for(const [side,k,lines,other] of [['before',a,f.Before,f.After[b]],['after',b,f.After,f.Before[a]]]){
+   if(k===null){r.append(make('div','cell blank'));continue}
+   const old=side==='before',ids=pins.get(side+(k+1))||[];
+   const cell=make('div','cell'+(changed?(old?' removed':' inserted'):'')+(ids.length?' anchor':''));
+   const num=ids.length?btn(k+1,()=>jump(ids[0])):make('span','',k+1);
+   num.className=ids.length?'num pin':'num';
+   const code=make('code');
+   const clean=t=>t===undefined?undefined:t.endsWith('\n')?t.slice(0,-1):t+' ⏎̸';
+   paintCode(code,clean(lines[k]),changed?clean(other):undefined);
+   cell.append(num,make('i','',changed?(old?'−':'+'):''),code);r.append(cell);hits.push(...ids);
+  }
+  frag.append(r);
+  if(!hits.length)return;
+  const comments=make("div","comments"),slot={before:0,after:0};frag.append(comments);
+  for(const i of hits){
+   const n=notes[i],bubble=make('aside','bubble '+n.side+(selected===i?' selected':''));
+   bubble.style.setProperty("--slot",String(++slot[n.side]));
+   bubble.id='note-'+(i+1);
+   const top=make('div','caption');
+   top.append(btn('#'+(i+1),()=>jump(i)),make('strong','',n.title||'会話の要点'),make('small','',(n.side==='before'?'変更前':'変更後')+' L'+n.line));
+   bubble.append(top,make('p','',n.text));comments.append(bubble)
+  }
+ }
+ let old=0,now=0;
+ function context(end){
+  const start=old;
+  while(old<end){
+   const visible=()=>full||old-start<3||end-old<=3||pins.has('before'+(old+1))||pins.has('after'+(now+1));
+   if(visible()){row(old++,now++,false);continue}
+   const first=old,other=now;
+   while(old<end&&!visible()){old++;now++}
+   const key=fileIndex+'-'+first;
+   if(expanded.has(key)){for(let j=first;j<old;j++)row(j,other+j-first,false)}
+   else{
+    const gap=btn('＋ 変更なしの '+(old-first)+' 行を表示',()=>{expanded.add(key);render()});
+    gap.className='gap';frag.append(gap);
+   }
+  }
+ }
+ for(const [a,b,c,d] of f.Edits){
+  context(a);
+  for(let i=0;i<Math.max(b-a,d-c);i++)row(a+i<b?a+i:null,c+i<d?c+i:null,true);
+  old=b;now=d;
+ }
+ context(f.Before.length);
+ if(!frag.childNodes.length)frag.append(make('div','bar','空のファイル'));
+ body.replaceChildren(frag);
+}
+$('#prev').onclick=()=>jump(selected-1);
+$('#next').onclick=()=>jump(selected+1);
+$('#notes').onclick=()=>{annotate=!annotate;render()};
+$('#full').onclick=()=>{full=!full;expanded.clear();render()};
+document.addEventListener('keydown',e=>{
+ if(e.ctrlKey||e.altKey||e.metaKey||!notes.length)return;
+ if(e.key==='ArrowRight')jump(selected+1);
+ if(e.key==='ArrowLeft')jump(selected-1);
+});
+window.addEventListener("hashchange",()=>jump(Number(location.hash.slice(6))-1));
+const initial=Number(location.hash.match(/^#note-(\d+)$/)?.[1]||1)-1;
+if(notes[initial])window.addEventListener("load",()=>requestAnimationFrame(()=>jump(initial)));else render();
+new ResizeObserver(()=>{if(innerWidth>760)$('#head').style.top=$('header').offsetHeight+'px';else $('#head').style.top='0'}).observe($('header'));
+</script></html>

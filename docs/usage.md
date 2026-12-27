@@ -50,17 +50,56 @@ codeveloce-mcp shared stop      # stop them all
 | `codeveloce-mcp doctor --workspace . [--probe FILE]` | Show detected language servers; `--probe` really starts one. |
 | `codeveloce-mcp guidance` | Print the agent usage block `setup` writes. |
 
-### HTML reports
+### Turn comparisons
 
-Call the MCP tool `visualize_code` with a view, source path and new HTML output path. For symbol views provide `symbol_path` as well.
+Ask the agent to capture a turn before making edits. `visualize_changes` saves a snapshot of the selected workspace files in server memory. Include the planned names of new files. After editing, use the returned ID in the same MCP session.
 
 ```text
-visualize_code(view="callers", path="src/a.go", symbol_path="Parse", output="callers.html")
-visualize_code(view="references", path="src/a.go", symbol_path="Parse", output="references.html")
-visualize_code(view="outline", path="src/a.go", output="outline.html")
+visualize_changes(paths=["src/parser.go", "src/parser_test.go"])
 ```
 
-The `implementations` view shows interface implementers. Reports are searchable, include source previews and completeness warnings, and work offline. The output must be a new .html file in an existing directory within the workspace. Existing files are never overwritten. Reports may contain local source code.
+```text
+visualize_changes(
+  base="<snapshot ID>", output="turn-1.html", title="Reject empty paths",
+  notes=[
+    {"path":"src/parser.go","side":"before","line":18,"title":"Original behavior","text":"An empty path reached the file loader."},
+    {"path":"src/parser.go","line":20,"title":"Decision","text":"Validate at the boundary so the caller gets a field-specific error."}
+  ]
+)
+```
+
+The agent selects and summarizes decisions from the conversation. Each note attaches to a one-based line in a changed file, defaulting to the after side. Left and right arrows follow the supplied note order. Select a file to browse the diff or expand unchanged lines. The report includes the full text on both sides.
+
+Capture a fresh snapshot at the start of each turn. MCP does not signal turn boundaries. The comparison includes any concurrent edits to selected files. The server keeps the latest 16 snapshots across connections, restricted to their originating session. Reconnecting or restarting requires a new snapshot. For a Git baseline use `visualize_changes(base="HEAD", paths=["src/parser.go"], output="head.html")`. This includes older uncommitted edits. Both modes require Git on PATH. Only HEAD mode needs a repository.
+
+Limits are 40 paths, 256 KiB per UTF-8 file, 2 MiB per side, 50,000 combined lines in changed files and 100 notes. Use a new workspace-relative HTML path in an existing directory.
+
+### HTML reports
+
+The MCP tool `visualize_code` creates standalone interactive HTML in the workspace. Choose a view and source path, and specify a new .html file in an existing directory. Symbol views also require `symbol_path`.
+
+| View | Report |
+| --- | --- |
+| `overview` | One HTML file with calls, data flow and impact for a Go function plus workspace package architecture. Each tab retains its selection, search and zoom. Drag the divider to resize details or use **Details** to hide the panel. |
+| `architecture` | Go package import graph under the selected directory (use `.` for the workspace root). Toggle external packages to see dependencies beyond the selected scope. |
+| `call_graph` | Multi-level incoming and outgoing LSP call hierarchy. Select `depth` from 1–5 (default 2). Requires a language server with call hierarchy support. |
+| `data_flow` | Go SSA value dependencies inside one resolved function, showing parameters, operations, call operands and returned values. |
+| `impact` | Direct semantic references grouped into files, including tests. |
+| `callers`, `references`, `implementations`, `outline` | Searchable semantic result reports. |
+
+```text
+visualize_code(view="overview", path="src/a.go", symbol_path="Parse", output="overview.html")
+visualize_code(view="architecture", path=".", output="architecture.html")
+visualize_code(view="call_graph", path="src/a.go", symbol_path="Parse", output="calls.html", depth=2)
+visualize_code(view="data_flow", path="src/a.go", symbol_path="Parse", output="flow.html")
+visualize_code(view="impact", path="src/a.go", symbol_path="Parse", output="impact.html")
+```
+
+Select a source-backed symbol to read code inside the graph. When calls fall outside the initial 12 lines, the graph keeps their source lines visible and folds the gaps. Click a folded range to show or hide it. **Upstream & downstream** expands code for all visible ancestors and descendants of the selection within the captured graph. It starts off. Follow an underlined call to its target, use the left arrow to return, or select a line number to open the full source. **Code** toggles inline excerpts and **Details** opens the connections panel. Follow the source and call-site links to the embedded file viewer, where the exact line is highlighted. The viewer links back to related graph nodes and can open the original workspace file. Source snapshots are limited to 256 KiB per file and 2 MiB per report; larger files retain an original-file link and any available preview. Use **Play flow** to animate outgoing relationships from the selected node, including successive levels. The Calls tab initially follows one caller path to the target, preferring `main` and otherwise a deepest caller. With no callers it shows up to four direct workspace callees, or just the target if there are more. Use **+** and **−** beside a call to show or hide its branch. Go calls to fmt, log and log/slog stay in the code in this mode. **All calls** shows the captured graph, with an **External** switch for library nodes. The report also requests direct calls from upstream functions within the same graph limits. Branches use the offline snapshot and cannot fetch missing calls.
+
+Deep call graphs widen the space between columns as more connections cross them. Scroll horizontally or drag the canvas background to follow calls. **Fit** zooms out and **Reset** restores the starting view. Animations follow static analysis results and do not represent execution order or timing. The SSA graph shows explicit operands within one function and does not follow callee bodies or resolve memory aliases. Go package loading uses locally available dependencies without downloading modules.
+
+Graphs are bounded to 150 nodes and 600 edges. Partial results and language-server errors are labeled in the report. Existing files are never overwritten, reports work offline and may contain local source code.
 
 ### Server options
 
