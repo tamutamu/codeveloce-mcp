@@ -286,13 +286,20 @@ func (e *Engine) announceGoFiles(ctx context.Context, s *session.Session, name s
 		if err := s.Notify("workspace/didChangeWatchedFiles", map[string]any{"changes": changes}); err != nil {
 			return core.WithCause(core.IncompleteSearch, "project warm-up could not report changed files to gopls", err)
 		}
-		// gopls queues watched-file events until a document notification.
-		if len(open) == 0 {
-			open = candidates[:1]
-		}
 	}
 	if err := e.openLimited(ctx, s, name, open); err != nil {
 		return err
+	}
+	if len(changes) > 0 {
+		// gopls queues watched-file events until a document notification.
+		// Opening a file that is already open and unchanged sends none.
+		anchor := candidates[0]
+		if len(open) > 0 {
+			anchor = open[0]
+		}
+		if _, err := e.Docs.Touch(ctx, s, anchor.path, anchor.languageID); err != nil {
+			return core.WithCause(core.IncompleteSearch, "project warm-up could not report changed files to gopls", err)
+		}
 	}
 	return e.loadGoPackages(ctx, s, candidates)
 }
