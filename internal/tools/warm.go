@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/parser"
+	"go/token"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -264,27 +266,20 @@ func (e *Engine) openLimited(ctx context.Context, s *session.Session, name strin
 }
 
 // announceGoFiles tells gopls to read the files that mention the target from
-// disk again. gopls loads the whole module by itself; what it can miss is a
-// change made since, which no file watcher reports. That notice does not make
-// it load a new package, so one file of every directory that changed is opened
-// too. Files behind a build constraint are always opened: that is what makes
-// gopls build a view for them. Opening every candidate instead was slow and
-// stopped at 512.
+// disk again, and makes it load their packages. gopls loads the module when it
+// starts; what it can miss is a change made since, which no file watcher
+// reports, and the notice alone does not make it load a new package. Files
+// behind a build constraint are opened: that is what makes gopls build a view
+// for them. Opening every candidate instead was slow, stopped at 512 and still
+// missed new packages.
 func (e *Engine) announceGoFiles(ctx context.Context, s *session.Session, name string, candidates []projectCandidate) error {
 	var open []projectCandidate
 	var changes []map[string]any
-	started := s.StartedAt()
-	loaded := map[string]bool{}
 	for _, c := range candidates {
-		dir := filepath.Dir(c.path)
 		if e.Docs.IsOpen(c.path) || goFileConstrained(c.path) {
 			open = append(open, c)
-			continue
-		}
-		changes = append(changes, map[string]any{"uri": document.FileURI(c.path), "type": 2})
-		if !loaded[dir] && changedSince(c.path, s.Root(), started) {
-			loaded[dir] = true
-			open = append(open, c)
+		} else {
+			changes = append(changes, map[string]any{"uri": document.FileURI(c.path), "type": 2})
 		}
 	}
 	if len(changes) > 0 {
@@ -296,19 +291,83 @@ func (e *Engine) announceGoFiles(ctx context.Context, s *session.Session, name s
 			open = candidates[:1]
 		}
 	}
-	return e.openLimited(ctx, s, name, open)
+	if err := e.openLimited(ctx, s, name, open); err != nil {
+		return err
+	}
+	return e.loadGoPackages(ctx, s, candidates)
 }
 
-// changedSince reports whether path is newer than t, or was added to or moved
-// with its directory since: a directory's time changes with its entries. The
-// root changes too often to say anything.
-func changedSince(path, root string, t time.Time) bool {
-	for i, p := 0, path; i < 3 && p != root && p != filepath.Dir(p); i, p = i+1, filepath.Dir(p) {
-		if info, err := os.Stat(p); err == nil && info.ModTime().After(t) {
+// goPackageKey is a directory whose package one gopls has been asked about.
+type goPackageKey struct {
+	session *session.Session
+	dir     string
+}
+
+// loadGoPackages asks gopls about one file of every candidate directory it has
+// not been asked about, or that changed since: answering takes the package's
+// metadata, which loads it. The answer itself is not used.
+func (e *Engine) loadGoPackages(ctx context.Context, s *session.Session, candidates []projectCandidate) error {
+	var ask []projectCandidate
+	seen := map[string]bool{}
+	for _, c := range candidates {
+		dir := filepath.Dir(c.path)
+		if seen[dir] {
+			continue
+		}
+		if at, ok := e.goPackages.Load(goPackageKey{s, dir}); ok && !modifiedSince(at.(time.Time), dir, c.path) {
+			continue
+		}
+		seen[dir] = true
+		ask = append(ask, c)
+	}
+	sem := make(chan struct{}, goLoadParallel)
+	var wg sync.WaitGroup
+	for _, c := range ask {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			asked := time.Now()
+			var hover any
+			callCtx, cancel := e.callContext(ctx)
+			defer cancel()
+			err := s.Request(callCtx, "textDocument/hover", map[string]any{
+				"textDocument": protocol.TextDocumentIdentifier{URI: document.FileURI(c.path)},
+				"position":     packageNamePosition(c.path),
+			}, &hover)
+			// A file of another module has no package here; those lines are
+			// reported as unchecked.
+			if err == nil {
+				e.goPackages.Store(goPackageKey{s, filepath.Dir(c.path)}, asked)
+			}
+		}()
+	}
+	wg.Wait()
+	return ctx.Err()
+}
+
+const goLoadParallel = 8
+
+// modifiedSince reports whether any of paths was written after t.
+func modifiedSince(t time.Time, paths ...string) bool {
+	for _, p := range paths {
+		if info, err := os.Stat(p); err != nil || info.ModTime().After(t) {
 			return true
 		}
 	}
 	return false
+}
+
+// packageNamePosition is the position of the name in the package clause.
+func packageNamePosition(path string) protocol.Position {
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, path, nil, parser.PackageClauseOnly)
+	if err != nil || f.Name == nil {
+		return protocol.Position{}
+	}
+	pos := fset.Position(f.Name.Pos())
+	return protocol.Position{Line: pos.Line - 1, Character: pos.Column - 1}
 }
 
 // projectCandidate is a same-profile source file that mentions the target.

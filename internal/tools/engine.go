@@ -43,6 +43,8 @@ type Engine struct {
 	MaxResults      int
 
 	primed sync.Map // primeKey -> struct{}: document primed once
+	// goPackages is when each gopls was asked about the package of a directory.
+	goPackages sync.Map // goPackageKey -> time.Time
 	// npmReloaded is what each tsserver last reloaded its projects for.
 	npmReloaded    sync.Map
 	candidateCache sync.Map // warm-up key -> candidateEntry

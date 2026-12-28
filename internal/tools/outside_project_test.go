@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tamutamu/codeveloce-mcp/internal/core"
 )
@@ -299,5 +300,41 @@ func TestRealRenameOfACommonNameInTheProject(t *testing.T) {
 		if data, err := os.ReadFile(filepath.Join(root, rel)); err != nil || strings.Contains(string(data), "load") {
 			t.Errorf("%s: %s %v", rel, data, err)
 		}
+	}
+}
+
+// A tree moved into the module keeps its old times, and a file renamed after
+// gopls loaded it is a new one to gopls.
+func TestRealReferencesSeeMovedGoFiles(t *testing.T) {
+	e, root := assistEngine(t, map[string]string{
+		"go.mod": "module example.org/m\n\ngo 1.23\n",
+		"lib.go": "package m\n\nfunc Load() int { return 1 }\n",
+		"use.go": "package m\n\nvar A = Load()\n",
+	}, "go", "gopls")
+	if got, _ := relationPaths(t, e, "find_references", "lib.go", "Load"); !slices.Equal(got, []string{"use.go:3"}) {
+		t.Fatalf("references = %v", got)
+	}
+	staged := t.TempDir()
+	file := filepath.Join(staged, "tree", "b", "c", "deep.go")
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte("package c\n\nimport \"example.org/m\"\n\nvar D = m.Load()\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-time.Hour)
+	for p := file; p != staged; p = filepath.Dir(p) {
+		if err := os.Chtimes(p, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Rename(filepath.Join(staged, "tree"), filepath.Join(root, "tree")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(root, "use.go"), filepath.Join(root, "used.go")); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := relationPaths(t, e, "find_references", "lib.go", "Load"); !slices.Equal(got, []string{"tree/b/c/deep.go:5", "used.go:3"}) {
+		t.Errorf("after the moves: %v", got)
 	}
 }

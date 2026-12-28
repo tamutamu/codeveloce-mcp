@@ -40,7 +40,6 @@ type Session struct {
 	// then logged its source-file count. Both are cleared per launch.
 	configured, wholeWorkspace bool
 	workspaceFound             chan struct{}
-	startedAt                  time.Time // of the running server process
 	crashed                    error
 	diagnostics                map[string]Published
 	lastPublish                time.Time
@@ -124,7 +123,6 @@ func (s *Session) start(ctx context.Context) error {
 	s.pullRegistered, s.configured, s.wholeWorkspace = false, false, false
 	s.sourceFiles, s.warm, s.warmDone = 0, warmOff, false
 	s.workspaceFound = found
-	s.startedAt = time.Now()
 	s.mu.Unlock()
 	cmd, transport, err := s.launch(ctx)
 	if err != nil {
@@ -698,14 +696,6 @@ func (s *Session) configSection(section string) map[string]any {
 		analysis["diagnosticMode"] = "workspace"
 	}
 	return out
-}
-
-// StartedAt is when the running server was started: what it loaded from disk
-// is at least that new.
-func (s *Session) StartedAt() time.Time {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.startedAt
 }
 
 // SeesWholeWorkspace reports whether the server answers references, call
