@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tamutamu/codeveloce-mcp/internal/config"
+	"github.com/tamutamu/codeveloce-mcp/internal/fileuri"
 	"github.com/tamutamu/codeveloce-mcp/internal/lsp/transport"
 )
 
@@ -78,7 +79,7 @@ func TestWarmAnalysisStopsBeforeTheFirstChange(t *testing.T) {
 	}
 
 	// Opening a file that did not change since keeps the analysis.
-	open := map[string]any{"textDocument": map[string]any{"uri": "file://" + unchanged, "languageId": "python", "version": 1, "text": "x = 1\n"}}
+	open := map[string]any{"textDocument": map[string]any{"uri": fileuri.FromPath(unchanged), "languageId": "python", "version": 1, "text": "x = 1\n"}}
 	if err := s.Notify("textDocument/didOpen", open); err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +93,7 @@ func TestWarmAnalysisStopsBeforeTheFirstChange(t *testing.T) {
 	}
 
 	// The first change is preceded by the request that stops the analysis.
-	change := map[string]any{"textDocument": map[string]any{"uri": "file://" + unchanged, "version": 2}, "contentChanges": []map[string]string{{"text": "x = 2\n"}}}
+	change := map[string]any{"textDocument": map[string]any{"uri": fileuri.FromPath(unchanged), "version": 2}, "contentChanges": []map[string]string{{"text": "x = 2\n"}}}
 	if err := s.Notify("textDocument/didChange", change); err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +124,7 @@ func TestWarmAnalysisStopsWhenAnEditedFileIsOpened(t *testing.T) {
 	if err := os.WriteFile(edited, []byte("y = 1\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": "file://" + edited}}); err != nil {
+	if err := s.Notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": fileuri.FromPath(edited)}}); err != nil {
 		t.Fatal(err)
 	}
 	if m := next(t, out); m.Method != "workspace/diagnostic" || hasPartialToken(m) {

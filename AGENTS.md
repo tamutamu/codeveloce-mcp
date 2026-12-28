@@ -1,39 +1,44 @@
-## Agent skills
+# Repository Guidelines
 
-### Issue tracker
+## Project Structure & Module Organization
 
-Issues and specs are tracked as local Markdown under `.scratch/`. See `docs/agents/issue-tracker.md`.
+codeveloce-mcp is a Go 1.26 MCP server bridging agents to local language servers.
 
-### Triage labels
+- `cmd/codeveloce-mcp/` contains the CLI, setup, diagnostics, and shared-mode entry points.
+- `internal/mcpserver/` defines the public tool API and response formatting; `internal/tools/` implements semantic operations; `internal/lsp/` manages LSP sessions and transport.
+- `internal/language/` holds language profiles; `internal/config/` handles configuration and project detection.
+- Tests live alongside Go sources. `examples/` contains sample projects, `docs/` holds documentation and benchmarks, and `skills/` and `npm/` contain distribution components.
 
-Uses the default five canonical triage labels. See `docs/agents/triage-labels.md`.
+## Build, Test & Development
 
-### Domain docs
+- `go build ./...` builds all packages.
+- `go run ./cmd/codeveloce-mcp doctor --workspace .` diagnoses local configuration.
+- `go test ./internal/tools` tests a changed package.
+- Before opening a PR, run `go test ./...`, `go test -race ./...`, `go vet ./...`, and `gofmt -l .` (expect no output).
 
-Uses a single-context layout. See `docs/agents/domain.md`.
+## Coding & Testing Conventions
 
-### LSP bridge — request the information you actually need
+Use gofmt, standard Go naming, lowercase package names, and table-driven tests where appropriate. Keep public MCP tool names and response contracts stable. Navigation must remain symbol-first, using live LSP results without grep fallbacks or persistent indexes. Launch subprocesses directly without a shell.
 
-**When debugging, use LSP to narrow evidence, not just for renames.** Establish a failing test or compiler error first. Then use `get_definition` for the resolved declaration, `find_references` or `get_incoming_calls` for impact and callers, and `find_implementations` for interface implementers including embedding. The LSP does not infer business expectations; tests remain the oracle. See `.agents/skills/diagnosing-bugs/SKILL.md` for the diagnosis workflow.
+Add regression tests in matching `*_test.go` files using Go's testing package and `TestXxx` names. Install gopls, TypeScript Language Server, and Pyright for real-server integration tests.
 
-Use `codeveloce` for semantic questions where text matching is insufficient: exact definitions, references, callers, implementations and rename. Use `rg` for literal strings. **Do not invoke an LSP tool merely to meet a usage quota.** When the user already named the file/function, start with that exact target rather than a repository-wide `rg`; a broad search is justified only when the location is unknown.
+```sh
+CODEVELOCE_REAL_LSP=1 go test ./internal/tools ./internal/mcpserver -run '^TestReal' -count=1 -v -timeout=6m
+```
 
-The MCP exposes thirteen tools: `search_symbols`, `get_definition`, `find_references`, `get_incoming_calls`, `find_implementations`, `rename_symbol`, `describe_symbol`, `file_outline`, `check_errors`, `refactor`, `follow_definition`, `resolve_imports`, `review_changes`.
+## Agent Workflow
 
-- Find the file declaring an exact identifier: `search_symbols(query=...)`. It searches every configured project language. `include_source=true` returns the body only when exactly one declaration matches.
-- Resolve what a call runs: `get_definition(path, name)`. `line` is optional; if it is missing or wrong, the declaration line of `name` in that file is used.
-- Every use, tests and aliased imports included: `find_references(path, symbol_path)`, one sorted `path:line: preview` list.
-- Callers before changing a declaration: `get_incoming_calls(path, symbol_path)` (Go methods as `Type.Method`). Each heading is the call site.
-- Interface implementers: `find_implementations(path, symbol_path)`.
-- Cross-file rename: `rename_symbol(symbol_path, new_name, path, apply=true)`, then verify the diff and run tests. `apply=false` only previews.
-- Signature, type, docs and members of a name (library types too): `describe_symbol(path, name)`.
-- Declarations of a file with line ranges, before reading it: `file_outline(path)`.
-- Before running tests, `review_changes()` compares the diff with HEAD (Go, TypeScript, Python) and reports new errors and the unchanged uses, implementations and tests of edited or removed declarations. For Go package functions declared together, `rename_symbol(..., uses_only=true, apply=true)` redirects uses and preserves both declarations.
-- After editing: `check_errors()` (git-changed files) or `check_errors(paths=[...])`. It is faster than a full build but does not replace tests.
-- Missing imports, implement interface, organize imports, extract: `refactor(path, line)` lists actions, `refactor(path, line, action=N)` applies one; omit `line` for file-level actions.
+Start at the named file or function. Use rg for literal searches and codeveloce for semantic questions:
 
-The relation tools always return the matching source line for each location; there are no source-body options. Pass a workspace-relative `path` (absolute paths inside the workspace are accepted) separately from `symbol_path` (a symbol name within that file, never a filename).
+- Declarations and types: `search_symbols`, `get_definition`, `describe_symbol`, `file_outline`, `follow_definition`.
+- Impact: `find_references` (including tests), `get_incoming_calls`, `find_implementations`.
+- Edits: `rename_symbol(apply=true)`, `resolve_imports(apply=true)`, `refactor`. Go migrations between existing functions use `rename_symbol(uses_only=true, apply=true)`.
+- Verify edits with `review_changes()`, `check_errors()`, and changed-package tests. Revisit changed answers reported by diagnostics.
 
-In readable mode an empty result says what to check, an `Incomplete: …` line marks a partial result, and errors are `Error (CODE): message` plus `Next: …`. Follow the `Next:` step instead of retrying the same call.
+Pass workspace-relative paths and separate symbol names. Reuse complete results until code changes; avoid duplicate reads and calls. Respect `Incomplete:` and follow `Next:` guidance. Establish a failing test or compiler error before debugging. Use semantic definitions and callers to narrow evidence. See `.agents/skills/diagnosing-bugs/SKILL.md`.
 
-**If a response already contains the needed lines, do not reread them with `sed` or rerun the same symbol discovery.** Run real tests after editing; LSP navigation is not a substitute for tests. If the database/test service is missing, report that check as blocked instead of repeatedly retrying it.
+Track issues and specs as GitHub issues (`gh`). See `docs/agents/` for issue-tracker conventions, canonical triage labels, and single-context domain documentation.
+
+## Commits & Pull Requests
+
+Use Japanese Conventional Commits, e.g. `fix: 参照検索の漏れを修正`. Keep PRs focused, describe the change and motivation, link related issues, and complete the PR template. Update tests, README and CHANGELOG for behavior changes. Commit or push only on explicit request. See `CONTRIBUTING.md` and `CLAUDE.md` for further guidance.

@@ -92,8 +92,8 @@ func renderAppliedRename(data map[string]any) (string, bool) {
 		if others := notRenamedCount(map[string]any{"count": left["other_declarations"]}); others > 0 {
 			fmt.Fprintf(&message, " %d more line(s) use other declarations of the same name in files the server loaded.", others)
 		}
-		if quotedLinesHave(left, "build_tag") {
-			message.WriteString(" A line marked build tag is in a file the server does not load and may be a real use to edit by hand.")
+		if quotedLinesHave(left, "build_tag") || quotedLinesHave(left, "other_module") {
+			message.WriteString(" A line marked build tag or other module is in a file the server does not load and may be a real use to edit by hand.")
 		}
 		message.WriteString("\n")
 		writeQuotedLines(&message, left)
@@ -167,6 +167,10 @@ func writeReferenceMentions(out *strings.Builder, mentions map[string]any) {
 	if n > 0 && n <= referenceMentionLines {
 		writeQuotedLines(out, mentions)
 	}
+	if unchecked, _ := mentions["unchecked"].(map[string]any); unchecked != nil {
+		fmt.Fprintf(out, "NOT CHECKED, may be uses: %v line(s) spell %s in files the language server does not load (behind build tags, or in another Go module that requires this one). Read them:\n", unchecked["count"], name)
+		writeQuotedLines(out, unchecked)
+	}
 	if docs, _ := mentions["docs"].(map[string]any); docs != nil {
 		fmt.Fprintf(out, "Docs naming it: %v line(s) in %v file(s).\n", docs["count"], docs["file_count"])
 		writeQuotedLines(out, docs)
@@ -186,6 +190,8 @@ func writeQuotedLines(out *strings.Builder, raw any) {
 		mark := ""
 		if line["build_tag"] == true {
 			mark = " [build tag]"
+		} else if line["other_module"] == true {
+			mark = " [other module]"
 		}
 		fmt.Fprintf(out, "  %v:%v:%s %v\n", line["path"], line["line"], mark, line["text"])
 	}

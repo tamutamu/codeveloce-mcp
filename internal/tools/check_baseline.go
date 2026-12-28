@@ -49,7 +49,7 @@ func (e *Engine) jobDiagnostics(ctx context.Context, j checkJob) ([]core.Diagnos
 	defer cancel()
 	encoding := j.s.Capabilities().PositionEncoding
 	if j.key == "typescript-javascript" {
-		items, err := tsserverDiagnostics(callCtx, j.s, j.full)
+		items, _, err := tsserverDiagnostics(callCtx, j.s, j.full)
 		if err != nil {
 			return nil, err
 		}

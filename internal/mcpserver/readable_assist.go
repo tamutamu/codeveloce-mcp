@@ -49,6 +49,9 @@ func num(v any) int {
 	return int(f)
 }
 
+// outsideProjectLines caps the messages quoted for files without settings.
+const outsideProjectLines = 20
+
 func renderCheckErrors(data map[string]any) string {
 	var b strings.Builder
 	files, _ := data["files"].([]any)
@@ -91,9 +94,23 @@ func renderCheckErrors(data map[string]any) string {
 	for _, f := range files {
 		names = append(names, fmt.Sprint(f))
 	}
+	outside, _ := data["outside_project"].([]any)
+	if len(outside) > 0 {
+		fmt.Fprintf(&b, "Not counted as errors: %d message(s) in files that no tsconfig.json or jsconfig.json includes. They were checked with default settings and may not occur in the project's own build:\n", len(outside))
+		for _, d := range outside[:min(len(outside), outsideProjectLines)] {
+			m, _ := d.(map[string]any)
+			r, _ := m["range"].(map[string]any)
+			start, _ := r["start"].(map[string]any)
+			fmt.Fprintf(&b, "  %v:%d:%d: %v (%v)\n", m["path"], num(start["line"]), num(start["column"]), m["message"], m["code"])
+		}
+		if more := len(outside) - outsideProjectLines; more > 0 {
+			fmt.Fprintf(&b, "  (%d more)\n", more)
+		}
+	}
 	switch {
 	case errors > 0:
 		b.WriteString("refactor(path, line) lists the language server's fixes for an error line.\n")
+	case len(outside) > 0:
 	case len(diags) == 0 && num(data["dependents"]) > 0:
 		fmt.Fprintf(&b, "No errors in the %d changed file(s) or the %d file(s) that import them.\n", num(data["changed"]), num(data["dependents"]))
 	case len(diags) == 0:
@@ -405,7 +422,7 @@ func renderReview(data map[string]any) string {
 		b.WriteString("No changed source files.\n")
 	}
 	rows, _ := data["findings"].([]any)
-	labels := map[string]string{"new_error": "New error", "current_error": "Error (baseline unknown)", "use": "Check use", "implementation": "Check implementation", "test": "Related test"}
+	labels := map[string]string{"new_error": "New error", "current_error": "Error (baseline unknown)", "use": "Check use", "implementation": "Check implementation", "test": "Related test", "unconfigured_error": "Possible error (no tsconfig includes the file)"}
 	// One line per kind, file and reason: 19 test lines of one file for one
 	// declaration cost 1,700 characters listed one by one.
 	for i := 0; i < len(rows); {

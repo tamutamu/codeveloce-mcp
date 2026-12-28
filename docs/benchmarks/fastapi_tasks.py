@@ -167,7 +167,9 @@ TASKS = {
 }
 GROUPS = {task_id: [task_id] for task_id in TASKS}
 mutations = mcp.mutations
-TASK_FILES: dict[str, list[str]] = {}
+CODEX, EFFORT, MCP, MODEL = mcp.CODEX, mcp.EFFORT, mcp.MCP, mcp.MODEL
+# Restrict sessions to one task until their read sets have been audited.
+TASK_FILES = {task: ["fastapi/"] for task in TASKS}
 WARMUP_FILES = ["fastapi/background.py"]
 WARMUP_PROMPT = "Reply with the word ready. Do not modify any file."
 

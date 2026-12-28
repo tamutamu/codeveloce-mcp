@@ -32,6 +32,7 @@ type reviewReport struct {
 	head, cur           map[string][]string // path -> lines; nil when the file is absent
 	warnings            []string
 	errors, uses, tests []reviewFinding
+	unconfigured        []reviewFinding // errors of files no tsconfig includes
 	seen                map[reviewFinding]bool
 	checked             map[string]bool
 	existing            int
@@ -44,7 +45,10 @@ func (r *reviewReport) warn(message string) {
 }
 
 func (r *reviewReport) result(files reviewFiles, limit int) map[string]any {
-	findings := slices.Concat(r.errors, r.uses, r.tests)
+	findings := slices.Concat(r.errors, r.uses, r.tests, r.unconfigured)
+	if findings == nil {
+		findings = []reviewFinding{}
+	}
 	truncated := len(findings) > limit
 	if truncated {
 		r.warn(fmt.Sprintf("%d more findings; increase limit", len(findings)-limit))
@@ -165,6 +169,16 @@ func (e *Engine) ReviewChanges(ctx context.Context, in map[string]any) (map[stri
 
 	e.OverlayMu.RLock()
 	defer e.OverlayMu.RUnlock()
+	for _, d := range slices.Concat(removed, current[:min(len(current), max(0, reviewMaxDeclarations-len(removed)))]) {
+		p, _ := language.FromPath(d.path)
+		if s, err := e.Sessions.ForPath(p.SessionKey, d.path); p.SessionKey == "go" && err == nil {
+			name := identifierOfSegment(d.name)
+			target := e.goTargetAt(filepath.Join(e.WS.Root(), filepath.FromSlash(d.path)), d.sel.Line, name)
+			if warning := e.uncheckedGoUses(ctx, p, s.Root(), name, target); warning != "" {
+				r.warn(warning)
+			}
+		}
+	}
 	for i, d := range current {
 		if i+len(removed) >= reviewMaxDeclarations {
 			r.warn(fmt.Sprintf("only the first %d changed declarations were inspected", reviewMaxDeclarations))
@@ -229,6 +243,12 @@ func (r *reviewReport) diagnostics(ctx context.Context, e *Engine, changed map[s
 			kind = "current_error"
 		}
 		r.errors = append(r.errors, reviewFinding{kind, d.Path, d.Range.Start.Line, d.Range.Start.Column, d.Message})
+	}
+	outside, _ := out["outside_project"].([]core.Diagnostic)
+	for _, d := range outside {
+		if d.Severity == "error" {
+			r.unconfigured = append(r.unconfigured, reviewFinding{"unconfigured_error", d.Path, d.Range.Start.Line, d.Range.Start.Column, d.Message})
+		}
 	}
 }
 
@@ -429,7 +449,9 @@ func (r *reviewReport) relatedNow(ctx context.Context, e *Engine, d reviewSymbol
 		if name == "find_implementations" {
 			capability, kind = "implementation", "implementation"
 		}
-		args := map[string]any{"path": d.path, "line": pos.Line, "column": pos.Column, "relation_view": "lines"}
+		// Only the positions are read: no quoted lines, no project-wide text
+		// search per declaration.
+		args := map[string]any{"path": d.path, "line": pos.Line, "column": pos.Column, AnswerOnly: true}
 		out, err := e.Relationship(ctx, name, "textDocument/"+capability, capability, args)
 		if err != nil {
 			r.warn(d.name + " " + name + ": " + err.Error())

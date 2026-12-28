@@ -45,8 +45,9 @@ func TestGuidanceNamesEveryPublicTool(t *testing.T) {
 }
 
 func TestGuidanceFileFollowsCodexHome(t *testing.T) {
-	t.Setenv("CODEX_HOME", "/tmp/ch")
-	if got, _ := guidanceFile("codex"); got != "/tmp/ch/AGENTS.md" {
+	home := t.TempDir()
+	t.Setenv("CODEX_HOME", home)
+	if got, _ := guidanceFile("codex"); got != filepath.Join(home, "AGENTS.md") {
 		t.Fatal(got)
 	}
 }

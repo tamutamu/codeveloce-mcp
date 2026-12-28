@@ -236,11 +236,29 @@ func (e *Engine) referenceTextMentions(ctx context.Context, p language.Profile, 
 	if rel, err := filepath.Rel(e.WS.Root(), d.Path); err == nil {
 		known[renameLineKey(filepath.ToSlash(rel), pos.Line+1)]++
 	}
-	out, ok := e.renameLeftovers(ctx, p, s.Root(), name, nil, known)
+	var target *goTarget
+	if p.SessionKey == "go" {
+		target = e.goTargetAt(d.Path, pos.Line, name)
+	}
+	out, ok := e.renameLeftovers(ctx, p, s.Root(), name, nil, known, target)
 	if !ok {
 		return nil
 	}
 	out["name"] = name
+	// What the server did not load is not known to be something else.
+	if n, _ := out["unchecked_count"].(int); n > 0 {
+		var checked, unchecked []map[string]any
+		for _, line := range out["lines"].([]map[string]any) {
+			if line["build_tag"] == true || line["other_module"] == true {
+				unchecked = append(unchecked, line)
+			} else {
+				checked = append(checked, line)
+			}
+		}
+		out["unchecked"] = map[string]any{"count": n, "lines": unchecked}
+		out["count"], out["lines"] = out["count"].(int)-n, checked
+		delete(out, "unchecked_count")
+	}
 	return out
 }
 

@@ -54,12 +54,12 @@ func TestOnboardScansMonorepoStructure(t *testing.T) {
 	}
 
 	pyServer := config.SelectServer(runtime.Servers["python"], "apps/backend/main.py")
-	if pyServer.Directory != "apps/backend" {
+	if pyServer.Directory != filepath.FromSlash("apps/backend") {
 		t.Errorf("expected python Directory = apps/backend, got %s", pyServer.Directory)
 	}
 
 	tsServer := config.SelectServer(runtime.Servers["typescript-javascript"], "apps/frontend/src/index.ts")
-	if tsServer.Directory != "apps/frontend" {
+	if tsServer.Directory != filepath.FromSlash("apps/frontend") {
 		t.Errorf("expected typescript Directory = apps/frontend, got %s", tsServer.Directory)
 	}
 }

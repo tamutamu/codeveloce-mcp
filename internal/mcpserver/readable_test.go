@@ -596,3 +596,18 @@ func TestRenameNeedsNoCheckOnlyWithoutCollision(t *testing.T) {
 		t.Fatalf("text rewrites were not checked: %q", note)
 	}
 }
+
+// Errors of a file no tsconfig includes are shown, but not as errors.
+func TestRenderCheckErrorsSetsApartFilesOutsideTheProject(t *testing.T) {
+	out := map[string]any{
+		"files": []string{"scripts/run.ts"}, "meta": core.Meta{Complete: true},
+		"outside_project": []core.Diagnostic{{Path: "scripts/run.ts", Severity: "error", Code: 2307, Message: "Cannot find module '@/lib'.", Range: core.Range{Start: core.Position{Line: 1, Column: 22}}}},
+	}
+	text, _ := renderAssist("check_errors", out)
+	if !strings.Contains(text, "0 error(s)") || !strings.Contains(text, "no tsconfig.json or jsconfig.json includes") || !strings.Contains(text, "scripts/run.ts:1:22: Cannot find module '@/lib'. (2307)") {
+		t.Errorf("text:\n%s", text)
+	}
+	if strings.Contains(text, "No errors in") {
+		t.Errorf("a set-apart error is followed by an all-clear:\n%s", text)
+	}
+}

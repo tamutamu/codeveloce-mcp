@@ -298,7 +298,7 @@ codeveloce-mcp setup codex --apply --auto-install-lsp
 
 ### Codex plugin package
 
-The repository is directly installable as a Codex local plugin marketplace. Install the `codeveloce-mcp` binary on `PATH`, then:
+The repository is directly installable as a Codex local plugin marketplace. The plugin starts an exact version of the npm package through `npx`, so it needs Node.js but no separate binary:
 
 ```sh
 codex plugin marketplace add tamutamu/codeveloce-mcp
@@ -347,7 +347,7 @@ claude plugin marketplace add tamutamu/codeveloce-mcp
 claude plugin install codeveloce-mcp@codeveloce-mcp
 ```
 
-The plugin includes the `/codeveloce-mcp-setup` skill. Run it from Claude Code to install the binary and verify LSPs from inside the agent. Codex includes the same skill as `$codeveloce-mcp-setup`. If you install the binary separately, it still needs to be resolvable by the MCP client or registered by absolute path; a session restart may be necessary.
+The plugin starts an exact version of the npm package through `npx`, so it needs Node.js but no separate binary. The first start downloads the package. It also includes the `/codeveloce-mcp-setup` skill, which verifies the language servers from inside the agent (`$codeveloce-mcp-setup` in Codex). A server registered with `setup --apply` starts faster, because it runs a local copy instead of `npx`; use one or the other, not both.
 
 
 ## LSP-backed editing

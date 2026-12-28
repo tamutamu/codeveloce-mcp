@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/tamutamu/codeveloce-mcp/internal/config"
@@ -160,6 +161,48 @@ func TestChangeRanges(t *testing.T) {
 		edits, err := changeRanges(context.Background(), t.TempDir(), tc.before, tc.after)
 		if err != nil || len(edits) != 1 || edits[0] != tc.want {
 			t.Fatalf("%q -> %q: %v, %v", tc.before, tc.after, edits, err)
+		}
+	}
+}
+
+// The report is read by people who may not know Japanese; only the text the
+// caller supplies may be in another language.
+func TestChangeReportInterfaceIsEnglish(t *testing.T) {
+	root := t.TempDir()
+	ws, err := workspace.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := tools.New(ws, config.Runtime{})
+	var store changeStore
+	ctx := context.WithValue(context.Background(), changeSessionKey{}, new(mcp.ServerSession))
+	file := filepath.Join(root, "work.go")
+	if err := os.WriteFile(file, []byte("old\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := store.run(ctx, engine, map[string]any{"paths": []string{"work.go"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte("new\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	args := map[string]any{"base": snap["snapshot"], "output": "out.html", "notes": []map[string]any{{"path": "work.go", "line": 1, "text": "why"}}}
+	if _, err := store.run(ctx, engine, args); err != nil {
+		t.Fatal(err)
+	}
+	html, err := os.ReadFile(filepath.Join(root, "out.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(html), `<html lang="en">`) {
+		t.Error("report does not declare English")
+	}
+	for i, line := range strings.Split(string(html), "\n") {
+		if strings.ContainsFunc(line, func(r rune) bool {
+			return unicode.In(r, unicode.Hiragana, unicode.Katakana, unicode.Han) || r == '\u3000' || r >= '\uff01' && r <= '\uff5e'
+		}) {
+			t.Errorf("line %d is not English: %s", i+1, line)
 		}
 	}
 }

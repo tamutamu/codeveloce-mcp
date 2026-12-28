@@ -79,7 +79,7 @@ func TestRenameLeftoversListsOnlyFilesTheServerSkipped(t *testing.T) {
 		{Path: "loggers/logger.go", Edits: []editPreview{{Range: core.Range{Start: core.Position{Line: 3, Column: 6}}}}},
 		{Path: "app/app.go", Edits: []editPreview{{Range: core.Range{Start: core.Position{Line: 5, Column: 17}}}}},
 	}
-	out, ok := engine.renameLeftovers(context.Background(), profile, ws.Root(), "NewDefault", edits, nil)
+	out, ok := engine.renameLeftovers(context.Background(), profile, ws.Root(), "NewDefault", edits, nil, nil)
 	if !ok {
 		t.Fatal("no leftover report")
 	}

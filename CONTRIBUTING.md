@@ -49,17 +49,18 @@ the [client setup instructions](docs/usage.md#one-command-setup-and-diagnostics)
 
 ## Adding a language
 
-Two places need to know about a new language:
+Four places need to know about a new language:
 
 1. `internal/language/profile.go` — map the MCP `language` argument and the file
    extensions to an LSP configuration profile.
-2. `internal/onboard/onboard.go` — teach the `onboard` tool how to detect the
-   project (marker files such as `go.mod`, `pyproject.toml`, `package.json`) and
-   what default `command` and `args` to emit.
+2. `internal/config/detect.go` — detect the project from marker files (such as
+   `go.mod`, `pyproject.toml`, `package.json`) or source file extensions.
+3. `internal/config/automatic.go` — the default server executable and arguments.
+4. `internal/managedlsp/managed.go` — the pinned server version that
+   `--auto-install-lsp` installs.
 
-Add a table-driven test in the matching `_test.go`, add a fixture under
-`testdata/` if the detection logic is non-trivial, and update the supported
-languages table in `README.md`.
+Add a test in the matching `_test.go` and update the language server table in
+`docs/usage.md`.
 
 ## Three checks before adding a tool
 
@@ -78,7 +79,7 @@ regression fix to expanding the public API on speculation.
 These are deliberate. A pull request that breaks one of them will be asked to
 change, so it is worth knowing them up front:
 
-- **Read-only source navigation.** Navigation never edits source or executes shell commands on a tool's behalf. The explicit `onboard` tool is allowed to write `.codeveloce.yaml`. `command` and `args` are passed directly to the process
+- **Read-only source navigation.** Navigation never edits source or executes shell commands on a tool's behalf. `command` and `args` are passed directly to the process
   launcher, never through a shell.
 - **Symbol-first.** No text search, no grep fallback, no persistent source
   index. If the LSP server cannot answer it, the tool returns an error rather
@@ -98,9 +99,13 @@ will read.
 
 1. Move `## [Unreleased]` in `CHANGELOG.md` to a new `## [x.y.z] - YYYY-MM-DD`
    heading and add the compare link at the bottom.
-2. Bump the `version` field in `server.json`, `.claude-plugin/plugin.json`, and
-   `.claude-plugin/marketplace.json` to match.
-3. Commit, then `git tag vx.y.z && git push origin vx.y.z`.
+2. Bump the version in `server.json` (two fields), `.codex-plugin/plugin.json`,
+   `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, and the
+   `npx` argument in `.mcp.json`. `python3 .github/scripts/validate_packaging.py`
+   (run by CI) fails when they differ.
+3. Commit, then `git tag vx.y.z && git push origin vx.y.z`. Tag as soon as the
+   commit is on `main`: the plugin starts the pinned npm version, which does not
+   exist until the release workflow has published it.
 4. The [release workflow](.github/workflows/release.yml) builds and publishes
    binaries via GoReleaser once the tag is pushed.
 

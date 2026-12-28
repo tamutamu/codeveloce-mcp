@@ -23,7 +23,7 @@ body:
     id: markers
     attributes:
       label: Project marker files
-      description: What files should `onboard` look for to detect this project?
+      description: What files should codeveloce-mcp look for to detect this project?
       placeholder: "Cargo.toml"
     validations:
       required: true

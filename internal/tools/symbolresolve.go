@@ -138,7 +138,7 @@ func (e *Engine) sessionCandidateFiles(ctx context.Context, p language.Profile, 
 			return err
 		}
 		if entry.IsDir() {
-			if path != root && workspaceListExcludedDirs[entry.Name()] {
+			if path != root && e.skipSourceDir(path) {
 				return filepath.SkipDir
 			}
 			return nil
