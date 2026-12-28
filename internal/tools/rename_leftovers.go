@@ -126,7 +126,7 @@ func (e *Engine) renameLeftovers(ctx context.Context, p language.Profile, root, 
 		if err != nil || !bytes.Contains(content, needle) {
 			return nil
 		}
-		buildTag := p.SessionKey == "go" && goBuildConstrained(content)
+		buildTag := p.SessionKey == "go" && goExcluded(path, content)
 		otherModule := within(path, dependents)
 		loaded := p.SessionKey == "go" && !buildTag && !otherModule
 		var refers func([]byte) bool

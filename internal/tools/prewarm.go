@@ -90,6 +90,12 @@ func (e *Engine) prewarmServer(ctx context.Context, p language.Profile, s *sessi
 	}
 	if err := e.primeProjectOnce(ctx, p, s, d, pos); err != nil {
 		slog.Debug("prewarm: project load failed", "root", s.Root(), "error", err)
+		return
+	}
+	// The call hierarchy loads the file's own project. The first reference
+	// search also loads the other projects of the solution; do that now.
+	if _, err := e.locationsAt(ctx, nil, s, d.URI, pos, "textDocument/references", map[string]any{"context": map[string]bool{"includeDeclaration": false}}); err != nil {
+		slog.Debug("prewarm: reference search failed", "root", s.Root(), "error", err)
 	}
 }
 
@@ -99,6 +105,15 @@ var exportedDeclaration = regexp.MustCompile(`^export\s+(?:default\s+)?(?:async\
 // TypeScript/JavaScript file under root: a position the call-hierarchy prime
 // can load the project from. Tests are excluded by tsconfig.build in Hono.
 func primeTarget(root string) (string, int, int, bool) {
+	// The sources proper first: tooling folders that sort before src/ are
+	// often outside the project the first question needs.
+	if found, line, column, ok := firstExport(filepath.Join(root, "src")); ok {
+		return found, line, column, true
+	}
+	return firstExport(root)
+}
+
+func firstExport(root string) (string, int, int, bool) {
 	var found string
 	var line, column int
 	_ = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {

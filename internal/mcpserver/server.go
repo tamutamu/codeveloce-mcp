@@ -529,8 +529,9 @@ func definitions() []definition {
 			"names": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Names to import."},
 			"apply": leanBool("Write the lines into the file. False only lists them."),
 		}, "path", "names"),
-		wrap("review_changes", "Review your diff vs HEAD (Go, TypeScript, Python): new errors, unchanged uses, implementations and tests of edited or removed declarations.", engineMethod((*tools.Engine).ReviewChanges), map[string]any{
-			"limit": leanInt("Findings (default 50, max 200)."),
+		wrap("review_changes", "Review your diff vs HEAD (Go, TypeScript, Python): new errors, unchanged uses, implementations and tests of changed declarations.", engineMethod((*tools.Engine).ReviewChanges), map[string]any{
+			"limit":  leanInt("Default 50, max 200."),
+			"offset": map[string]any{"type": "integer"},
 		}),
 	}
 	store := new(changeStore)

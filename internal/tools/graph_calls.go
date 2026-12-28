@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/tamutamu/codeveloce-mcp/internal/core"
+	"github.com/tamutamu/codeveloce-mcp/internal/language"
 	"github.com/tamutamu/codeveloce-mcp/internal/lsp/protocol"
 	"github.com/tamutamu/codeveloce-mcp/internal/lsp/session"
 	"github.com/tamutamu/codeveloce-mcp/internal/normalize"
@@ -145,6 +146,13 @@ func (e *Engine) CallGraph(ctx context.Context, in map[string]any, depth int) (c
 					b.warn(err.Error())
 					continue
 				}
+				if p.SessionKey == "typescript-javascript" {
+					more, missed := e.graphOtherCallers(ctx, p, s, cur.item)
+					if missed != "" {
+						b.warn(fmt.Sprintf("%s: %s", parent.Label, missed))
+					}
+					calls = mergeIncomingCalls(append(calls, more...))
+				}
 				for _, call := range calls {
 					add(call.From, call.FromRanges)
 				}
@@ -174,4 +182,29 @@ func (e *Engine) callGraphNode(s *session.Session, item protocol.CallHierarchyIt
 		}
 	}
 	return node
+}
+
+// graphOtherCallers is otherCallers for one item of the graph.
+func (e *Engine) graphOtherCallers(ctx context.Context, p language.Profile, s *session.Session, item protocol.CallHierarchyItem) ([]protocol.CallHierarchyIncomingCall, string) {
+	path, err := normalize.URIPath(e.WS, item.URI)
+	if err != nil {
+		return nil, "" // a declaration outside the workspace has no callers to search for
+	}
+	full, err := e.WS.Resolve(path)
+	if err != nil {
+		return nil, ""
+	}
+	fileProfile, err := language.FromPath(path)
+	if err != nil {
+		return nil, ""
+	}
+	d, err := e.Docs.Sync(ctx, s, full, fileProfile.LanguageID)
+	if err != nil {
+		return nil, err.Error()
+	}
+	outside, err := e.warmOutsideProject(ctx, p, s, d, identifierOfSegment(item.Name))
+	if err != nil {
+		return nil, fmt.Sprintf("caller discovery warm-up: %v", err)
+	}
+	return e.otherCallers(ctx, s, d, item.SelectionRange.Start, outside)
 }

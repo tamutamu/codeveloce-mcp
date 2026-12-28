@@ -70,6 +70,16 @@ func renderCheckErrors(data map[string]any) string {
 	for _, note := range updates {
 		fmt.Fprintln(&b, note)
 	}
+	if changes := dependencyChanges(data); changes != "" {
+		if checked, _ := data["dependency_files"].([]any); len(checked) > 0 {
+			fmt.Fprintf(&b, "Dependencies changed (%s): %d file(s) importing them were checked.\n", changes, len(checked))
+		} else {
+			fmt.Fprintf(&b, "Dependencies changed (%s): no source file imports them.\n", changes)
+		}
+		if len(files) == 0 {
+			return b.String()
+		}
+	}
 	if len(files) == 0 {
 		if skipped, _ := data["skipped"].([]any); len(skipped) > 0 {
 			fmt.Fprintf(&b, "Nothing checked: %d file(s) are not source files of a configured language.\n", len(skipped))
@@ -418,11 +428,13 @@ func renderReview(data map[string]any) string {
 		}
 		b.WriteByte('\n')
 	}
-	if count == 0 {
+	if changes := dependencyChanges(data); changes != "" {
+		fmt.Fprintf(&b, "Dependencies changed (%s): the files importing them were checked.\n", changes)
+	} else if count == 0 {
 		b.WriteString("No changed source files.\n")
 	}
 	rows, _ := data["findings"].([]any)
-	labels := map[string]string{"new_error": "New error", "current_error": "Error (baseline unknown)", "use": "Check use", "implementation": "Check implementation", "test": "Related test", "unconfigured_error": "Possible error (no tsconfig includes the file)"}
+	labels := map[string]string{"new_error": "New error", "current_error": "Error (baseline unknown)", "use": "Check use", "implementation": "Check implementation", "test": "Related test", "unconfigured_error": "Possible error (no tsconfig includes the file)", "dependency_error": "Error in a file importing a changed dependency"}
 	// One line per kind, file and reason: 19 test lines of one file for one
 	// declaration cost 1,700 characters listed one by one.
 	for i := 0; i < len(rows); {
@@ -451,4 +463,17 @@ func renderReview(data map[string]any) string {
 		b.WriteString("Uses and tests are candidates for review. Tests were not run.\n")
 	}
 	return b.String()
+}
+
+// dependencyChanges lists the dependencies a change adds, moves or removes.
+func dependencyChanges(data map[string]any) string {
+	changes, _ := data["dependency_changes"].([]any)
+	var list []string
+	for _, c := range changes[:min(len(changes), 8)] {
+		list = append(list, fmt.Sprint(c))
+	}
+	if len(changes) > len(list) {
+		list = append(list, fmt.Sprintf("%d more", len(changes)-len(list)))
+	}
+	return strings.Join(list, ", ")
 }

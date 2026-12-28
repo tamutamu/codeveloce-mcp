@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -204,8 +205,8 @@ func (e *Engine) warmNameForPosition(ctx context.Context, p language.Profile, s 
 	return e.renameWarmName(in, d.Text, preparation)
 }
 
-// warmProjectSymbolCandidates opens only same-profile source files containing
-// the target spelling. Project-based servers such as tsserver and Pyright can
+// warmProjectSymbolCandidates shows the server the same-profile source files
+// containing the target spelling. Project-based servers such as tsserver and Pyright can
 // otherwise omit unopened files from references, incoming calls, subtypes, or
 // rename immediately after the first didOpen. The scan is bounded and fails
 // closed; semantic results still come exclusively from the language server.
@@ -237,7 +238,77 @@ func (e *Engine) warmProjectCandidates(ctx context.Context, p language.Profile, 
 	if err != nil {
 		return err
 	}
+	switch p.SessionKey {
+	case "go":
+		return e.announceGoFiles(ctx, s, name, candidates)
+	case "python":
+		if inScope := pyrightInclude(s.Root()); inScope != nil {
+			candidates = slices.DeleteFunc(slices.Clone(candidates), func(c projectCandidate) bool { return inScope(c.path) })
+		}
+	}
+	return e.openLimited(ctx, s, name, candidates)
+}
+
+// openLimited opens at most projectWarmMaxMatches of the candidates. Callers
+// pass only the files the server would not look at by itself, so a name that
+// the project spells often is not by itself a reason to stop.
+func (e *Engine) openLimited(ctx context.Context, s *session.Session, name string, candidates []projectCandidate) error {
+	if len(candidates) > projectWarmMaxMatches {
+		limit := core.NewError(core.IncompleteSearch, fmt.Sprintf("project warm-up found more than %d files outside the project mentioning %q", projectWarmMaxMatches, name))
+		if err := warmLimit(ctx, limit); !isWarmStop(err) {
+			return err
+		}
+		candidates = candidates[:projectWarmMaxMatches]
+	}
 	return e.openCandidates(ctx, s, candidates)
+}
+
+// announceGoFiles tells gopls to read the files that mention the target from
+// disk again. gopls loads the whole module by itself; what it can miss is a
+// change made since, which no file watcher reports. That notice does not make
+// it load a new package, so one file of every directory that changed is opened
+// too. Files behind a build constraint are always opened: that is what makes
+// gopls build a view for them. Opening every candidate instead was slow and
+// stopped at 512.
+func (e *Engine) announceGoFiles(ctx context.Context, s *session.Session, name string, candidates []projectCandidate) error {
+	var open []projectCandidate
+	var changes []map[string]any
+	started := s.StartedAt()
+	loaded := map[string]bool{}
+	for _, c := range candidates {
+		dir := filepath.Dir(c.path)
+		if e.Docs.IsOpen(c.path) || goFileConstrained(c.path) {
+			open = append(open, c)
+			continue
+		}
+		changes = append(changes, map[string]any{"uri": document.FileURI(c.path), "type": 2})
+		if !loaded[dir] && changedSince(c.path, s.Root(), started) {
+			loaded[dir] = true
+			open = append(open, c)
+		}
+	}
+	if len(changes) > 0 {
+		if err := s.Notify("workspace/didChangeWatchedFiles", map[string]any{"changes": changes}); err != nil {
+			return core.WithCause(core.IncompleteSearch, "project warm-up could not report changed files to gopls", err)
+		}
+		// gopls queues watched-file events until a document notification.
+		if len(open) == 0 {
+			open = candidates[:1]
+		}
+	}
+	return e.openLimited(ctx, s, name, open)
+}
+
+// changedSince reports whether path is newer than t, or was added to or moved
+// with its directory since: a directory's time changes with its entries. The
+// root changes too often to say anything.
+func changedSince(path, root string, t time.Time) bool {
+	for i, p := 0, path; i < 3 && p != root && p != filepath.Dir(p); i, p = i+1, filepath.Dir(p) {
+		if info, err := os.Stat(p); err == nil && info.ModTime().After(t) {
+			return true
+		}
+	}
+	return false
 }
 
 // projectCandidate is a same-profile source file that mentions the target.
@@ -331,9 +402,6 @@ func (e *Engine) projectCandidates(ctx context.Context, p language.Profile, serv
 		}
 		if !bytes.Contains(content, needle) {
 			return nil
-		}
-		if len(candidates) >= projectWarmMaxMatches {
-			return warmLimit(ctx, core.NewError(core.IncompleteSearch, fmt.Sprintf("project warm-up found more than %d files mentioning %q", projectWarmMaxMatches, name)))
 		}
 		candidates = append(candidates, projectCandidate{path: path, rel: rel, languageID: candidateProfile.LanguageID})
 		return nil

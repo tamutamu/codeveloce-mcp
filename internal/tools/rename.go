@@ -115,7 +115,12 @@ func (e *Engine) RenameSymbol(ctx context.Context, in map[string]any) (map[strin
 	if p.SessionKey == "go" || p.SessionKey == "typescript-javascript" || p.SessionKey == "python" {
 		name := oldName
 		if name != "" {
-			if err := e.warmProjectSymbolCandidates(ctx, p, s, name); err != nil {
+			if p.SessionKey == "typescript-javascript" {
+				_, err = e.warmOutsideProject(ctx, p, s, d, name)
+			} else {
+				err = e.warmProjectSymbolCandidates(ctx, p, s, name)
+			}
+			if err != nil {
 				return nil, err
 			}
 			if err := e.primeProjectOnce(ctx, p, s, d, pos); err != nil {

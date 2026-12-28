@@ -42,7 +42,9 @@ type Engine struct {
 	DiagnosticsWait time.Duration
 	MaxResults      int
 
-	primed         sync.Map // primeKey -> struct{}: document primed once
+	primed sync.Map // primeKey -> struct{}: document primed once
+	// npmReloaded is what each tsserver last reloaded its projects for.
+	npmReloaded    sync.Map
 	candidateCache sync.Map // warm-up key -> candidateEntry
 	trackedDirs    sync.Map // directory path -> trackedDir
 }
@@ -465,7 +467,7 @@ func (e *Engine) Relationship(ctx context.Context, name, method, cap string, in 
 		// the test files a build project excludes. The project already sees
 		// the others.
 		if p.SessionKey == "typescript-javascript" {
-			if outside, err = e.warmOutsideProject(ctx, p, s, d, symbolName, name == "find_references"); err != nil {
+			if outside, err = e.warmOutsideProject(ctx, p, s, d, symbolName); err != nil {
 				return nil, err
 			}
 			// The call-hierarchy load is several seconds and only the first
@@ -498,7 +500,11 @@ func (e *Engine) Relationship(ctx context.Context, name, method, cap string, in 
 	if err != nil {
 		return nil, err
 	}
+	var missed string
 	if name == "find_implementations" && p.SessionKey == "typescript-javascript" {
+		var more []core.Location
+		more, missed = e.otherImplementations(ctx, s, d, pos, outside)
+		locs = appendNewLocations(locs, more)
 		// Drop type-position hits before the result limit, or a noisy file
 		// can push a real implementer off the end of the list.
 		locs = e.keepTypeScriptClassImplementations(locs)
@@ -543,8 +549,8 @@ func (e *Engine) Relationship(ctx context.Context, name, method, cap string, in 
 			}
 		}
 	}
-	if name == "find_implementations" && !answerOnly {
-		e.noteUnchecked(ctx, p, s, d, pos, symbolName, outside, out)
+	if name == "find_implementations" && (!answerOnly || missed != "") {
+		e.noteUnchecked(ctx, p, s, d, pos, symbolName, missed, out)
 	}
 	return out, nil
 }
@@ -590,7 +596,7 @@ func (e *Engine) Hierarchy(ctx context.Context, name string, in map[string]any) 
 	name = e.warmNameForPosition(ctx, p, s, d, pos, in)
 	var outside map[string]bool
 	if p.SessionKey == "typescript-javascript" {
-		outside, err = e.warmOutsideProject(ctx, p, s, d, name, false)
+		outside, err = e.warmOutsideProject(ctx, p, s, d, name)
 	} else {
 		err = e.warmProjectSymbolCandidates(ctx, p, s, name)
 	}
@@ -607,9 +613,14 @@ func (e *Engine) Hierarchy(ctx context.Context, name string, in map[string]any) 
 	if err != nil {
 		return nil, err
 	}
-	out, err := e.callHierarchy(ctx, "get_incoming_calls", p, s, raw, in)
-	if err == nil && in[AnswerOnly] != true {
-		e.noteUnchecked(ctx, p, s, d, pos, name, outside, out)
+	var more []protocol.CallHierarchyIncomingCall
+	var missed string
+	if p.SessionKey == "typescript-javascript" {
+		more, missed = e.otherCallers(ctx, s, d, pos, outside)
+	}
+	out, err := e.callHierarchy(ctx, "get_incoming_calls", p, s, raw, more, in)
+	if err == nil && (in[AnswerOnly] != true || missed != "") {
+		e.noteUnchecked(ctx, p, s, d, pos, name, missed, out)
 	}
 	return out, err
 }

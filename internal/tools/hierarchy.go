@@ -17,7 +17,7 @@ import (
 	"github.com/tamutamu/codeveloce-mcp/internal/symbol"
 )
 
-func (e *Engine) callHierarchy(ctx context.Context, name string, p language.Profile, s *session.Session, raw json.RawMessage, in map[string]any) (map[string]any, error) {
+func (e *Engine) callHierarchy(ctx context.Context, name string, p language.Profile, s *session.Session, raw json.RawMessage, more []protocol.CallHierarchyIncomingCall, in map[string]any) (map[string]any, error) {
 	var items []protocol.CallHierarchyItem
 	if err := json.Unmarshal(raw, &items); err != nil {
 		return nil, err
@@ -42,7 +42,7 @@ func (e *Engine) callHierarchy(ctx context.Context, name string, p language.Prof
 		return nil, err
 	}
 	trees := map[string][]protocol.DocumentSymbol{}
-	for _, x := range xs {
+	for _, x := range mergeIncomingCalls(append(xs, more...)) {
 		item := e.callItem(p, s, x.From, x.FromRanges)
 		e.nameEnclosingCaller(ctx, p, s, x, item, trees)
 		out = append(out, item)

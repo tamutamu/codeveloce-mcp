@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/tamutamu/codeveloce-mcp/internal/core"
 	"github.com/tamutamu/codeveloce-mcp/internal/document"
@@ -16,8 +17,40 @@ import (
 	"github.com/tamutamu/codeveloce-mcp/internal/lsp/session"
 )
 
-// reviewMaxDeclarations bounds the reference queries one review makes.
-const reviewMaxDeclarations = 24
+// reviewRemovedBatch is how many removed declarations are asked about each
+// time the servers are shown the committed files.
+const reviewRemovedBatch = 10
+
+// reviewBudget is how long one call asks about changed declarations before it
+// hands the rest to a following call. Agents give a tool call about a minute.
+var reviewBudget = 40 * time.Second
+
+// reviewPage is which declarations this call inspects.
+type reviewPage struct {
+	offset, done int // skipped, and seen including the skipped ones
+	deadline     time.Time
+	inspected    int
+	rest         bool // some are left for the next call
+}
+
+// take reports whether to inspect the next declaration. The first one of a
+// call is always inspected, so that every call makes progress.
+func (p *reviewPage) take() bool {
+	if p.rest {
+		return false
+	}
+	if p.done < p.offset {
+		p.done++
+		return false
+	}
+	if p.inspected > 0 && time.Now().After(p.deadline) {
+		p.rest = true
+		return false
+	}
+	p.done++
+	p.inspected++
+	return true
+}
 
 type reviewFinding struct {
 	Kind   string `json:"kind"`
@@ -36,6 +69,7 @@ type reviewReport struct {
 	seen                map[reviewFinding]bool
 	checked             map[string]bool
 	existing            int
+	dependencies        []string // changed dependencies, as check_errors lists them
 }
 
 func (r *reviewReport) warn(message string) {
@@ -53,7 +87,7 @@ func (r *reviewReport) result(files reviewFiles, limit int) map[string]any {
 	if truncated {
 		r.warn(fmt.Sprintf("%d more findings; increase limit", len(findings)-limit))
 	}
-	return map[string]any{"changes": files, "findings": findings[:min(limit, len(findings))], "total": len(findings), "preexisting_errors": r.existing, "meta": core.Meta{Complete: len(r.warnings) == 0, Truncated: truncated, Warnings: r.warnings}}
+	return map[string]any{"changes": files, "findings": findings[:min(limit, len(findings))], "total": len(findings), "preexisting_errors": r.existing, "dependency_changes": r.dependencies, "meta": core.Meta{Complete: len(r.warnings) == 0, Truncated: truncated, Warnings: r.warnings}}
 }
 
 // reviewFile is a changed source file whose language server is configured.
@@ -76,17 +110,16 @@ func (e *Engine) ReviewChanges(ctx context.Context, in map[string]any) (map[stri
 	if err != nil {
 		return nil, err
 	}
-	files, paths, err := reviewStatus(ctx, e.WS.Root(), e.reviewable)
+	files, paths, err := reviewStatus(ctx, e.WS.Root(), func(rel string) bool { return e.reviewable(rel) || dependencyKind(rel) != "" })
 	if err != nil {
 		return nil, err
 	}
+	manifests := len(paths)
+	paths = slices.DeleteFunc(paths, func(rel string) bool { return !e.reviewable(rel) })
+	manifests -= len(paths)
 	r := &reviewReport{root: e.WS.Root(), head: map[string][]string{}, cur: map[string][]string{}, seen: map[reviewFinding]bool{}, checked: map[string]bool{}}
-	if len(paths) == 0 {
+	if len(paths)+manifests == 0 {
 		return r.result(files, limit), nil
-	}
-	if len(paths) > baselineMaxChanged {
-		paths = paths[:baselineMaxChanged]
-		r.warn(fmt.Sprintf("only the first %d changed files were inspected", baselineMaxChanged))
 	}
 	oldRanges, curRanges, headOK := r.diff(ctx)
 
@@ -139,7 +172,7 @@ func (e *Engine) ReviewChanges(ctx context.Context, in map[string]any) (map[stri
 			currentKeys[f.rel] = map[string]bool{}
 			continue
 		}
-		if err == nil && f.p.SessionKey == "go" && goBuildConstrained(src) {
+		if err == nil && f.p.SessionKey == "go" && goExcluded(f.full, src) {
 			r.warn(f.rel + ": build-constrained file skipped")
 			continue
 		}
@@ -162,34 +195,41 @@ func (e *Engine) ReviewChanges(ctx context.Context, in map[string]any) (map[stri
 	}
 
 	// Declarations the change removed or renamed.
-	removed := e.reviewRemoved(ctx, r, reviewFiles, currentKeys, oldRanges)
+	page := &reviewPage{offset: max(intVal(in, "offset"), 0)}
+	page.deadline = time.Now().Add(reviewBudget)
+	e.reviewRemoved(ctx, r, page, reviewFiles, currentKeys, oldRanges)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
 
 	e.OverlayMu.RLock()
 	defer e.OverlayMu.RUnlock()
-	for _, d := range slices.Concat(removed, current[:min(len(current), max(0, reviewMaxDeclarations-len(removed)))]) {
-		p, _ := language.FromPath(d.path)
-		if s, err := e.Sessions.ForPath(p.SessionKey, d.path); p.SessionKey == "go" && err == nil {
-			name := identifierOfSegment(d.name)
-			target := e.goTargetAt(filepath.Join(e.WS.Root(), filepath.FromSlash(d.path)), d.sel.Line, name)
-			if warning := e.uncheckedGoUses(ctx, p, s.Root(), name, target); warning != "" {
-				r.warn(warning)
-			}
-		}
-	}
-	for i, d := range current {
-		if i+len(removed) >= reviewMaxDeclarations {
-			r.warn(fmt.Sprintf("only the first %d changed declarations were inspected", reviewMaxDeclarations))
-			break
+	for _, d := range current {
+		if !page.take() {
+			continue
 		}
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+		e.reviewUnchecked(ctx, r, d)
 		r.relatedNow(ctx, e, d)
 	}
+	if page.rest {
+		r.warn(fmt.Sprintf("changed declarations are left to inspect: call review_changes with offset=%d", page.done))
+	}
 	return r.result(files, limit), nil
+}
+
+// reviewUnchecked warns about the lines gopls did not load that spell d.
+func (e *Engine) reviewUnchecked(ctx context.Context, r *reviewReport, d reviewSymbol) {
+	p, _ := language.FromPath(d.path)
+	if s, err := e.Sessions.ForPath(p.SessionKey, d.path); p.SessionKey == "go" && err == nil {
+		name := identifierOfSegment(d.name)
+		target := e.goTargetAt(filepath.Join(e.WS.Root(), filepath.FromSlash(d.path)), d.sel.Line, name)
+		if warning := e.uncheckedGoUses(ctx, p, s.Root(), name, target); warning != "" {
+			r.warn(warning)
+		}
+	}
 }
 
 // reviewable reports whether rel is a source file of a configured language.
@@ -234,6 +274,8 @@ func (r *reviewReport) diagnostics(ctx context.Context, e *Engine, changed map[s
 	}
 	before, _ := out["errors_before"].(map[string]int)
 	r.existing = out["preexisting_errors"].(int)
+	r.dependencies, _ = out["dependency_changes"].([]string)
+	byDependency := out["dependency_files"].([]string)
 	for _, d := range out["diagnostics"].([]core.Diagnostic) {
 		if d.Severity != "error" {
 			continue
@@ -241,6 +283,8 @@ func (r *reviewReport) diagnostics(ctx context.Context, e *Engine, changed map[s
 		kind := "new_error"
 		if changed[d.Path] && before[d.Path] > 0 {
 			kind = "current_error"
+		} else if !changed[d.Path] && slices.Contains(byDependency, d.Path) {
+			kind = "dependency_error"
 		}
 		r.errors = append(r.errors, reviewFinding{kind, d.Path, d.Range.Start.Line, d.Range.Start.Column, d.Message})
 	}
@@ -290,7 +334,7 @@ func (e *Engine) symbolsOf(ctx context.Context, f reviewFile, uri string) ([]rev
 // renamed, and their uses as HEAD resolved them. The servers see the
 // committed content of the changed files meanwhile; no other tool reads
 // through that, and they get the real content back before it returns.
-func (e *Engine) reviewRemoved(ctx context.Context, r *reviewReport, files []reviewFile, currentKeys map[string]map[string]bool, oldRanges map[string][]lineRange) []reviewSymbol {
+func (e *Engine) reviewRemoved(ctx context.Context, r *reviewReport, page *reviewPage, files []reviewFile, currentKeys map[string]map[string]bool, oldRanges map[string][]lineRange) {
 	var tracked []reviewFile
 	for _, f := range files {
 		if _, known := currentKeys[f.rel]; known && f.tracked && len(oldRanges[f.rel]) > 0 && !isProjectTestFile(f.rel) {
@@ -298,7 +342,7 @@ func (e *Engine) reviewRemoved(ctx context.Context, r *reviewReport, files []rev
 		}
 	}
 	if len(tracked) == 0 {
-		return nil
+		return
 	}
 	// The committed declarations are read from a copy outside the workspace:
 	// showing a server the committed content in place makes it analyse the
@@ -307,7 +351,7 @@ func (e *Engine) reviewRemoved(ctx context.Context, r *reviewReport, files []rev
 	aside, err := os.MkdirTemp("", "codeveloce-head-*")
 	if err != nil {
 		r.warn("HEAD declarations unavailable: " + err.Error())
-		return nil
+		return
 	}
 	defer os.RemoveAll(aside)
 	var removed []reviewSymbol
@@ -325,24 +369,6 @@ func (e *Engine) reviewRemoved(ctx context.Context, r *reviewReport, files []rev
 			}
 		}
 	}
-	if len(removed) > reviewMaxDeclarations {
-		removed = removed[:reviewMaxDeclarations]
-		r.warn(fmt.Sprintf("only the first %d removed declarations were inspected", reviewMaxDeclarations))
-	}
-	if len(removed) == 0 {
-		return nil
-	}
-	// A TypeScript server sees only the files it has open. Open the files
-	// that spell the removed names first: opening one while the committed
-	// content is shown would sync documents and could replace it.
-	e.OverlayMu.RLock()
-	for _, d := range removed {
-		f := owner[d.key+"\x00"+d.path]
-		if err := e.warmProjectSymbolCandidates(ctx, f.p, f.s, d.name); err != nil {
-			r.warn("HEAD " + d.name + ": " + err.Error())
-		}
-	}
-	e.OverlayMu.RUnlock()
 	// Every changed file is shown as committed, so all locations carry HEAD
 	// line numbers, which add maps to the current file.
 	var shown []reviewFile
@@ -351,8 +377,45 @@ func (e *Engine) reviewRemoved(ctx context.Context, r *reviewReport, files []rev
 			shown = append(shown, f)
 		}
 	}
-	e.withHead(ctx, r, shown, func() { e.removedUses(ctx, r, removed, owner) })
-	return removed
+	for len(removed) > 0 && !page.rest && ctx.Err() == nil {
+		var batch []reviewSymbol
+		for len(removed) > 0 && len(batch) < reviewRemovedBatch {
+			d := removed[0]
+			if page.take() {
+				e.reviewUnchecked(ctx, r, d)
+				batch = append(batch, d)
+			} else if page.rest {
+				break
+			}
+			removed = removed[1:]
+		}
+		if len(batch) == 0 {
+			continue
+		}
+		// A TypeScript server sees only the files it has open. Open the files
+		// that spell the removed names first: opening one while the committed
+		// content is shown would sync documents and could replace it.
+		e.OverlayMu.RLock()
+		for _, d := range batch {
+			if err := e.warmRemoved(ctx, owner[d.key+"\x00"+d.path], d); err != nil {
+				r.warn("HEAD " + d.name + ": " + err.Error())
+			}
+		}
+		e.OverlayMu.RUnlock()
+		e.withHead(ctx, r, shown, func() { e.removedUses(ctx, r, batch, owner) })
+	}
+}
+
+// warmRemoved opens the files that may use a removed declaration. TypeScript
+// needs only those its project does not already have.
+func (e *Engine) warmRemoved(ctx context.Context, f reviewFile, d reviewSymbol) error {
+	if f.p.SessionKey == "typescript-javascript" {
+		if doc, err := e.Docs.Sync(ctx, f.s, f.full, f.p.LanguageID); err == nil {
+			_, err = e.warmOutsideProject(ctx, f.p, f.s, doc, identifierOfSegment(d.name))
+			return err
+		}
+	}
+	return e.warmProjectSymbolCandidates(ctx, f.p, f.s, d.name)
 }
 
 // headSymbols lists the declarations of the committed content of f, opened
@@ -418,6 +481,18 @@ func (e *Engine) removedUses(ctx context.Context, r *reviewReport, removed []rev
 			if err != nil {
 				r.warn("HEAD " + d.name + ": " + err.Error())
 				continue
+			}
+			if method == "textDocument/implementation" && f.p.SessionKey == "typescript-javascript" {
+				doc := document.Document{URI: uri, Path: f.full}
+				outside, err := e.warmOutsideProject(ctx, f.p, f.s, doc, identifierOfSegment(d.name))
+				if err != nil {
+					r.warn("HEAD " + d.name + ": " + err.Error())
+				}
+				more, missed := e.otherImplementations(ctx, f.s, doc, d.sel, outside)
+				if missed != "" {
+					r.warn("HEAD " + d.name + ": " + missed)
+				}
+				locs = appendNewLocations(locs, more)
 			}
 			kind := "use"
 			if method == "textDocument/implementation" {
