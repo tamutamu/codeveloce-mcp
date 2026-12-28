@@ -5,59 +5,42 @@
 [![Latest release](https://img.shields.io/github/v/release/tamutamu/codeveloce-mcp)](https://github.com/tamutamu/codeveloce-mcp/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**Find the callers your change forgot.**
+**Give your coding agent the “Find All References” and “Rename” buttons in your IDE.**
 
-An AI agent, or a person, changes a function. The build passes and the tests pass, but a caller in another file relied on the old behavior. codeveloce asks your project's own language server which callers, implementations and tests a change left alone, and lists them. It works inside Claude Code and Codex, from the command line and on pull requests, for Go, TypeScript and Python.
+Ask Claude Code or Codex to migrate a function across a repository. codeveloce uses your local language server to follow aliases, leave unrelated names alone, and flag callers that appeared after the agent searched.
 
-### A real one
+**18 Go files. 48 tool calls down to 10.** In a [five-run comparison](docs/benchmarks/wide-migration.md), Claude Code finished the same migration in **24 seconds instead of 59**, at **$0.20 instead of $0.40**. Both setups passed every check. Those are medians for one task. Codex also finished faster, but used more tokens.
 
-In December 2025 a [Hugo commit](https://github.com/gohugoio/hugo/commit/96777d9b8939a2cc6a511cbdcf64d4f899e98f66) started to use a parameter that a method had ignored until then. One caller had always passed a value for it. Everything compiled, and the change was released in v0.153.4. The [fix](https://github.com/gohugoio/hugo/commit/edeebf0d), in v0.153.5, was to that caller.
+## Try it in your next session
 
-Run on the first commit, `codeveloce-mcp review` names the line in its first entry:
+Choose your client and run one command.
 
-```text
-### codeveloce review: 0 new errors, 2 unchanged places to check
-
-**`(*PageMatcherParamsConfigs).InitConfig`** changed (resources/page/page_matcher.go:365). Not changed with it:
-- config/allconfig/allconfig.go:921
-- hugolib/page__meta.go:129
-- tests: resources/page/page_matcher_test.go:133, 159, 194
-```
-
-We replayed merged commits of Hugo and Hono to see [how often this helps and how much it says for nothing](docs/benchmarks/review-prs.md).
-
-## Try it
-
-**In Claude Code or Codex.** Run one command, open a new session, and work as usual:
+**Claude Code**
 
 ```sh
-npx -y codeveloce-mcp@latest setup claude --apply --auto-install-lsp   # or: setup codex
+npx -y codeveloce-mcp@latest setup claude --apply --auto-install-lsp
 ```
 
-The agent gets [tools](#what-it-does) to look up callers, rename safely and review its own diff. Ask it, for example: *"Which callers did this change miss? Leave the files untouched."*
-
-**On a branch**, without an agent:
+**Codex**
 
 ```sh
-npx -y codeveloce-mcp@latest review --base origin/main --auto-install-lsp
+npx -y codeveloce-mcp@latest setup codex --apply --auto-install-lsp
 ```
 
-**On pull requests**, as a [GitHub Action](docs/usage.md#reviewing-a-branch-or-pull-request) that needs no token:
+Open a new session in a trusted project, select a function and try this prompt.
 
-```yaml
-- uses: actions/checkout@v4
-- uses: tamutamu/codeveloce-mcp@v0.22.0
-```
+> Find every caller of this function, including aliased imports. Show me the tests that use it and the lines I'd need to change. Leave the files untouched.
 
-Language servers install on demand. JavaScript, HTML and CSS are supported for navigation.
+Works with TypeScript, JavaScript, Go, Python, HTML and CSS. Available operations depend on the language server. Setup registers the MCP server and adds [client guidance](#install). Language servers install on demand.
 
-### While the agent is still editing
+### The build passes. One caller still uses the old API.
 
-A teammate adds a caller while your agent is working. Both versions compile. When the agent checks its work, codeveloce rechecks the agent's recent answers and points to the new caller.
+A teammate adds a caller while your agent is editing. Both APIs still compile. When the agent checks its work, codeveloce rechecks recent answers and points to the new caller.
 
 ![An agent spots a new billing caller while the compiler reports zero errors](docs/context-demo.gif)
 
 [How we tested this scenario](docs/benchmarks/context-freshness.md) · [Go migration and review guide](docs/usage.md#reviewing-and-migrating-go-code)
+
 
 ## What it does
 

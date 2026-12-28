@@ -35,11 +35,7 @@ type Engine struct {
 	// OverlayMu: check_errors write-locks it while the changed files
 	// temporarily show their committed content to the language servers;
 	// every other tool call holds the read lock.
-	OverlayMu sync.RWMutex
-	// Base is the Git revision review_changes and check_errors compare the
-	// working tree with, "" for HEAD. Only the review command sets it, before
-	// the first call: a pull-request checkout has its change committed.
-	Base            string
+	OverlayMu       sync.RWMutex
 	baseline        baseline
 	Symbols         *symbol.Registry
 	Timeout         time.Duration
@@ -49,14 +45,6 @@ type Engine struct {
 	primed         sync.Map // primeKey -> struct{}: document primed once
 	candidateCache sync.Map // warm-up key -> candidateEntry
 	trackedDirs    sync.Map // directory path -> trackedDir
-}
-
-// base is the revision that stands for "before the change".
-func (e *Engine) base() string {
-	if e.Base == "" {
-		return "HEAD"
-	}
-	return e.Base
 }
 
 // New builds an engine with session-local document and symbol stores.

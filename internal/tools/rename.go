@@ -185,7 +185,7 @@ func (e *Engine) RenameSymbol(ctx context.Context, in map[string]any) (map[strin
 	// A plain word (path, name) is spelled on thousands of unrelated lines;
 	// listing them sent nothing an agent could act on.
 	if identifierShaped(oldName) {
-		if leftovers, ok := e.renameLeftovers(ctx, p, s.Root(), oldName, files, mentionHits); ok {
+		if leftovers, ok := e.renameLeftovers(ctx, p, s.Root(), oldName, files, mentionHits, nil); ok {
 			result["not_renamed"] = leftovers
 		}
 	}

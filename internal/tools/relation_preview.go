@@ -236,7 +236,11 @@ func (e *Engine) referenceTextMentions(ctx context.Context, p language.Profile, 
 	if rel, err := filepath.Rel(e.WS.Root(), d.Path); err == nil {
 		known[renameLineKey(filepath.ToSlash(rel), pos.Line+1)]++
 	}
-	out, ok := e.renameLeftovers(ctx, p, s.Root(), name, nil, known)
+	var target *goTarget
+	if p.SessionKey == "go" {
+		target = e.goTargetAt(d.Path, pos.Line, name)
+	}
+	out, ok := e.renameLeftovers(ctx, p, s.Root(), name, nil, known, target)
 	if !ok {
 		return nil
 	}

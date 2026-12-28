@@ -28,7 +28,7 @@ type reviewFinding struct {
 }
 
 type reviewReport struct {
-	root, base          string
+	root                string
 	head, cur           map[string][]string // path -> lines; nil when the file is absent
 	warnings            []string
 	errors, uses, tests []reviewFinding
@@ -76,11 +76,11 @@ func (e *Engine) ReviewChanges(ctx context.Context, in map[string]any) (map[stri
 	if err != nil {
 		return nil, err
 	}
-	files, paths, err := reviewStatus(ctx, e.WS.Root(), e.Base, e.reviewable)
+	files, paths, err := reviewStatus(ctx, e.WS.Root(), e.reviewable)
 	if err != nil {
 		return nil, err
 	}
-	r := &reviewReport{root: e.WS.Root(), base: e.base(), head: map[string][]string{}, cur: map[string][]string{}, seen: map[reviewFinding]bool{}, checked: map[string]bool{}}
+	r := &reviewReport{root: e.WS.Root(), head: map[string][]string{}, cur: map[string][]string{}, seen: map[reviewFinding]bool{}, checked: map[string]bool{}}
 	if len(paths) == 0 {
 		return r.result(files, limit), nil
 	}
@@ -172,7 +172,9 @@ func (e *Engine) ReviewChanges(ctx context.Context, in map[string]any) (map[stri
 	for _, d := range slices.Concat(removed, current[:min(len(current), max(0, reviewMaxDeclarations-len(removed)))]) {
 		p, _ := language.FromPath(d.path)
 		if s, err := e.Sessions.ForPath(p.SessionKey, d.path); p.SessionKey == "go" && err == nil {
-			if warning := e.uncheckedGoUses(ctx, p, s.Root(), identifierOfSegment(d.name)); warning != "" {
+			name := identifierOfSegment(d.name)
+			target := e.goTargetAt(filepath.Join(e.WS.Root(), filepath.FromSlash(d.path)), d.sel.Line, name)
+			if warning := e.uncheckedGoUses(ctx, p, s.Root(), name, target); warning != "" {
 				r.warn(warning)
 			}
 		}
@@ -199,7 +201,7 @@ func (e *Engine) reviewable(rel string) bool {
 // diff reads the line ranges the change touched on each side. ok is false
 // when there is no HEAD to compare with.
 func (r *reviewReport) diff(ctx context.Context) (old, cur map[string][]lineRange, ok bool) {
-	out, err := gitOutput(ctx, r.root, "-c", "core.quotePath=false", "diff", "-U0", "--no-color", "--no-ext-diff", "--relative", "--no-renames", r.base, "--")
+	out, err := gitOutput(ctx, r.root, "-c", "core.quotePath=false", "diff", "-U0", "--no-color", "--no-ext-diff", "--relative", "--no-renames", "HEAD", "--")
 	if err != nil {
 		r.warn("HEAD unavailable; every declaration of the changed files is treated as new")
 		return nil, nil, false
@@ -517,7 +519,7 @@ func (r *reviewReport) headLines(ctx context.Context, path string) []string {
 		return lines
 	}
 	var lines []string
-	if out, err := gitOutput(ctx, r.root, "show", r.base+":./"+filepath.ToSlash(path)); err == nil {
+	if out, err := gitOutput(ctx, r.root, "show", "HEAD:./"+filepath.ToSlash(path)); err == nil {
 		lines = splitLines(out)
 	}
 	r.head[path] = lines

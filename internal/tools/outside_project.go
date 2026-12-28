@@ -61,7 +61,7 @@ func (e *Engine) noteUnchecked(ctx context.Context, p language.Profile, s *sessi
 	meta, _ := out["meta"].(core.Meta)
 	defer func() { out["meta"] = meta }()
 	if p.SessionKey == "go" {
-		if warning := e.uncheckedGoUses(ctx, p, s.Root(), name); warning != "" {
+		if warning := e.uncheckedGoUses(ctx, p, s.Root(), name, e.goTargetAt(d.Path, pos.Line, name)); warning != "" {
 			meta.Complete, meta.Warnings = false, append(meta.Warnings, warning)
 		}
 		return
@@ -221,8 +221,8 @@ func within(path string, dirs []string) bool {
 
 // uncheckedGoUses is a warning about the lines spelling name in files gopls
 // did not load, or "".
-func (e *Engine) uncheckedGoUses(ctx context.Context, p language.Profile, root, name string) string {
-	left, ok := e.renameLeftovers(ctx, p, root, name, nil, nil)
+func (e *Engine) uncheckedGoUses(ctx context.Context, p language.Profile, root, name string, target *goTarget) string {
+	left, ok := e.renameLeftovers(ctx, p, root, name, nil, nil, target)
 	if !ok {
 		return ""
 	}

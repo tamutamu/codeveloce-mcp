@@ -100,9 +100,8 @@ will read.
 1. Move `## [Unreleased]` in `CHANGELOG.md` to a new `## [x.y.z] - YYYY-MM-DD`
    heading and add the compare link at the bottom.
 2. Bump the version in `server.json` (two fields), `.codex-plugin/plugin.json`,
-   `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, the `npx`
-   argument in `.mcp.json`, the default `version` in `action.yml`, and the
-   action references in `README.md` and `docs/usage.md`. `python3 .github/scripts/validate_packaging.py`
+   `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, and the
+   `npx` argument in `.mcp.json`. `python3 .github/scripts/validate_packaging.py`
    (run by CI) fails when they differ.
 3. Commit, then `git tag vx.y.z && git push origin vx.y.z`. Tag as soon as the
    commit is on `main`: the plugin starts the pinned npm version, which does not

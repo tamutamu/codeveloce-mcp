@@ -38,11 +38,6 @@ assert len(pins) == 1, f"expected one {package}@x.y.z in {server['args']}"
 versions[".mcp.json"] = pins[0]
 assert "--auto-install-lsp" in server["args"]
 
-# The GitHub Action runs the same release it is tagged with.
-action = re.search(r"npm package to run\.\n\s+default: '([^']+)'", Path("action.yml").read_text())
-assert action, "action.yml has no default version"
-versions["action.yml"] = action[1]
-
 assert len(set(versions.values())) == 1, versions
 
 icon = Path(".claude-plugin/icon.png").read_bytes()

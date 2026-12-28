@@ -606,7 +606,7 @@ func (e *Engine) freshDiagnostics(ctx context.Context, s *session.Session, path,
 func (e *Engine) changedFiles(ctx context.Context) ([]string, error) {
 	seen := map[string]bool{}
 	var out []string
-	for _, args := range [][]string{{"diff", "--name-only", "--relative", e.base(), "--"}, {"ls-files", "--others", "--exclude-standard"}} {
+	for _, args := range [][]string{{"diff", "--name-only", "--relative", "HEAD"}, {"ls-files", "--others", "--exclude-standard"}} {
 		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", e.WS.Root()}, args...)...)
 		b, err := cmd.Output()
 		if err != nil {

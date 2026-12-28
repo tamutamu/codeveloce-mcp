@@ -4,7 +4,7 @@
 
 codeveloce-mcp is a Go 1.26 MCP server bridging agents to local language servers.
 
-- `cmd/codeveloce-mcp/` contains the CLI, setup, diagnostics, branch review, and shared-mode entry points; `action.yml` is the GitHub Action around `review`.
+- `cmd/codeveloce-mcp/` contains the CLI, setup, diagnostics, and shared-mode entry points.
 - `internal/mcpserver/` defines the public tool API and response formatting; `internal/tools/` implements semantic operations; `internal/lsp/` manages LSP sessions and transport.
 - `internal/language/` holds language profiles; `internal/config/` handles configuration and project detection.
 - Tests live alongside Go sources. `examples/` contains sample projects, `docs/` holds documentation and benchmarks, and `skills/` and `npm/` contain distribution components.

@@ -49,40 +49,6 @@ codeveloce-mcp shared stop      # stop them all
 | `codeveloce-mcp setup claude\|codex [--apply] [--auto-install-lsp] [--no-guidance]` | Register with the client (preview without `--apply`). |
 | `codeveloce-mcp doctor --workspace . [--probe FILE]` | Show detected language servers; `--probe` really starts one. |
 | `codeveloce-mcp guidance` | Print the agent usage block `setup` writes. |
-| `codeveloce-mcp review [--base REF] [--format markdown\|github]` | List what a branch left unchanged when it changed what those places use. |
-
-### Reviewing a branch or pull request
-
-`review` runs the checks of `review_changes` on the commits since `--base` (plus uncommitted edits), without an agent. It lists new type errors in the changed files and their importers, and the callers, implementations and tests of every changed or removed declaration that the branch itself did not touch.
-
-```sh
-codeveloce-mcp review --base origin/main
-```
-
-On GitHub, add the action to a `pull_request` workflow, after the steps that install your dependencies (the language server resolves types from them):
-
-```yaml
-name: review
-on: pull_request
-permissions:
-  contents: read
-jobs:
-  codeveloce:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      # - run: npm ci
-      - uses: tamutamu/codeveloce-mcp@v0.22.0
-        with:
-          fail-on-error: false
-```
-
-Each unchanged use becomes a warning on its line (GitHub shows ten per step), and the job summary holds the whole list grouped by changed declaration. The action needs no token and posts no comments. The listed places are questions, not defects: they compile, and only a reader can tell whether they are still right. `fail-on-error: true` fails the step when the change adds a type error.
-
-- **Base.** The default is the commit the pull request merges into. Set `base` for other events. A shallow checkout is enough.
-- **Files without settings.** Type errors in TypeScript files that no `tsconfig.json` includes are listed as possible errors: they are not counted and do not fail the step.
-- **Limits.** Go, TypeScript and Python. The first 24 changed declarations and 40 changed files are inspected; the summary says `Incomplete` when something was left out.
-- **Untrusted code.** Language servers load the pull request's project files, and a TypeScript project can name plugins to load. Use `pull_request`, whose token is read-only for forks, not `pull_request_target`.
 
 ### Turn comparisons
 

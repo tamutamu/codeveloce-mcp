@@ -45,7 +45,7 @@ func clipLine(line []byte) string {
 // counted: listing every same-named method call buries the skipped files.
 // Lines in files gopls did not load (build tags, other modules that depend on
 // this one) are marked and counted in unchecked_count: they may be real uses.
-func (e *Engine) renameLeftovers(ctx context.Context, p language.Profile, root, name string, files []fileEditPreview, extra map[string]int) (map[string]any, bool) {
+func (e *Engine) renameLeftovers(ctx context.Context, p language.Profile, root, name string, files []fileEditPreview, extra map[string]int, target *goTarget) (map[string]any, bool) {
 	if name == "" {
 		return nil, false
 	}
@@ -129,6 +129,10 @@ func (e *Engine) renameLeftovers(ctx context.Context, p language.Profile, root, 
 		buildTag := p.SessionKey == "go" && goBuildConstrained(content)
 		otherModule := within(path, dependents)
 		loaded := p.SessionKey == "go" && !buildTag && !otherModule
+		var refers func([]byte) bool
+		if buildTag || otherModule {
+			refers = target.canRefer(rel, content)
+		}
 		for i, line := range bytes.Split(content, []byte("\n")) {
 			hits := identifierHits(line, needle)
 			if hits == 0 {
@@ -138,7 +142,7 @@ func (e *Engine) renameLeftovers(ctx context.Context, p language.Profile, root, 
 			if hits <= renamed[renameLineKey(rel, lineNo)] {
 				continue
 			}
-			if loaded {
+			if loaded || refers != nil && !refers(line) {
 				others++
 				continue
 			}
