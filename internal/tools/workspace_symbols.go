@@ -6,7 +6,10 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 
+	"github.com/tamutamu/codeveloce-mcp/internal/document"
+	"github.com/tamutamu/codeveloce-mcp/internal/fileuri"
 	"github.com/tamutamu/codeveloce-mcp/internal/language"
 	"github.com/tamutamu/codeveloce-mcp/internal/lsp/protocol"
 	"github.com/tamutamu/codeveloce-mcp/internal/lsp/session"
@@ -46,10 +49,23 @@ func (e *Engine) workspaceSymbols(ctx context.Context, p language.Profile, s *se
 				cancel()
 			}
 		}
-		callCtx, cancel := e.callContext(ctx)
-		var raw []protocol.WorkspaceSymbol
-		err := s.Request(callCtx, "workspace/symbol", map[string]string{"query": query}, &raw)
-		cancel()
+		raw, err := e.navto(ctx, s, query)
+		// The first search of a project that has just been opened sometimes
+		// answers without it (3 in 100 runs of the solution-style fixture),
+		// and the next one finds it: ask once more when the file that
+		// declares the name is missing. documentSymbol waits for that file.
+		if err == nil && anchor.path != "" && !slices.ContainsFunc(raw, func(sym protocol.WorkspaceSymbol) bool {
+			return fileuri.Key(sym.Location.URI) == fileuri.Key(document.FileURI(anchor.path))
+		}) {
+			callCtx, cancel := e.callContext(ctx)
+			var ignored any
+			_ = s.Request(callCtx, "textDocument/documentSymbol", map[string]any{"textDocument": protocol.TextDocumentIdentifier{URI: document.FileURI(anchor.path)}}, &ignored)
+			cancel()
+			var again []protocol.WorkspaceSymbol
+			if again, err = e.navto(ctx, s, query); err == nil {
+				raw = append(raw, again...)
+			}
+		}
 		if err != nil {
 			if firstErr == nil {
 				firstErr = err
@@ -70,6 +86,14 @@ func (e *Engine) workspaceSymbols(ctx context.Context, p language.Profile, s *se
 		return nil, firstErr
 	}
 	return out, nil
+}
+
+func (e *Engine) navto(ctx context.Context, s *session.Session, query string) ([]protocol.WorkspaceSymbol, error) {
+	callCtx, cancel := e.callContext(ctx)
+	defer cancel()
+	var raw []protocol.WorkspaceSymbol
+	err := s.Request(callCtx, "workspace/symbol", map[string]string{"query": query}, &raw)
+	return raw, err
 }
 
 func rangeKey(r protocol.Range) string {
