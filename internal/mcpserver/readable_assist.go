@@ -74,7 +74,7 @@ func renderCheckErrors(data map[string]any) string {
 		if checked, _ := data["dependency_files"].([]any); len(checked) > 0 {
 			fmt.Fprintf(&b, "Dependencies changed (%s): %d file(s) importing them were checked.\n", changes, len(checked))
 		} else {
-			fmt.Fprintf(&b, "Dependencies changed (%s): no source file imports them.\n", changes)
+			fmt.Fprintf(&b, "Dependencies changed (%s): no source file imports them, so no file was checked for them.\n", changes)
 		}
 		if len(files) == 0 {
 			return b.String()

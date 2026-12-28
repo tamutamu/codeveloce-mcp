@@ -623,7 +623,7 @@ func TestRenderNamesChangedDependencies(t *testing.T) {
 	}
 	// Nothing imports the change: that is the answer, not "no source files".
 	text, _ = renderAssist("check_errors", map[string]any{"files": []string{}, "meta": core.Meta{Complete: true}, "dependency_changes": []string{"package.json: left"}})
-	if !strings.Contains(text, "Dependencies changed (package.json: left): no source file imports them.") || strings.Contains(text, "edit files first") {
+	if !strings.Contains(text, "Dependencies changed (package.json: left): no source file imports them, so no file was checked for them.") || strings.Contains(text, "edit files first") {
 		t.Errorf("check_errors without importers:\n%s", text)
 	}
 	text, _ = renderAssist("review_changes", map[string]any{"total": 1, "preexisting_errors": 0, "changes": map[string]any{},

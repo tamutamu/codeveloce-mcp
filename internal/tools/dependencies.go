@@ -104,9 +104,11 @@ func dependencyVersions(name string, data []byte) (map[string]string, error) {
 			return nil, err
 		}
 		if name == "package-lock.json" {
-			for key, p := range manifest.Packages {
-				if _, dep, ok := strings.Cut(key, "node_modules/"); ok && !strings.Contains(dep, "node_modules/") {
-					out[dep] = p.Version
+			// A package can be installed several times, nested under others.
+			for _, key := range slices.Sorted(maps.Keys(manifest.Packages)) {
+				if i := strings.LastIndex(key, "node_modules/"); i >= 0 {
+					dep := key[i+len("node_modules/"):]
+					out[dep] = strings.TrimSpace(out[dep] + " " + manifest.Packages[key].Version)
 				}
 			}
 			return out, nil
@@ -238,7 +240,8 @@ func (e *Engine) dependencyImpact(ctx context.Context, paths []string) dependenc
 		name := path.Base(rel)
 		switch name {
 		case "pnpm-lock.yaml", "yarn.lock", "poetry.lock", "uv.lock":
-			impact.warnings = append(impact.warnings, rel+" changed: which packages it moved is not read, so their importers were not checked")
+			impact.manifests = append(impact.manifests, rel)
+			impact.warnings = append(impact.warnings, rel+" changed: which packages it moved is not read, so their importers were not checked: build the project to confirm")
 			continue
 		}
 		now, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
@@ -312,6 +315,7 @@ func (e *Engine) dependencyImpact(ctx context.Context, paths []string) dependenc
 				}
 			}
 		})
+		var unseen []string // updated, and imported by no file
 		for _, dep := range slices.Concat(changed, gone) {
 			if settings && (dep == "settings" || dep == "tool.pyright") {
 				impact.changes = append(impact.changes, rel)
@@ -324,10 +328,21 @@ func (e *Engine) dependencyImpact(ctx context.Context, paths []string) dependenc
 				}
 				continue
 			}
+			if _, updated := after[dep]; updated && before[dep] != "" && !matched[dep] && kind != "python" {
+				unseen = append(unseen, dep)
+			}
 			// Python's module name need not be the distribution's.
 			if kind == "python" && !matched[dep] {
 				impact.warnings = append(impact.warnings, fmt.Sprintf("%s: no file imports a module named like %q; if it is imported under another name, check those files with check_errors paths", rel, dep))
 			}
+		}
+		// Indirect dependencies, mostly: their types can reach the project
+		// through the packages it does import.
+		if len(unseen) > 0 {
+			if len(unseen) > 5 {
+				unseen = append(unseen[:5], fmt.Sprintf("%d more", len(unseen)-5))
+			}
+			impact.warnings = append(impact.warnings, fmt.Sprintf("%s: no source file imports %s, so what its update changes was not checked: build the project to confirm", rel, strings.Join(unseen, ", ")))
 		}
 	}
 	impact.files = slices.Sorted(maps.Keys(files))
