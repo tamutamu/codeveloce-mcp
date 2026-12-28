@@ -81,12 +81,36 @@ jobs:
             done
             return 1
           }
+          # npm accepts a publish minutes before it serves it. Installed in
+          # between, the main package comes without its binary, and npx keeps
+          # that broken install. Wait for what an install asks for: the
+          # version in the package list, and its tarball.
+          served() {
+            name=$(node -p "require('./$1/package.json').name")
+            version=$(node -p "require('./$1/package.json').version")
+            for attempt in $(seq 1 120); do
+              if curl -fsS -H 'Accept: application/vnd.npm.install-v1+json' "https://registry.npmjs.org/$name" |
+                   node -e "process.exit(JSON.parse(require('fs').readFileSync(0)).versions['$version'] ? 0 : 1)" &&
+                 curl -fsS -o /dev/null "https://registry.npmjs.org/$name/-/$name-$version.tgz"; then
+                return 0
+              fi
+              sleep 15
+            done
+            echo "$name@$version is still not served; rerun this job later" >&2
+            return 1
+          }
           main=$(node -p "require('./npm/config.json').name")
+          platforms=()
           for dir in npm/out/*/; do
             [ "$(node -p "require('./$dir/package.json').name")" = "$main" ] && continue
             publish "$dir"
+            platforms+=("$dir")
+          done
+          for dir in "${platforms[@]}"; do
+            served "$dir"
           done
           publish "npm/out/$main"
+          served "npm/out/$main"
 
   # MCP Registry entry (server.json). The registry checks that the npm package
   # exists and carries the matching mcpName, so this runs after npm. GitHub OIDC
