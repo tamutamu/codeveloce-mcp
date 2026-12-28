@@ -11,6 +11,7 @@ import (
 
 // tsserver answers textDocument/implementation with two kinds of location.
 // A class that implements the interface is reported on that class's name.
+// An object literal typed as the interface is reported on its opening brace.
 // A type position such as `runners: Runner[] = []` is reported on the value,
 // or on the interface name itself. Those are uses, and an agent that has to
 // throw them out rereads the files.
@@ -35,12 +36,26 @@ func (e *Engine) keepTypeScriptClassImplementations(locs []core.Location) []core
 			linesOf[loc.Path] = lines
 		}
 		idx := loc.Range.Start.Line - 1
-		if idx < 0 || idx >= len(lines) || !cursorOnClassOrEnum(strings.TrimSuffix(lines[idx], "\r"), loc.Range.Start.Column) {
+		if idx < 0 || idx >= len(lines) {
+			continue
+		}
+		line := strings.TrimSuffix(lines[idx], "\r")
+		if !cursorOnClassOrEnum(line, loc.Range.Start.Column) && !cursorOnObjectLiteral(line, loc.Range.Start.Column) {
 			continue
 		}
 		kept = append(kept, loc)
 	}
 	return kept
+}
+
+// cursorOnObjectLiteral reports whether a one-based column opens an object
+// literal with members; `{} as Runner` implements nothing.
+func cursorOnObjectLiteral(line string, column int) bool {
+	runes := []rune(line)
+	if column < 1 || column > len(runes) || runes[column-1] != '{' {
+		return false
+	}
+	return !strings.HasPrefix(string(runes[column-1:]), "{}")
 }
 
 // cursorOnClassOrEnum reports whether a one-based column sits on a class or

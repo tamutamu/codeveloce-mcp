@@ -38,7 +38,7 @@ func TestRealReferencesOutsideTheTypeScriptProject(t *testing.T) {
 	e, root := assistEngine(t, map[string]string{
 		"tsconfig.json":     `{"compilerOptions":{"strict":true,"module":"commonjs"},"include":["src/**/*.ts"]}`,
 		"src/lib.ts":        "export function load(n: number): number {\n  return n\n}\nexport interface Store {\n  get(): number\n}\n",
-		"src/use.ts":        "import { load } from './lib'\nexport const a = load(1)\n",
+		"src/use.ts":        "import { load, Store } from './lib'\nexport const a = load(1)\nexport const fake: Store = {\n  get: () => 2,\n}\nexport const list: Store[] = []\nexport const empty = {} as Store\n",
 		"scripts/run.ts":    "import { load, Store } from '../src/lib'\nexport class Disk implements Store {\n  get() {\n    return load(2)\n  }\n}\nexport const memory: Store = { get: () => 1 }\n",
 		"scripts/helper.ts": "export function helper(): number {\n  return 1\n}\n",
 		"scripts/main.ts":   "import { helper } from './helper'\nexport function main() {\n  return helper()\n}\n",
@@ -51,7 +51,7 @@ func TestRealReferencesOutsideTheTypeScriptProject(t *testing.T) {
 	}
 	// tsserver answers implementations and callers from one project; the
 	// projects of the other users have to be asked too.
-	if got, out := relationPaths(t, e, "find_implementations", "src/lib.ts", "Store"); !slices.Equal(got, []string{"scripts/run.ts:2"}) || !out["meta"].(core.Meta).Complete {
+	if got, out := relationPaths(t, e, "find_implementations", "src/lib.ts", "Store"); !slices.Equal(got, []string{"scripts/run.ts:2", "scripts/run.ts:7", "src/use.ts:3"}) || !out["meta"].(core.Meta).Complete {
 		t.Errorf("implementations of Store: %v %+v", got, out["meta"])
 	}
 	if got, meta := callerPlaces(t, e, "src/lib.ts", "load"); !slices.Equal(got, []string{"Disk.get scripts/run.ts:4", "use.ts src/use.ts:2"}) && !slices.Equal(got, []string{"Disk.get scripts/run.ts:4", "src/use.ts src/use.ts:2"}) || !meta.Complete {
