@@ -1,8 +1,10 @@
 package tools
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"go/build"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -27,10 +29,9 @@ import (
 // opened, the rest is reported as unchecked.
 
 // warmOutsideProject opens the TypeScript files that spell name and that the
-// project of d does not contain, so tsserver loads them too. tests also opens
-// the test files, which build projects exclude. It returns the paths of the
-// files outside the project, tests excepted.
-func (e *Engine) warmOutsideProject(ctx context.Context, p language.Profile, s *session.Session, d document.Document, name string, tests bool) (map[string]bool, error) {
+// project of d does not contain, so tsserver loads them too: scripts, tooling
+// and the tests a build project excludes. It returns their paths.
+func (e *Engine) warmOutsideProject(ctx context.Context, p language.Profile, s *session.Session, d document.Document, name string) (map[string]bool, error) {
 	candidates, err := e.projectCandidates(ctx, p, s.Root(), name, false)
 	if err != nil || len(candidates) == 0 {
 		return nil, err
@@ -41,61 +42,100 @@ func (e *Engine) warmOutsideProject(ctx context.Context, p language.Profile, s *
 	var open []projectCandidate
 	outside := map[string]bool{}
 	for _, c := range candidates {
-		if isProjectTestFile(c.rel) {
-			if tests {
-				open = append(open, c)
-			}
-		} else if !known[projectFileKey(c.path)] {
+		if !known[projectFileKey(c.path)] {
 			open = append(open, c)
 			outside[c.rel] = known != nil
 		}
 	}
-	return outside, e.openCandidates(ctx, s, open)
+	return outside, e.openLimited(ctx, s, name, open)
+}
+
+// goExcluded reports whether the build leaves the Go file at full out: its
+// constraint is not satisfied on this platform without further tags. gopls
+// loads the others, so their diagnostics and uses are real.
+func goExcluded(full string, content []byte) bool {
+	if !goBuildConstrained(content) {
+		return false
+	}
+	match, err := build.Default.MatchFile(filepath.Dir(full), filepath.Base(full))
+	return err != nil || !match
+}
+
+// goFileConstrained reports whether the Go file at path is built only for some
+// platforms or tags.
+func goFileConstrained(path string) bool {
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	if goBuildConstrained(content) {
+		return true
+	}
+	parts := strings.Split(strings.TrimSuffix(strings.TrimSuffix(filepath.Base(path), ".go"), "_test"), "_")
+	return len(parts) > 1 && goPlatformNames[parts[len(parts)-1]]
+}
+
+var goPlatformNames = map[string]bool{
+	"aix": true, "android": true, "darwin": true, "dragonfly": true, "freebsd": true, "illumos": true, "ios": true, "js": true,
+	"linux": true, "netbsd": true, "openbsd": true, "plan9": true, "solaris": true, "wasip1": true, "windows": true,
+	"386": true, "amd64": true, "arm": true, "arm64": true, "loong64": true, "mips": true, "mipsle": true, "mips64": true,
+	"mips64le": true, "ppc64": true, "ppc64le": true, "riscv64": true, "s390x": true, "wasm": true,
+}
+
+var (
+	pyrightIncludeJSON = regexp.MustCompile(`"include"\s*:\s*\[([^\]]*)\]`)
+	pyrightIncludeTOML = regexp.MustCompile(`(?m)^\s*include\s*=\s*\[([^\]]*)\]`)
+	pyrightString      = regexp.MustCompile(`"([^"]*)"|'([^']*)'`)
+)
+
+// pyrightInclude reports which files the project's Pyright settings certainly
+// analyse, or nil when that cannot be told: only a list of plain directories
+// with nothing excluded.
+func pyrightInclude(root string) func(path string) bool {
+	var list []byte
+	if data, err := os.ReadFile(filepath.Join(root, "pyrightconfig.json")); err == nil {
+		if m := pyrightIncludeJSON.FindSubmatch(data); m != nil && !bytes.Contains(data, []byte(`"exclude"`)) && !bytes.Contains(data, []byte(`"ignore"`)) && !bytes.Contains(data, []byte(`"extends"`)) {
+			list = m[1]
+		}
+	} else if data, err := os.ReadFile(filepath.Join(root, "pyproject.toml")); err == nil {
+		_, section, ok := strings.Cut(string(data), "[tool.pyright]")
+		if !ok {
+			return nil
+		}
+		if next := strings.Index(section, "\n["); next >= 0 {
+			section = section[:next]
+		}
+		if m := pyrightIncludeTOML.FindStringSubmatch(section); m != nil && !regexp.MustCompile(`(?m)^\s*(exclude|ignore|extends)\s*=`).MatchString(section) {
+			list = []byte(m[1])
+		}
+	}
+	var dirs []string
+	for _, m := range pyrightString.FindAllSubmatch(list, -1) {
+		dir := string(m[1]) + string(m[2])
+		if dir == "" || strings.ContainsAny(dir, "*?") {
+			return nil
+		}
+		dirs = append(dirs, filepath.Join(root, filepath.FromSlash(dir)))
+	}
+	if len(dirs) == 0 {
+		return nil
+	}
+	return func(path string) bool { return within(path, dirs) }
 }
 
 // noteUnchecked marks a list of callers or implementations as incomplete when
-// the symbol is also used where the server did not look for them. tsserver
-// answers both from the project of the declaration alone, and gopls from its
-// module; find_references does cover the opened TypeScript files.
-func (e *Engine) noteUnchecked(ctx context.Context, p language.Profile, s *session.Session, d document.Document, pos protocol.Position, name string, outside map[string]bool, out map[string]any) {
-	meta, _ := out["meta"].(core.Meta)
-	defer func() { out["meta"] = meta }()
+// the server did not look everywhere: gopls answers from its module, and for
+// TypeScript missed names the projects that could not be asked.
+func (e *Engine) noteUnchecked(ctx context.Context, p language.Profile, s *session.Session, d document.Document, pos protocol.Position, name, missed string, out map[string]any) {
 	if p.SessionKey == "go" {
-		if warning := e.uncheckedGoUses(ctx, p, s.Root(), name, e.goTargetAt(d.Path, pos.Line, name)); warning != "" {
-			meta.Complete, meta.Warnings = false, append(meta.Warnings, warning)
-		}
+		missed = e.uncheckedGoUses(ctx, p, s.Root(), name, e.goTargetAt(d.Path, pos.Line, name))
+	}
+	if missed == "" {
 		return
 	}
-	if len(outside) == 0 {
-		return
-	}
-	locs, err := e.locationsAt(ctx, nil, s, d.URI, pos, "textDocument/references", map[string]any{"context": map[string]bool{"includeDeclaration": false}})
-	if err != nil {
-		return
-	}
-	var at []string
-	text := map[string][]string{}
-	for _, loc := range locs {
-		if !outside[loc.Path] {
-			continue
-		}
-		if text[loc.Path] == nil {
-			data, _ := readWorkspaceFile(e.WS, loc.Path)
-			text[loc.Path] = splitLines(data)
-		}
-		if place := fmt.Sprintf("%s:%d", loc.Path, loc.Range.Start.Line); !inImport(text[loc.Path], loc.Range.Start.Line) && !slices.Contains(at, place) {
-			at = append(at, place)
-		}
-	}
-	if len(at) == 0 {
-		return
-	}
-	count := len(at)
-	if count > 5 {
-		at = append(at[:5], "…")
-	}
-	meta.Complete = false
-	meta.Warnings = append(meta.Warnings, fmt.Sprintf("%d use(s) in files outside the TypeScript project are not in this list (%s); find_references shows them", count, strings.Join(at, ", ")))
+	meta, _ := out["meta"].(core.Meta)
+	meta.Complete, meta.Warnings = false, append(meta.Warnings, missed)
+	out["meta"] = meta
 }
 
 // tsserverProjectFiles is the set of files in the project tsserver opened for

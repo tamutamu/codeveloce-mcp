@@ -4,7 +4,7 @@
       "command": "npx",
       "args": [
         "-y",
-        "codeveloce-mcp@0.21.1",
+        "codeveloce-mcp@0.21.2",
         "--auto-install-lsp",
         "--result-format",
         "readable",

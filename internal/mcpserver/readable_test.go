@@ -611,3 +611,30 @@ func TestRenderCheckErrorsSetsApartFilesOutsideTheProject(t *testing.T) {
 		t.Errorf("a set-apart error is followed by an all-clear:\n%s", text)
 	}
 }
+
+func TestRenderNamesChangedDependencies(t *testing.T) {
+	text, _ := renderAssist("check_errors", map[string]any{
+		"files": []string{"main.go"}, "meta": core.Meta{Complete: true},
+		"dependency_changes": []string{"go.mod: example.org/dep"}, "dependency_files": []string{"main.go"},
+	})
+	want := "Dependencies changed (go.mod: example.org/dep): 1 file(s) importing them were checked."
+	if !strings.Contains(text, want) {
+		t.Errorf("check_errors:\n%s", text)
+	}
+	// Nothing imports the change: that is the answer, not "no source files".
+	text, _ = renderAssist("check_errors", map[string]any{"files": []string{}, "meta": core.Meta{Complete: true}, "dependency_changes": []string{"package.json: left"}})
+	if !strings.Contains(text, "Dependencies changed (package.json: left): no source file imports them, so no file was checked for them.") || strings.Contains(text, "edit files first") {
+		t.Errorf("check_errors without importers:\n%s", text)
+	}
+	text, _ = renderAssist("review_changes", map[string]any{"total": 1, "preexisting_errors": 0, "changes": map[string]any{},
+		"dependency_changes": []string{"go.mod: example.org/dep"},
+		"findings":           []map[string]any{{"kind": "dependency_error", "path": "main.go", "line": 5, "column": 14, "reason": "undefined: dep.Old"}}})
+	for _, want := range []string{"Dependencies changed (go.mod: example.org/dep)", "Error in a file importing a changed dependency · main.go:5:14 — undefined: dep.Old"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("review missing %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "No changed source files") {
+		t.Errorf("review:\n%s", text)
+	}
+}

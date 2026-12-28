@@ -75,6 +75,7 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 		paths = changed
 	}
 	var checkable, skipped, missing []string
+	var manifests []string
 	for _, path := range paths {
 		path = e.WS.Normalize(path)
 		if !fromGit {
@@ -90,8 +91,21 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 		}
 		if p, err := language.FromPath(path); err == nil && e.Sessions.Configured(p.SessionKey) {
 			checkable = append(checkable, path)
+		} else if dependencyKind(filepath.ToSlash(path)) != "" {
+			manifests = append(manifests, filepath.ToSlash(path))
 		} else {
 			skipped = append(skipped, path)
+		}
+	}
+	// A dependency file has no errors of its own to show: the files importing
+	// what it changes do.
+	var impact dependencyImpact
+	if len(manifests) > 0 {
+		impact = e.dependencyImpact(ctx, manifests)
+		for _, rel := range manifests {
+			if !slices.Contains(impact.manifests, rel) {
+				skipped = append(skipped, rel)
+			}
 		}
 	}
 	// With no paths, also check the files that import the changed ones:
@@ -137,6 +151,19 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 		}
 		checkable = append(checkable, dependents...)
 	}
+	// Checked like edited files, whatever else imports them: every error in
+	// one is listed. The committed tree cannot be shown the old dependency.
+	byDependency := map[string]bool{}
+	for _, rel := range impact.files {
+		if i := slices.Index(dependents, rel); i >= 0 {
+			dependents = slices.Delete(dependents, i, i+1)
+		} else if slices.Contains(checkable, rel) {
+			continue
+		} else {
+			checkable = append(checkable, rel)
+		}
+		byDependency[rel] = true
+	}
 	truncated := len(checkable) > checkErrorsMaxFiles
 	if truncated {
 		checkable = checkable[:checkErrorsMaxFiles]
@@ -150,7 +177,7 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 	type job = checkJob
 	var waiting []pending
 	var found []core.Diagnostic
-	var warnings []string
+	warnings := impact.warnings
 	var pull, push, deleted []job
 	var buildTagged []string
 	taggedDependents := 0
@@ -207,7 +234,7 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 			// gopls does not load a file behind a build tag it was not
 			// configured with; its diagnostics for one are false errors
 			// ("No packages found for open file", undefined names).
-			if content, err := os.ReadFile(full); err == nil && goBuildConstrained(content) {
+			if content, err := os.ReadFile(full); err == nil && goExcluded(full, content) {
 				if isDependentFile[rel] {
 					taggedDependents++
 				} else {
@@ -276,6 +303,14 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 		}
 		if !e.Docs.IsOpen(j.full) {
 			changes[j.s] = append(changes[j.s], map[string]any{"uri": j.uri, "type": 2})
+		}
+	}
+	// gopls reads a changed go.mod when told, like any file.
+	for _, rel := range impact.goMods {
+		for _, j := range anchors {
+			if full, err := e.WS.Resolve(rel); err == nil && !slices.ContainsFunc(changes[j.s], func(c map[string]any) bool { return c["uri"] == document.FileURI(full) }) {
+				changes[j.s] = append(changes[j.s], map[string]any{"uri": document.FileURI(full), "type": 2})
+			}
 		}
 	}
 	for s, list := range changes {
@@ -356,7 +391,12 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 	// 1 run in 5). Reloading the project drops the cached lookups.
 	reloaded := map[*session.Session]bool{}
 	for _, j := range tsReady {
-		if !reloaded[j.s] && e.Docs.TakeReappeared(j.s) {
+		stale := false
+		if impact.npmState != "" {
+			last, ok := e.npmReloaded.Swap(j.s, impact.npmState)
+			stale = !ok || last != impact.npmState
+		}
+		if reappeared := e.Docs.TakeReappeared(j.s); !reloaded[j.s] && (reappeared || stale) {
 			reloaded[j.s] = true
 			tsserverReload(ctx, j.s)
 		}
@@ -450,6 +490,9 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 				continue
 			}
 			seen[d.Path] = true
+			if byDependency[d.Path] {
+				continue
+			}
 			if isDependent[d.Path] {
 				suspects = append(suspects, j)
 			} else {
@@ -457,7 +500,7 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 			}
 		}
 		for rel, j := range jobs {
-			if !isDependent[rel] {
+			if !isDependent[rel] && !byDependency[rel] {
 				changedJobs = append(changedJobs, j)
 			}
 		}
@@ -476,7 +519,7 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 			preexisting++
 		case d.Severity == "error":
 			kept = append(kept, d)
-		case d.Severity == "warning" && isDependent[d.Path]:
+		case d.Severity == "warning" && (isDependent[d.Path] || byDependency[d.Path]):
 			omitted++
 		case d.Severity == "warning":
 			kept = append(kept, d)
@@ -500,6 +543,11 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 		}
 		return apart
 	})
+	for _, d := range impact.removed {
+		if !slices.ContainsFunc(kept, func(k core.Diagnostic) bool { return k.Path == d.Path && k.Range.Start.Line == d.Range.Start.Line }) {
+			kept = append(kept, d)
+		}
+	}
 	sort.SliceStable(kept, func(i, j int) bool {
 		if kept[i].Path != kept[j].Path {
 			return kept[i].Path < kept[j].Path
@@ -542,6 +590,8 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 		"unaffected_files":        unaffectedDependents,
 		"preexisting_errors":      preexisting,
 		"errors_before":           errorsBefore,
+		"dependency_changes":      impact.changes,
+		"dependency_files":        slices.Sorted(maps.Keys(byDependency)),
 	}, nil
 }
 

@@ -8,6 +8,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.21.2] - 2026-12-28
+
+### Fixed
+
+- **Go: uses in a package created or moved after gopls started were often missing from lists labelled complete** (also in earlier releases). gopls is now asked about each directory that spells the symbol, so it loads the package first.
+- TypeScript: the first `search_symbols` of a project sometimes answered nothing for a declared name (also in earlier releases; `resolve_imports` uses the same search).
+- TypeScript: `find_implementations` includes object literals typed as the interface; they were left out of lists labelled complete (also in earlier releases).
+- **A dependency update that broke the build was answered with "no changed source files".** When `go.mod`, `package.json`, `package-lock.json`, `pyproject.toml` or `requirements*.txt` changes, `check_errors` and `review_changes` now check the files that import what changed. Imports of a removed npm or Python package are listed even while it is still installed, and a warning says when the installed npm version is not the declared one. A change of `tsconfig.json`, `jsconfig.json`, `pyrightconfig.json`, the `typescript` version or a global `@types` package checks every file of that language. An updated dependency that no file imports (mostly indirect ones) and the lock files of pnpm, Yarn, uv and Poetry are not checked: the result says so and asks for a build.
+- **TypeScript: `get_incoming_calls`, `find_implementations` and the call graph left out callers and implementations in other projects**, including tests the build project excludes, some of them in lists labelled complete. The projects of those files are now asked too, so caller lists are longer where such files exist.
+- **A common name stopped at 512 files and marked the list incomplete**, and a TypeScript rename of one failed. TypeScript counts only the files outside the project, gopls is told which files to reread instead of opening them all (first searches on golang.org/x/tools: 10–13 s to 3–8 s), and Pyright projects with a plain `include` skip the files it already covers.
+- **`review_changes` inspected only 24 declarations and 40 files.** It now inspects all of them; a change too large for one call says which `offset` to continue from.
+- Go files whose build constraint the build satisfies are checked and searched instead of being skipped as build-tagged.
+- Startup loads the TypeScript project from `src/` first and runs one reference search, so the other projects of the solution are loaded too. It could load a tooling folder that sorts before `src/`, which left the first search about three times slower on Hono.
+
+### Changed
+
+- `get_incoming_calls` lists callers in tests the build project excludes, so lists are longer (Hono `getPath`: 1 to 19).
+- `review_changes` takes an `offset` to continue a change too large for one call.
+- Releases publish the main npm package only once npm serves every platform binary. Installed earlier, `npx` kept a copy without the binary.
+
 ## [0.21.1] - 2026-12-28
 
 ### Fixed
@@ -498,7 +518,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   exposing symbol search, definitions, references, implementations, type
   definitions, declarations, call hierarchy, type hierarchy, and diagnostics.
 
-[Unreleased]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.21.1...HEAD
+[Unreleased]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.21.2...HEAD
+[0.21.2]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.21.1...v0.21.2
 [0.21.1]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.21.0...v0.21.1
 [0.21.0]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.19.0...v0.20.0
