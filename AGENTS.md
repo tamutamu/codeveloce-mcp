@@ -4,9 +4,9 @@
 
 codeveloce-mcp is a Go 1.26 MCP server bridging agents to local language servers.
 
-- `cmd/codeveloce-mcp/` contains the CLI, setup, diagnostics, and shared-mode entry points.
+- `cmd/codeveloce-mcp/` contains the CLI, setup, diagnostics, branch review, and shared-mode entry points; `action.yml` is the GitHub Action around `review`.
 - `internal/mcpserver/` defines the public tool API and response formatting; `internal/tools/` implements semantic operations; `internal/lsp/` manages LSP sessions and transport.
-- `internal/language/` and `internal/onboard/` handle language profiles and project detection.
+- `internal/language/` holds language profiles; `internal/config/` handles configuration and project detection.
 - Tests live alongside Go sources. `examples/` contains sample projects, `docs/` holds documentation and benchmarks, and `skills/` and `npm/` contain distribution components.
 
 ## Build, Test & Development
@@ -37,7 +37,7 @@ Start at the named file or function. Use rg for literal searches and codeveloce 
 
 Pass workspace-relative paths and separate symbol names. Reuse complete results until code changes; avoid duplicate reads and calls. Respect `Incomplete:` and follow `Next:` guidance. Establish a failing test or compiler error before debugging. Use semantic definitions and callers to narrow evidence. See `.agents/skills/diagnosing-bugs/SKILL.md`.
 
-Track issues and specs in `.scratch/`. See `docs/agents/` for issue-tracker conventions, canonical triage labels, and single-context domain documentation.
+Track issues and specs as GitHub issues (`gh`). See `docs/agents/` for issue-tracker conventions, canonical triage labels, and single-context domain documentation.
 
 ## Commits & Pull Requests
 

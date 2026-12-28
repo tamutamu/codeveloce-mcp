@@ -8,6 +8,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `codeveloce-mcp review --base REF` lists what a branch left unchanged when it changed what those places use: callers, implementations and tests of every changed or removed declaration, and new type errors. It needs no agent and compares with the point where the branch left the base.
+- A GitHub Action (`uses: tamutamu/codeveloce-mcp@vX.Y.Z`) runs the same review on pull requests and writes warnings and a job summary. It needs no token.
+
+### Fixed
+
+- **Windows: `find_references` answered "0 results" and `rename_symbol` failed for every symbol.** File URIs were built and parsed without the drive letter, so each location the language server returned was dropped as outside the workspace. All conversions now go through one package. The full test suite and the tests against real gopls, typescript-language-server and Pyright pass on Windows, and CI runs them on Windows and macOS.
+- **Uses outside the configured project were missing from lists labelled complete.** Files that a `tsconfig.json` or Pyright's `include` leaves out (scripts, build tooling, tool configuration) are now searched by `find_references`, and `review_changes` reports them. The text search under the list had called such lines "not uses of this symbol". Lines in Go files behind build tags or in another module that requires this one are listed as not checked, and the answer is marked incomplete. `get_incoming_calls` and `find_implementations` say which uses they leave out. The first query about a symbol used outside the project takes longer, because those files are loaded.
+- TypeScript: `check_errors` and `review` no longer count the type errors of files that no `tsconfig.json` includes. tsserver checks those with default settings, so a script configured by another file showed errors its build does not have (with TypeScript 6, "Cannot find name 'node:os'"). They are listed apart, as possible errors. Syntax errors stay errors.
+- Source kept in `build/`, `dist/`, `target/` or `coverage/` is searched when Git tracks it.
+- `review_changes` returns an empty list instead of `null` when there is nothing to report.
+- Workspaces whose path contains a space, `%` or `#` are announced to the language server with a correctly escaped root URI.
+- Diagnostics a server publishes under another spelling of the same URI (`%5Bid%5D.tsx` for `[id].tsx`) are found.
+
+### Changed
+
+- The Claude Code and Codex plugins start `npx -y codeveloce-mcp@<exact version>` and no longer need a `codeveloce-mcp` binary on `PATH`.
+- `visualize_changes` reports are in English.
+- `review_changes` no longer runs a project-wide text search for each changed declaration; the findings are the same.
+
 ## [0.21.0] - 2026-12-27
 
 ### Added

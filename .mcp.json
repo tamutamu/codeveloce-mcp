@@ -1,8 +1,10 @@
 {
   "mcpServers": {
     "codeveloce": {
-      "command": "codeveloce-mcp",
+      "command": "npx",
       "args": [
+        "-y",
+        "codeveloce-mcp@0.21.0",
         "--auto-install-lsp",
         "--result-format",
         "readable",

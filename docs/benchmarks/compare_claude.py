@@ -13,9 +13,11 @@ Tasks and graders come from hono_tasks.py (the hono-plain-* prompts name no
 tool and no answer).
 
 The lsp arm is Claude Code's built-in LSP tool with the official plugin's
-server config (docs/benchmarks/lsp-plugins, loaded with --plugin-dir). A
-(lap, task, arm) that already has a result CSV is skipped, so a stopped run
-resumes.
+server config (docs/benchmarks/lsp-plugins, loaded with --plugin-dir). The
+serena arm is Serena set up as its documentation says for Claude Code
+(--context claude-code, one project), with the project indexed before the
+session; COMPARE_SERENA names its executable. A (lap, task, arm) that already
+has a result CSV is skipped, so a stopped run resumes.
 
   COMPARE_MCP=/path/to/codeveloce-mcp python3 docs/benchmarks/compare_claude.py \
       --tasks hono-plain-callers hono-plain-refs --laps 3
@@ -59,6 +61,7 @@ MCP_ARGS = os.environ.get("COMPARE_MCP_ARGS", "--result-format readable").split(
 # The official typescript-lsp / gopls-lsp plugins carry only this server config
 # (in the marketplace entry); a local copy loads without user settings.
 LSP_PLUGIN = Path(__file__).resolve().parent / "lsp-plugins" / {"typeorm": "typescript-lsp", "hono": "typescript-lsp", "hugo": "gopls-lsp", "fastapi": "pyright-lsp"}[cs.CORPUS]
+SERENA_BIN = os.environ.get("COMPARE_SERENA", "serena")
 MAX_ATTEMPTS = 3
 RETRY_PROMPT = "That is not correct yet. Look again and fix it."
 FIELDS = ["lap", "task", "arm", "attempts", "passed", "seconds", "api_seconds", "turns", "input_tokens",
@@ -98,6 +101,27 @@ def warm_daemon(work: Path) -> float:
     # about 45 s on FastAPI) would long be done in a repository the user
     # already works in; wait until the language servers are idle.
     wait_servers_idle(work)
+    return time.monotonic() - start
+
+
+def serena_env() -> dict:
+    """The task's environment with a private Serena home, so the user's own
+    Serena settings and project list stay out of the run."""
+    env = m.go_env(OUT / "cache")
+    env["SERENA_HOME"] = str(OUT / "serena-home")
+    env["MCP_TIMEOUT"] = "60000"  # Serena's documentation recommends it
+    return env
+
+
+def index_serena(work: Path) -> float:
+    """serena arm: what `serena project index` prepares once per project."""
+    start = time.monotonic()
+    exclude = work / ".git/info/exclude"
+    exclude.parent.mkdir(exist_ok=True)
+    with exclude.open("a") as f:
+        f.write("\n.serena/\n")
+    subprocess.run([SERENA_BIN, "project", "index", "--log-level", "ERROR", str(work)], cwd=work, env=serena_env(),
+                   stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=600, check=True)
     return time.monotonic() - start
 
 
@@ -149,6 +173,11 @@ def run_claude(work: Path, arm: str, prompt: str, model: str, timeout: int, log:
         servers["codeveloce"] = {"command": MCP_BIN, "args": ["--workspace", str(work), *MCP_ARGS]}
     elif arm == "mcp-warm":
         servers["codeveloce"] = {"command": MCP_BIN, "args": ["--workspace", str(work), "--result-format", "readable", "--shared"]}
+    elif arm == "serena":
+        env = serena_env()
+        servers["serena"] = {"command": SERENA_BIN, "args": ["start-mcp-server", "--context", "claude-code", "--project", str(work),
+                                                             "--enable-web-dashboard", "false"],
+                             "env": {"SERENA_HOME": env["SERENA_HOME"]}}
     argv = ["claude", "-p", prompt, "--model", model, "--output-format", "stream-json", "--verbose",
             "--setting-sources", "project", "--strict-mcp-config", "--mcp-config", json.dumps({"mcpServers": servers}),
             "--dangerously-skip-permissions"]
@@ -233,6 +262,8 @@ def run_one(task_id: str, lap: int, arm: str, model: str, timeout: int) -> dict:
         cs.setup_task(task_id, work, base)
         if arm == "mcp-warm":
             print(f"  warmed daemon in {warm_daemon(work):.1f}s", flush=True)
+        elif arm == "serena":
+            print(f"  indexed for Serena in {index_serena(work):.1f}s", flush=True)
         prompt = m.TASKS[task_id]["prompt"]
         while attempts < MAX_ATTEMPTS:
             attempts += 1
