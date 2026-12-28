@@ -49,7 +49,7 @@ func (e *Engine) jobDiagnostics(ctx context.Context, j checkJob) ([]core.Diagnos
 	defer cancel()
 	encoding := j.s.Capabilities().PositionEncoding
 	if j.key == "typescript-javascript" {
-		items, err := tsserverDiagnostics(callCtx, j.s, j.full)
+		items, _, err := tsserverDiagnostics(callCtx, j.s, j.full)
 		if err != nil {
 			return nil, err
 		}
@@ -99,7 +99,7 @@ func (e *Engine) errorsBefore(ctx context.Context, changed, suspects, changedWit
 			return nil, nil, false
 		}
 	}
-	headOut, err := exec.CommandContext(ctx, "git", "-C", e.WS.Root(), "rev-parse", "HEAD").Output()
+	headOut, err := exec.CommandContext(ctx, "git", "-C", e.WS.Root(), "rev-parse", e.base()).Output()
 	if err != nil {
 		return nil, nil, false
 	}
@@ -145,7 +145,7 @@ func (e *Engine) askBaseline(ctx context.Context, changed, suspects, counted []c
 		// A file git does not have at HEAD did not exist: empty content
 		// stands in for it, so an importer's "module not found" before the
 		// change differs from what it reports now.
-		out, err := exec.CommandContext(ctx, "git", "-C", e.WS.Root(), "show", "HEAD:./"+j.rel).Output()
+		out, err := exec.CommandContext(ctx, "git", "-C", e.WS.Root(), "show", e.base()+":./"+j.rel).Output()
 		if err == nil {
 			committed[i] = out
 		}

@@ -4,14 +4,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
-	"net/url"
 	"os"
-	"path/filepath"
 	"sync"
 	"time"
 	"unicode/utf8"
 
 	"github.com/tamutamu/codeveloce-mcp/internal/core"
+	"github.com/tamutamu/codeveloce-mcp/internal/fileuri"
 	"github.com/tamutamu/codeveloce-mcp/internal/lsp/protocol"
 )
 
@@ -246,7 +245,7 @@ func hashOf(b []byte) string {
 }
 
 func fileURI(path string) string {
-	return (&url.URL{Scheme: "file", Path: filepath.ToSlash(path)}).String()
+	return fileuri.FromPath(path)
 }
 
 // FileURI is the URI this store uses for path, for requests about a file it

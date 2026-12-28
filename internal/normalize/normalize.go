@@ -2,17 +2,16 @@ package normalize
 
 import (
 	"github.com/tamutamu/codeveloce-mcp/internal/core"
+	"github.com/tamutamu/codeveloce-mcp/internal/fileuri"
 	"github.com/tamutamu/codeveloce-mcp/internal/workspace"
-	"net/url"
-	"path/filepath"
 )
 
 func URIPath(ws *workspace.Workspace, uri string) (string, error) {
-	u, err := url.Parse(uri)
-	if err != nil || u.Scheme != "file" {
+	path, ok := fileuri.ToPath(uri)
+	if !ok {
 		return "", core.NewError(core.InvalidPath, "language server returned an invalid URI")
 	}
-	return ws.Relative(filepath.FromSlash(u.Path))
+	return ws.Relative(path)
 }
 func Kind(k int) string {
 	if n, ok := kinds[k]; ok {

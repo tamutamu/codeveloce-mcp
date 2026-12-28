@@ -35,7 +35,11 @@ type Engine struct {
 	// OverlayMu: check_errors write-locks it while the changed files
 	// temporarily show their committed content to the language servers;
 	// every other tool call holds the read lock.
-	OverlayMu       sync.RWMutex
+	OverlayMu sync.RWMutex
+	// Base is the Git revision review_changes and check_errors compare the
+	// working tree with, "" for HEAD. Only the review command sets it, before
+	// the first call: a pull-request checkout has its change committed.
+	Base            string
 	baseline        baseline
 	Symbols         *symbol.Registry
 	Timeout         time.Duration
@@ -44,6 +48,15 @@ type Engine struct {
 
 	primed         sync.Map // primeKey -> struct{}: document primed once
 	candidateCache sync.Map // warm-up key -> candidateEntry
+	trackedDirs    sync.Map // directory path -> trackedDir
+}
+
+// base is the revision that stands for "before the change".
+func (e *Engine) base() string {
+	if e.Base == "" {
+		return "HEAD"
+	}
+	return e.Base
 }
 
 // New builds an engine with session-local document and symbol stores.
@@ -233,7 +246,7 @@ func (e *Engine) searchProfile(ctx context.Context, p language.Profile, query st
 		// declare it: skipping it avoids starting its server, and a cold
 		// tsserver there answers "No Project" instead of an empty list.
 		if projectWarmSupported(p) {
-			found, err := e.projectCandidates(ctx, p, server.Root(), query, true, false)
+			found, err := e.projectCandidates(ctx, p, server.Root(), query, true)
 			if err != nil {
 				return nil, nil, core.WithCause(core.IncompleteSearch, "could not prepare workspace symbol index", err)
 			}
@@ -448,7 +461,10 @@ func (e *Engine) Relationship(ctx context.Context, name, method, cap string, in 
 	if !capable(s.Capabilities(), cap) {
 		return nil, e.unsupported(p, method)
 	}
+	var symbolName string
+	var outside map[string]bool
 	if name == "find_references" || name == "find_implementations" {
+		symbolName = e.warmNameForPosition(ctx, p, s, d, pos, in)
 		// tsserver loads the tsconfig project during the call-hierarchy prime
 		// and then answers from files that were never opened. Walking the tree
 		// was measured on TypeORM: without the prime, implementations came back
@@ -456,29 +472,27 @@ func (e *Engine) Relationship(ctx context.Context, name, method, cap string, in 
 		// RelationMetadata.getEntityValue were all 31 and QueryRunner
 		// implementations were all 19. Other language servers still need the walk.
 		//
-		// find_references on TypeScript opens test files only. The build project
-		// already sees production files and excludes *.test.ts; opening those
-		// tests is what makes their edit sites appear, without reading every
-		// production file that mentions the name.
-		if p.SessionKey == "typescript-javascript" && name == "find_references" {
-			if err := e.warmProjectTestCandidates(ctx, p, s, e.warmNameForPosition(ctx, p, s, d, pos, in)); err != nil {
+		// On TypeScript only the files the project leaves out are opened:
+		// scripts and tooling outside its include, and for find_references
+		// the test files a build project excludes. The project already sees
+		// the others.
+		if p.SessionKey == "typescript-javascript" {
+			if outside, err = e.warmOutsideProject(ctx, p, s, d, symbolName, name == "find_references"); err != nil {
 				return nil, err
 			}
+			// The call-hierarchy load is several seconds and only the first
+			// request needs it. A later reference or implementation query on
+			// the same server already sees the project.
 			if err := e.primeProjectOnce(ctx, p, s, d, pos); err != nil {
 				return nil, err
 			}
 		} else if p.SessionKey != "typescript-javascript" {
-			if err := e.warmProjectSymbolCandidates(ctx, p, s, e.warmNameForPosition(ctx, p, s, d, pos, in)); err != nil {
+			if err := e.warmProjectSymbolCandidates(ctx, p, s, symbolName); err != nil {
 				return nil, err
 			}
 			if err := e.primeProjectSemantics(ctx, p, s, d, pos); err != nil {
 				return nil, err
 			}
-		} else if err := e.primeProjectOnce(ctx, p, s, d, pos); err != nil {
-			// The call-hierarchy load is several seconds and only the first
-			// request needs it. A later reference or implementation query on
-			// the same server already sees the project.
-			return nil, err
 		}
 	}
 	if name == "get_definition" && p.SessionKey == "typescript-javascript" {
@@ -535,7 +549,14 @@ func (e *Engine) Relationship(ctx context.Context, name, method, cap string, in 
 	if name == "find_references" && view == "lines" && !tr && !answerOnly {
 		if mentions := e.referenceTextMentions(ctx, p, s, d, pos, in, locs); mentions != nil {
 			out["text_mentions"] = mentions
+			if unchecked, _ := mentions["unchecked"].(map[string]any); unchecked != nil {
+				// "Complete" would tell the agent that these are not uses.
+				out["meta"] = core.Meta{Warnings: []string{fmt.Sprintf("%v line(s) spelling it are in files the language server did not load (listed below)", unchecked["count"])}}
+			}
 		}
+	}
+	if name == "find_implementations" && !answerOnly {
+		e.noteUnchecked(ctx, p, s, d, pos, symbolName, outside, out)
 	}
 	return out, nil
 }
@@ -578,10 +599,15 @@ func (e *Engine) Hierarchy(ctx context.Context, name string, in map[string]any) 
 	// RelationMetadata.getEntityValue returned all 19 callers with the project
 	// loaded and no file walk. Other servers still need candidate files open.
 	// Test call sites are not in that hierarchy; find_references loads them.
-	if p.SessionKey != "typescript-javascript" {
-		if err := e.warmProjectSymbolCandidates(ctx, p, s, e.warmNameForPosition(ctx, p, s, d, pos, in)); err != nil {
-			return nil, err
-		}
+	name = e.warmNameForPosition(ctx, p, s, d, pos, in)
+	var outside map[string]bool
+	if p.SessionKey == "typescript-javascript" {
+		outside, err = e.warmOutsideProject(ctx, p, s, d, name, false)
+	} else {
+		err = e.warmProjectSymbolCandidates(ctx, p, s, name)
+	}
+	if err != nil {
+		return nil, err
 	}
 	if !s.Capabilities().CallHierarchy {
 		return nil, e.unsupported(p, "textDocument/prepareCallHierarchy")
@@ -593,5 +619,9 @@ func (e *Engine) Hierarchy(ctx context.Context, name string, in map[string]any) 
 	if err != nil {
 		return nil, err
 	}
-	return e.callHierarchy(ctx, name, p, s, raw, in)
+	out, err := e.callHierarchy(ctx, "get_incoming_calls", p, s, raw, in)
+	if err == nil && in[AnswerOnly] != true {
+		e.noteUnchecked(ctx, p, s, d, pos, name, outside, out)
+	}
+	return out, err
 }

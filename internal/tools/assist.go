@@ -342,6 +342,7 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 	}
 	push = rest
 	var tsReady []job
+	syntaxErrors := map[string]bool{} // diagnosticKey of the syntactic ones
 	for _, j := range tsJobs {
 		if _, err := e.Docs.Sync(ctx, j.s, j.full, j.languageID); err != nil {
 			warnings = append(warnings, j.rel+": "+err.Error())
@@ -367,7 +368,7 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			callCtx, cancel := e.checkContext(ctx)
-			items, err := tsserverDiagnostics(callCtx, j.s, j.full)
+			items, syntax, err := tsserverDiagnostics(callCtx, j.s, j.full)
 			cancel()
 			mu.Lock()
 			defer mu.Unlock()
@@ -375,7 +376,11 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 				push = append(push, j)
 				return
 			}
-			found = append(found, e.diagnostics(j.rel, items, j.s.Capabilities().PositionEncoding)...)
+			converted := e.diagnostics(j.rel, items, j.s.Capabilities().PositionEncoding)
+			for _, d := range converted[:min(syntax, len(converted))] {
+				syntaxErrors[diagnosticKey(d)] = true
+			}
+			found = append(found, converted...)
 		}()
 	}
 	wg.Wait()
@@ -477,6 +482,24 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 			kept = append(kept, d)
 		}
 	}
+	// A file no tsconfig.json includes was checked with default settings: its
+	// type errors may not exist in the project's own build, so they are listed
+	// apart and are not counted as errors the change caused.
+	var outside []core.Diagnostic
+	outsideFile := map[string]bool{}
+	for _, j := range tsReady {
+		if slices.ContainsFunc(kept, func(d core.Diagnostic) bool { return d.Path == j.rel && !syntaxErrors[diagnosticKey(d)] }) && e.outsideTSProject(ctx, j.s, j.full) {
+			outsideFile[j.rel] = true
+			delete(errorsBefore, j.rel)
+		}
+	}
+	kept = slices.DeleteFunc(kept, func(d core.Diagnostic) bool {
+		apart := outsideFile[d.Path] && !syntaxErrors[diagnosticKey(d)]
+		if apart {
+			outside = append(outside, d)
+		}
+		return apart
+	})
 	sort.SliceStable(kept, func(i, j int) bool {
 		if kept[i].Path != kept[j].Path {
 			return kept[i].Path < kept[j].Path
@@ -509,6 +532,7 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 		"from_git":                fromGit,
 		"dependents":              checkedDependents,
 		"diagnostics":             kept,
+		"outside_project":         outside,
 		"meta":                    core.Meta{Complete: len(warnings) == 0, Truncated: truncated, Warnings: warnings},
 		"files_checked":           len(checkable),
 		"changed":                 changedCount,
@@ -582,7 +606,7 @@ func (e *Engine) freshDiagnostics(ctx context.Context, s *session.Session, path,
 func (e *Engine) changedFiles(ctx context.Context) ([]string, error) {
 	seen := map[string]bool{}
 	var out []string
-	for _, args := range [][]string{{"diff", "--name-only", "--relative", "HEAD"}, {"ls-files", "--others", "--exclude-standard"}} {
+	for _, args := range [][]string{{"diff", "--name-only", "--relative", e.base(), "--"}, {"ls-files", "--others", "--exclude-standard"}} {
 		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", e.WS.Root()}, args...)...)
 		b, err := cmd.Output()
 		if err != nil {

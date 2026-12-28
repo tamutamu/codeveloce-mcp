@@ -183,7 +183,7 @@ func (e *Engine) changedExports(ctx context.Context, changed []string, imported 
 			out[p.SessionKey][key] = change
 		}
 		_, statErr := os.Stat(full)
-		tracked := exec.CommandContext(ctx, "git", "-C", root, "cat-file", "-e", "HEAD:./"+rel).Run() == nil
+		tracked := exec.CommandContext(ctx, "git", "-C", root, "cat-file", "-e", e.base()+":./"+rel).Run() == nil
 		if !lang.sources[path.Ext(rel)] || statErr != nil || !tracked || !s.Capabilities().DocumentSymbol || !capable(s.Capabilities(), "hover") {
 			change.all = true
 			continue
@@ -202,7 +202,7 @@ func (e *Engine) changedExports(ctx context.Context, changed []string, imported 
 	if len(files) == 0 {
 		return out, true
 	}
-	args := []string{"-C", root, "diff", "-U0", "--no-color", "--no-ext-diff", "HEAD", "--"}
+	args := []string{"-C", root, "diff", "-U0", "--no-color", "--no-ext-diff", e.base(), "--"}
 	for _, f := range files {
 		args = append(args, f.rel)
 	}
@@ -213,7 +213,7 @@ func (e *Engine) changedExports(ctx context.Context, changed []string, imported 
 	oldRanges, curRanges := parseDiffHunks(diff)
 	committed, current := map[string][]byte{}, map[string][]byte{}
 	for _, f := range files {
-		text, err := exec.CommandContext(ctx, "git", "-C", root, "show", "HEAD:./"+f.rel).Output()
+		text, err := exec.CommandContext(ctx, "git", "-C", root, "show", e.base()+":./"+f.rel).Output()
 		if err != nil {
 			return nil, false
 		}

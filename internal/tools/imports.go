@@ -3,7 +3,6 @@ package tools
 import (
 	"bytes"
 	"context"
-	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -12,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/tamutamu/codeveloce-mcp/internal/core"
+	"github.com/tamutamu/codeveloce-mcp/internal/fileuri"
 	"github.com/tamutamu/codeveloce-mcp/internal/language"
 	"github.com/tamutamu/codeveloce-mcp/internal/lsp/protocol"
 )
@@ -188,7 +188,7 @@ func (e *Engine) insertImports(ctx context.Context, target string, text []byte, 
 }
 
 func (e *Engine) applyInsert(ctx context.Context, full string, line, character int, newText string) error {
-	uri := (&url.URL{Scheme: "file", Path: filepath.ToSlash(full)}).String()
+	uri := fileuri.FromPath(full)
 	pos := protocol.Position{Line: line, Character: character}
 	edit := protocol.WorkspaceEdit{Changes: map[string][]protocol.TextEdit{uri: {{Range: protocol.Range{Start: pos, End: pos}, NewText: newText}}}}
 	plan, _, _, err := e.workspaceEditPlan(edit, "utf-8")

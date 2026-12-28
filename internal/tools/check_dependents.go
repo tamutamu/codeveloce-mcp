@@ -113,7 +113,7 @@ func (e *Engine) dependentFiles(changed []string) []string {
 			return nil
 		}
 		if entry.IsDir() {
-			if full != root && (workspaceListExcludedDirs[entry.Name()] || strings.HasPrefix(entry.Name(), ".")) {
+			if full != root && (e.skipSourceDir(full) || strings.HasPrefix(entry.Name(), ".")) {
 				return filepath.SkipDir
 			}
 			return nil

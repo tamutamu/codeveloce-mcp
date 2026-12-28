@@ -212,3 +212,10 @@ func TestRealAssistToolsGoAndPython(t *testing.T) {
 		}
 	})
 }
+
+func writeWorkspaceFile(t *testing.T, root, name, content string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}

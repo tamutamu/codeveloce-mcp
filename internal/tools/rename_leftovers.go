@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -42,6 +43,8 @@ func clipLine(line []byte) string {
 // search over the whole project after every rename. For Go, an unedited line in
 // a file gopls loaded is another declaration sharing the name, so it is only
 // counted: listing every same-named method call buries the skipped files.
+// Lines in files gopls did not load (build tags, other modules that depend on
+// this one) are marked and counted in unchecked_count: they may be real uses.
 func (e *Engine) renameLeftovers(ctx context.Context, p language.Profile, root, name string, files []fileEditPreview, extra map[string]int) (map[string]any, bool) {
 	if name == "" {
 		return nil, false
@@ -56,21 +59,25 @@ func (e *Engine) renameLeftovers(ctx context.Context, p language.Profile, root, 
 		}
 	}
 	needle := []byte(name)
-	var lines []map[string]any
-	count, others, scanned, size := 0, 0, 0, int64(0)
+	var lines, unchecked []map[string]any
+	count, uncheckedCount, others, scanned, size := 0, 0, 0, 0, int64(0)
+	var dependents []string
+	if p.SessionKey == "go" {
+		dependents = e.dependentGoModules(ctx, root)
+	}
 	complete := true
 	// Documentation is not renamed by any server. Agents grepped for it after
 	// every rename, one extra turn (docs/benchmarks/claude-2026-12-18.md).
 	docs := map[string]int{}
 	var docLines []map[string]any
 	docCount, docBytes := 0, int64(0)
-	_ = filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+	visit := func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil || ctx.Err() != nil {
 			complete = false
 			return filepath.SkipAll
 		}
 		if entry.IsDir() {
-			if path != root && workspaceListExcludedDirs[entry.Name()] {
+			if path != root && !slices.Contains(dependents, path) && e.skipSourceDir(path) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -120,7 +127,8 @@ func (e *Engine) renameLeftovers(ctx context.Context, p language.Profile, root, 
 			return nil
 		}
 		buildTag := p.SessionKey == "go" && goBuildConstrained(content)
-		loaded := p.SessionKey == "go" && !buildTag
+		otherModule := within(path, dependents)
+		loaded := p.SessionKey == "go" && !buildTag && !otherModule
 		for i, line := range bytes.Split(content, []byte("\n")) {
 			hits := identifierHits(line, needle)
 			if hits == 0 {
@@ -135,18 +143,30 @@ func (e *Engine) renameLeftovers(ctx context.Context, p language.Profile, root, 
 				continue
 			}
 			count++
-			if len(lines) >= renameLeftoverLimit {
-				continue
-			}
 			entry := map[string]any{"path": rel, "line": lineNo, "text": clipLine(line)}
-			if buildTag {
-				entry["build_tag"] = true
+			if buildTag || otherModule {
+				entry[map[bool]string{true: "build_tag", false: "other_module"}[buildTag]] = true
+				if uncheckedCount++; len(unchecked) < renameLeftoverLimit {
+					unchecked = append(unchecked, entry)
+				}
+			} else if len(lines) < renameLeftoverLimit {
+				lines = append(lines, entry)
 			}
-			lines = append(lines, entry)
 		}
 		return nil
-	})
+	}
+	_ = filepath.WalkDir(root, visit)
+	for _, dir := range dependents {
+		if !within(dir, []string{root}) {
+			_ = filepath.WalkDir(dir, visit)
+		}
+	}
+	// The lines that may be real uses come first.
+	lines = append(unchecked, lines...)
 	out := map[string]any{"count": count, "lines": lines}
+	if uncheckedCount > 0 {
+		out["unchecked_count"] = uncheckedCount
+	}
 	if others > 0 {
 		out["other_declarations"] = others
 	}

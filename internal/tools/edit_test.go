@@ -3,14 +3,15 @@ package tools
 import (
 	"context"
 	"encoding/json"
-	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/tamutamu/codeveloce-mcp/internal/config"
 	"github.com/tamutamu/codeveloce-mcp/internal/core"
+	"github.com/tamutamu/codeveloce-mcp/internal/fileuri"
 	"github.com/tamutamu/codeveloce-mcp/internal/lsp/protocol"
 	"github.com/tamutamu/codeveloce-mcp/internal/workspace"
 )
@@ -27,7 +28,7 @@ func TestWorkspaceEditPlanPreviewAndApply(t *testing.T) {
 		t.Fatal(err)
 	}
 	engine := New(ws, config.Runtime{MaxResults: 10})
-	uri := (&url.URL{Scheme: "file", Path: filepath.ToSlash(full)}).String()
+	uri := fileuri.FromPath(filepath.Join(ws.Root(), "sample.go"))
 	edit := protocol.WorkspaceEdit{Changes: map[string][]protocol.TextEdit{
 		uri: {
 			{Range: protocol.Range{Start: protocol.Position{Line: 1, Character: 5}, End: protocol.Position{Line: 1, Character: 8}}, NewText: "New"},
@@ -55,7 +56,7 @@ func TestWorkspaceEditPlanPreviewAndApply(t *testing.T) {
 		t.Fatalf("applied content = %q", got)
 	}
 	info, err := os.Stat(full)
-	if err != nil || info.Mode().Perm() != 0o640 {
+	if err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o640 {
 		t.Fatalf("mode = %v err=%v", info.Mode(), err)
 	}
 }
@@ -71,7 +72,7 @@ func TestWorkspaceEditPlanRejectsOutsideWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 	engine := New(ws, config.Runtime{MaxResults: 10})
-	uri := (&url.URL{Scheme: "file", Path: filepath.ToSlash(outside)}).String()
+	uri := fileuri.FromPath(outside)
 	_, _, _, err = engine.workspaceEditPlan(protocol.WorkspaceEdit{Changes: map[string][]protocol.TextEdit{
 		uri: {{Range: protocol.Range{}, NewText: "x"}},
 	}}, "utf-16")
@@ -107,7 +108,7 @@ func TestWorkspaceEditPlanRejectsOverlappingEdits(t *testing.T) {
 		t.Fatal(err)
 	}
 	engine := New(ws, config.Runtime{MaxResults: 10})
-	uri := (&url.URL{Scheme: "file", Path: filepath.ToSlash(full)}).String()
+	uri := fileuri.FromPath(filepath.Join(ws.Root(), "sample.go"))
 	_, _, _, err = engine.workspaceEditPlan(protocol.WorkspaceEdit{Changes: map[string][]protocol.TextEdit{
 		uri: {
 			{Range: protocol.Range{Start: protocol.Position{Line: 0, Character: 1}, End: protocol.Position{Line: 0, Character: 4}}, NewText: "x"},
@@ -134,8 +135,7 @@ func TestApplyWorkspaceEditPlanRejectsStaleFileBeforeAnyWrite(t *testing.T) {
 	engine := New(ws, config.Runtime{MaxResults: 10})
 	changes := map[string][]protocol.TextEdit{}
 	for _, name := range paths {
-		full := filepath.Join(root, name)
-		uri := (&url.URL{Scheme: "file", Path: filepath.ToSlash(full)}).String()
+		uri := fileuri.FromPath(filepath.Join(ws.Root(), name))
 		changes[uri] = []protocol.TextEdit{{Range: protocol.Range{Start: protocol.Position{Line: 0}, End: protocol.Position{Line: 0, Character: 3}}, NewText: "new"}}
 	}
 	plan, _, _, err := engine.workspaceEditPlan(protocol.WorkspaceEdit{Changes: changes}, "utf-16")

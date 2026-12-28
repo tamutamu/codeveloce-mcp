@@ -87,7 +87,7 @@ func (s *changeStore) run(ctx context.Context, e *tools.Engine, in map[string]an
 	root := e.WS.Root()
 	session, _ := ctx.Value(changeSessionKey{}).(*mcp.ServerSession)
 	var before []changeSource
-	label := "作業開始時"
+	label := "start of turn"
 	if args.Base != "" && args.Base != "HEAD" {
 		if len(args.Paths) > 0 {
 			return nil, core.NewError(core.InvalidArgument, "snapshot already specifies paths")

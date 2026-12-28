@@ -1,13 +1,14 @@
 package config
 
 import (
-	"github.com/tamutamu/codeveloce-mcp/internal/managedlsp"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/tamutamu/codeveloce-mcp/internal/managedlsp"
 )
 
 func TestLoadWithoutConfigIsReadOnlyAndLeavesProfilesUnconfigured(t *testing.T) {
@@ -55,7 +56,7 @@ apps/backend:
 	}
 
 	pyServers := runtime.Servers["python"]
-	if len(pyServers) != 1 || pyServers[0].Directory != "apps/backend" || pyServers[0].Env["PYTHONPATH"] != "apps/backend" {
+	if len(pyServers) != 1 || pyServers[0].Directory != filepath.FromSlash("apps/backend") || pyServers[0].Env["PYTHONPATH"] != "apps/backend" {
 		t.Fatalf("expected python profile with directory and env under apps/backend, got %#v", pyServers)
 	}
 }

@@ -293,3 +293,15 @@ func TestPythonConfigurationSeesWholeWorkspace(t *testing.T) {
 		t.Fatal("gopls was configured for Pyright")
 	}
 }
+
+// Pyright and typescript-language-server publish with vscode-uri's spelling.
+func TestDiagnosticsAreFoundUnderAnotherURISpelling(t *testing.T) {
+	s := New("typescript-javascript", t.TempDir(), config.Server{})
+	s.notification(transport.Message{Method: "textDocument/publishDiagnostics", Params: json.RawMessage(`{"uri":"file:///p/%5Bid%5D.tsx","diagnostics":[{"message":"broken"}]}`)})
+	if got := s.Diagnostics("file:///p/[id].tsx"); len(got) != 1 {
+		t.Fatalf("diagnostics = %v", got)
+	}
+	if _, ok := s.PublishedDiagnostics("file:///p/[id].tsx"); !ok {
+		t.Fatal("published diagnostics not found")
+	}
+}

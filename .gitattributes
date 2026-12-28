@@ -1,0 +1,4 @@
+# Sources are embedded and compared byte for byte in tests: no CRLF on Windows.
+* text=auto eol=lf
+*.png binary
+*.gif binary

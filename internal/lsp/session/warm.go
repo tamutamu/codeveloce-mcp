@@ -2,11 +2,11 @@ package session
 
 import (
 	"encoding/json"
-	"net/url"
 	"os"
 	"strings"
 	"time"
 
+	"github.com/tamutamu/codeveloce-mcp/internal/fileuri"
 	"github.com/tamutamu/codeveloce-mcp/internal/lsp/transport"
 )
 
@@ -146,14 +146,14 @@ func changesContent(method string, params any, since time.Time) bool {
 		if json.Unmarshal(b, &p) != nil {
 			return true
 		}
-		u, err := url.Parse(p.TextDocument.URI)
-		if err != nil || u.Scheme != "file" {
+		path, ok := fileuri.ToPath(p.TextDocument.URI)
+		if !ok {
 			return true
 		}
 		// File timestamps can lag the clock (coarse filesystem time): a
 		// write right after the analysis started may carry an earlier
 		// mtime. Stopping for an unchanged file only costs the warm cache.
-		info, err := os.Stat(u.Path)
+		info, err := os.Stat(path)
 		return err != nil || !info.ModTime().Before(since.Add(-mtimeSlack))
 	}
 	return false

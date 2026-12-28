@@ -28,10 +28,11 @@ type reviewFinding struct {
 }
 
 type reviewReport struct {
-	root                string
+	root, base          string
 	head, cur           map[string][]string // path -> lines; nil when the file is absent
 	warnings            []string
 	errors, uses, tests []reviewFinding
+	unconfigured        []reviewFinding // errors of files no tsconfig includes
 	seen                map[reviewFinding]bool
 	checked             map[string]bool
 	existing            int
@@ -44,7 +45,10 @@ func (r *reviewReport) warn(message string) {
 }
 
 func (r *reviewReport) result(files reviewFiles, limit int) map[string]any {
-	findings := slices.Concat(r.errors, r.uses, r.tests)
+	findings := slices.Concat(r.errors, r.uses, r.tests, r.unconfigured)
+	if findings == nil {
+		findings = []reviewFinding{}
+	}
 	truncated := len(findings) > limit
 	if truncated {
 		r.warn(fmt.Sprintf("%d more findings; increase limit", len(findings)-limit))
@@ -72,11 +76,11 @@ func (e *Engine) ReviewChanges(ctx context.Context, in map[string]any) (map[stri
 	if err != nil {
 		return nil, err
 	}
-	files, paths, err := reviewStatus(ctx, e.WS.Root(), e.reviewable)
+	files, paths, err := reviewStatus(ctx, e.WS.Root(), e.Base, e.reviewable)
 	if err != nil {
 		return nil, err
 	}
-	r := &reviewReport{root: e.WS.Root(), head: map[string][]string{}, cur: map[string][]string{}, seen: map[reviewFinding]bool{}, checked: map[string]bool{}}
+	r := &reviewReport{root: e.WS.Root(), base: e.base(), head: map[string][]string{}, cur: map[string][]string{}, seen: map[reviewFinding]bool{}, checked: map[string]bool{}}
 	if len(paths) == 0 {
 		return r.result(files, limit), nil
 	}
@@ -165,6 +169,14 @@ func (e *Engine) ReviewChanges(ctx context.Context, in map[string]any) (map[stri
 
 	e.OverlayMu.RLock()
 	defer e.OverlayMu.RUnlock()
+	for _, d := range slices.Concat(removed, current[:min(len(current), max(0, reviewMaxDeclarations-len(removed)))]) {
+		p, _ := language.FromPath(d.path)
+		if s, err := e.Sessions.ForPath(p.SessionKey, d.path); p.SessionKey == "go" && err == nil {
+			if warning := e.uncheckedGoUses(ctx, p, s.Root(), identifierOfSegment(d.name)); warning != "" {
+				r.warn(warning)
+			}
+		}
+	}
 	for i, d := range current {
 		if i+len(removed) >= reviewMaxDeclarations {
 			r.warn(fmt.Sprintf("only the first %d changed declarations were inspected", reviewMaxDeclarations))
@@ -187,7 +199,7 @@ func (e *Engine) reviewable(rel string) bool {
 // diff reads the line ranges the change touched on each side. ok is false
 // when there is no HEAD to compare with.
 func (r *reviewReport) diff(ctx context.Context) (old, cur map[string][]lineRange, ok bool) {
-	out, err := gitOutput(ctx, r.root, "-c", "core.quotePath=false", "diff", "-U0", "--no-color", "--no-ext-diff", "--relative", "--no-renames", "HEAD", "--")
+	out, err := gitOutput(ctx, r.root, "-c", "core.quotePath=false", "diff", "-U0", "--no-color", "--no-ext-diff", "--relative", "--no-renames", r.base, "--")
 	if err != nil {
 		r.warn("HEAD unavailable; every declaration of the changed files is treated as new")
 		return nil, nil, false
@@ -229,6 +241,12 @@ func (r *reviewReport) diagnostics(ctx context.Context, e *Engine, changed map[s
 			kind = "current_error"
 		}
 		r.errors = append(r.errors, reviewFinding{kind, d.Path, d.Range.Start.Line, d.Range.Start.Column, d.Message})
+	}
+	outside, _ := out["outside_project"].([]core.Diagnostic)
+	for _, d := range outside {
+		if d.Severity == "error" {
+			r.unconfigured = append(r.unconfigured, reviewFinding{"unconfigured_error", d.Path, d.Range.Start.Line, d.Range.Start.Column, d.Message})
+		}
 	}
 }
 
@@ -429,7 +447,9 @@ func (r *reviewReport) relatedNow(ctx context.Context, e *Engine, d reviewSymbol
 		if name == "find_implementations" {
 			capability, kind = "implementation", "implementation"
 		}
-		args := map[string]any{"path": d.path, "line": pos.Line, "column": pos.Column, "relation_view": "lines"}
+		// Only the positions are read: no quoted lines, no project-wide text
+		// search per declaration.
+		args := map[string]any{"path": d.path, "line": pos.Line, "column": pos.Column, AnswerOnly: true}
 		out, err := e.Relationship(ctx, name, "textDocument/"+capability, capability, args)
 		if err != nil {
 			r.warn(d.name + " " + name + ": " + err.Error())
@@ -497,7 +517,7 @@ func (r *reviewReport) headLines(ctx context.Context, path string) []string {
 		return lines
 	}
 	var lines []string
-	if out, err := gitOutput(ctx, r.root, "show", "HEAD:./"+filepath.ToSlash(path)); err == nil {
+	if out, err := gitOutput(ctx, r.root, "show", r.base+":./"+filepath.ToSlash(path)); err == nil {
 		lines = splitLines(out)
 	}
 	r.head[path] = lines

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"testing"
 )
 
@@ -92,7 +93,8 @@ func TestCopyBinaryReplacesOlderCopy(t *testing.T) {
 	if err != nil || string(got) != "new" {
 		t.Fatalf("dst = %q, %v", got, err)
 	}
-	if info, _ := os.Stat(dst); info.Mode().Perm()&0o100 == 0 {
+	// Windows has no execute bit.
+	if info, _ := os.Stat(dst); runtime.GOOS != "windows" && info.Mode().Perm()&0o100 == 0 {
 		t.Fatalf("dst not executable: %v", info.Mode())
 	}
 	if entries, _ := os.ReadDir(filepath.Dir(dst)); len(entries) != 1 {

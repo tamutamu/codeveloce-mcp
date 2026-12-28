@@ -202,6 +202,11 @@ func checkAfterEdit(ctx context.Context, session *mcp.ServerSession, engine *too
 	if err != nil {
 		return readableError(def.name, err)
 	}
+	if outside, _ := out["outside_project"].([]core.Diagnostic); len(outside) > 0 && len(originals) > 0 && engine != nil {
+		filtered := map[string]any{"diagnostics": outside}
+		dropUnrelated(filtered, names, changedLines(engine, originals))
+		out["outside_project"] = filtered["diagnostics"]
+	}
 	if len(originals) > 0 && engine != nil {
 		if suspects := dropUnrelated(out, names, changedLines(engine, originals)); len(suspects) > 0 {
 			if before, ok := engine.DiagnosticsWithContent(ctx, originals, suspects); ok {

@@ -17,6 +17,7 @@ import (
 
 	"github.com/tamutamu/codeveloce-mcp/internal/config"
 	"github.com/tamutamu/codeveloce-mcp/internal/core"
+	"github.com/tamutamu/codeveloce-mcp/internal/fileuri"
 	"github.com/tamutamu/codeveloce-mcp/internal/lsp/protocol"
 	"github.com/tamutamu/codeveloce-mcp/internal/lsp/transport"
 	"github.com/tamutamu/codeveloce-mcp/internal/managedlsp"
@@ -266,7 +267,7 @@ func (s *Session) initializationParams() map[string]any {
 			initOpts[k] = v
 		}
 		return map[string]any{
-			"rootUri": fileURI(sessionRoot),
+			"rootUri": fileuri.FromPath(sessionRoot),
 			"capabilities": map[string]any{
 				"workspace": map[string]any{"configuration": true},
 				"textDocument": map[string]any{
@@ -281,8 +282,8 @@ func (s *Session) initializationParams() map[string]any {
 	params := map[string]any{
 		"processId":        nil,
 		"clientInfo":       map[string]string{"name": "codeveloce-mcp"},
-		"rootUri":          fileURI(sessionRoot),
-		"workspaceFolders": []map[string]string{{"uri": fileURI(sessionRoot), "name": "workspace"}},
+		"rootUri":          fileuri.FromPath(sessionRoot),
+		"workspaceFolders": []map[string]string{{"uri": fileuri.FromPath(sessionRoot), "name": "workspace"}},
 		"capabilities":     s.clientCapabilities(),
 		"general":          map[string]any{"positionEncodings": []string{"utf-8", "utf-16", "utf-32"}},
 	}
@@ -332,7 +333,7 @@ func (s *Session) Capabilities() protocol.Capabilities {
 func (s *Session) Diagnostics(uri string) []protocol.Diagnostic {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return append([]protocol.Diagnostic(nil), s.diagnostics[uri].Diagnostics...)
+	return append([]protocol.Diagnostic(nil), s.diagnostics[fileuri.Key(uri)].Diagnostics...)
 }
 
 // PublishedDiagnostics returns the last push for uri with its version and
@@ -340,7 +341,7 @@ func (s *Session) Diagnostics(uri string) []protocol.Diagnostic {
 func (s *Session) PublishedDiagnostics(uri string) (Published, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	p, ok := s.diagnostics[uri]
+	p, ok := s.diagnostics[fileuri.Key(uri)]
 	p.Diagnostics = append([]protocol.Diagnostic(nil), p.Diagnostics...)
 	return p, ok
 }
@@ -415,7 +416,7 @@ func (s *Session) serverRequest(_ context.Context, m transport.Message) (any, *t
 		}
 		return out, nil
 	case "workspace/workspaceFolders":
-		return []map[string]string{{"uri": fileURI(s.root), "name": "workspace"}}, nil
+		return []map[string]string{{"uri": fileuri.FromPath(s.root), "name": "workspace"}}, nil
 	case "workspace/applyEdit":
 		var p struct {
 			Edit protocol.WorkspaceEdit `json:"edit"`
@@ -476,12 +477,11 @@ func (s *Session) notification(m transport.Message) {
 			version = *p.Version
 		}
 		s.mu.Lock()
-		s.diagnostics[p.URI] = Published{Diagnostics: p.Diagnostics, Version: version, At: time.Now()}
+		s.diagnostics[fileuri.Key(p.URI)] = Published{Diagnostics: p.Diagnostics, Version: version, At: time.Now()}
 		s.lastPublish = time.Now()
 		s.mu.Unlock()
 	}
 }
-func fileURI(path string) string { return "file://" + path }
 
 // clientCapabilities adds what one server needs on top of the common set.
 // Pyright offers pull diagnostics only through dynamic registration; with it

@@ -2,10 +2,11 @@ package tools
 
 import (
 	"context"
-	"fmt"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -20,6 +21,15 @@ func TestReviewPriorities(t *testing.T) {
 	f := out["findings"].([]reviewFinding)
 	if len(f) != 2 || f[0].Kind != "new_error" || f[1].Kind != "use" || !out["meta"].(core.Meta).Truncated {
 		t.Fatalf("%v", out)
+	}
+}
+
+// A client that iterates over findings must not get null.
+func TestReviewWithoutFindingsIsAnEmptyList(t *testing.T) {
+	r := reviewReport{}
+	encoded, err := json.Marshal(r.result(reviewFiles{}, 50)["findings"])
+	if err != nil || string(encoded) != "[]" {
+		t.Fatalf("findings = %s, %v", encoded, err)
 	}
 }
 
@@ -176,7 +186,7 @@ func reviewScenario(t *testing.T, fx reviewFixture) {
 	if fx.profile == "typescript-javascript" || fx.profile == "python" {
 		wantExisting = 0
 	}
-	if want := fmt.Sprintf("{[%s] [%s] [%s]}", fx.api, fx.api, fx.newFile); fmt.Sprint(status) != want || !has(f, "use", fx.use) || !has(f, "test", fx.test) || len(f) != 2 || out["preexisting_errors"] != wantExisting {
+	if want := (reviewFiles{Staged: []string{fx.api}, Unstaged: []string{fx.api}, Untracked: []string{fx.newFile}}); !reflect.DeepEqual(status, want) || !has(f, "use", fx.use) || !has(f, "test", fx.test) || len(f) != 2 || out["preexisting_errors"] != wantExisting {
 		t.Fatal("body change:", out)
 	}
 	write(fx.api, strings.Replace(api, fx.signature[0], fx.signature[1], 1))

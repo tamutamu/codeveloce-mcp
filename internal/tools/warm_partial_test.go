@@ -56,12 +56,12 @@ func TestProjectCandidatesAreCachedUntilAFileChanges(t *testing.T) {
 	}
 	e := New(ws, config.Runtime{})
 	p, _ := language.ForLanguage("typescript")
-	first, err := e.projectCandidates(context.Background(), p, root, "target", false, false)
+	first, err := e.projectCandidates(context.Background(), p, root, "target", false)
 	if err != nil || len(first) != 1 {
 		t.Fatalf("first = %v, %v", first, err)
 	}
 	reads := candidateReads.Load()
-	again, err := e.projectCandidates(context.Background(), p, root, "target", false, false)
+	again, err := e.projectCandidates(context.Background(), p, root, "target", false)
 	if err != nil || len(again) != 1 {
 		t.Fatalf("again = %v, %v", again, err)
 	}
@@ -73,7 +73,7 @@ func TestProjectCandidatesAreCachedUntilAFileChanges(t *testing.T) {
 	if err := os.Chtimes(filepath.Join(root, "b.ts"), future, future); err != nil {
 		t.Fatal(err)
 	}
-	changed, err := e.projectCandidates(context.Background(), p, root, "target", false, false)
+	changed, err := e.projectCandidates(context.Background(), p, root, "target", false)
 	if err != nil || len(changed) != 2 {
 		t.Fatalf("after an edit = %v, %v", changed, err)
 	}

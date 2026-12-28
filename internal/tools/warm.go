@@ -210,14 +210,7 @@ func (e *Engine) warmNameForPosition(ctx context.Context, p language.Profile, s 
 // rename immediately after the first didOpen. The scan is bounded and fails
 // closed; semantic results still come exclusively from the language server.
 func (e *Engine) warmProjectSymbolCandidates(ctx context.Context, p language.Profile, s *session.Session, name string) error {
-	return e.warmProjectCandidates(ctx, p, s, name, false, false)
-}
-
-// warmProjectTestCandidates opens only test files that mention the symbol.
-// A TypeScript build project already contains production files and excludes
-// tests, so opening every production file only slows the reference query.
-func (e *Engine) warmProjectTestCandidates(ctx context.Context, p language.Profile, s *session.Session, name string) error {
-	return e.warmProjectCandidates(ctx, p, s, name, false, true)
+	return e.warmProjectCandidates(ctx, p, s, name, false)
 }
 
 func isProjectTestFile(rel string) bool {
@@ -236,11 +229,11 @@ func isProjectTestFile(rel string) bool {
 	return false
 }
 
-func (e *Engine) warmProjectCandidates(ctx context.Context, p language.Profile, s *session.Session, name string, ignoreCase, onlyTests bool) error {
-	if s.SeesWholeWorkspace() {
+func (e *Engine) warmProjectCandidates(ctx context.Context, p language.Profile, s *session.Session, name string, ignoreCase bool) error {
+	if s.SeesWholeWorkspace() && !pyrightScoped(s.Root()) {
 		return nil
 	}
-	candidates, err := e.projectCandidates(ctx, p, s.Root(), name, ignoreCase, onlyTests)
+	candidates, err := e.projectCandidates(ctx, p, s.Root(), name, ignoreCase)
 	if err != nil {
 		return err
 	}
@@ -265,7 +258,7 @@ func (e *Engine) openCandidates(ctx context.Context, s *session.Session, candida
 // projectCandidates lists source files under a language-server root that
 // contain name. It reads files only; no language server is started, so a
 // search can skip a monorepo subproject that cannot contain the declaration.
-func (e *Engine) projectCandidates(ctx context.Context, p language.Profile, serverRoot, name string, ignoreCase, onlyTests bool) ([]projectCandidate, error) {
+func (e *Engine) projectCandidates(ctx context.Context, p language.Profile, serverRoot, name string, ignoreCase bool) ([]projectCandidate, error) {
 	if name == "" || !projectWarmSupported(p) {
 		return nil, nil
 	}
@@ -276,10 +269,10 @@ func (e *Engine) projectCandidates(ctx context.Context, p language.Profile, serv
 	if _, err := e.WS.Relative(root); err != nil {
 		return nil, core.WithCause(core.InvalidPath, "project warm-up language-server root escapes the workspace", err)
 	}
-	key := fmt.Sprintf("%s\x00%s\x00%s\x00%v\x00%v", p.SessionKey, root, name, ignoreCase, onlyTests)
+	key := fmt.Sprintf("%s\x00%s\x00%s\x00%v", p.SessionKey, root, name, ignoreCase)
 	if cached, ok := e.candidateCache.Load(key); ok {
 		entry := cached.(candidateEntry)
-		if e.treeUnchanged(ctx, p, root, onlyTests, entry) {
+		if e.treeUnchanged(ctx, p, root, entry) {
 			return entry.candidates, nil
 		}
 	}
@@ -299,7 +292,7 @@ func (e *Engine) projectCandidates(ctx context.Context, p language.Profile, serv
 			return err
 		}
 		if entry.IsDir() {
-			if path != root && workspaceListExcludedDirs[entry.Name()] {
+			if path != root && e.skipSourceDir(path) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -314,9 +307,6 @@ func (e *Engine) projectCandidates(ctx context.Context, p language.Profile, serv
 		rel = filepath.ToSlash(rel)
 		candidateProfile, err := language.FromPath(rel)
 		if err != nil || candidateProfile.SessionKey != p.SessionKey {
-			return nil
-		}
-		if onlyTests && !isProjectTestFile(rel) {
 			return nil
 		}
 		filesScanned++
@@ -372,7 +362,7 @@ var candidateReads atomic.Int64
 
 // treeUnchanged stats (does not read) the same files a candidate walk would
 // read. Any new, deleted or modified file invalidates the cached list.
-func (e *Engine) treeUnchanged(ctx context.Context, p language.Profile, root string, onlyTests bool, cached candidateEntry) bool {
+func (e *Engine) treeUnchanged(ctx context.Context, p language.Profile, root string, cached candidateEntry) bool {
 	files := 0
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -382,7 +372,7 @@ func (e *Engine) treeUnchanged(ctx context.Context, p language.Profile, root str
 			return err
 		}
 		if entry.IsDir() {
-			if path != root && workspaceListExcludedDirs[entry.Name()] {
+			if path != root && e.skipSourceDir(path) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -392,9 +382,6 @@ func (e *Engine) treeUnchanged(ctx context.Context, p language.Profile, root str
 		}
 		candidateProfile, err := language.FromPath(entry.Name())
 		if err != nil || candidateProfile.SessionKey != p.SessionKey {
-			return nil
-		}
-		if onlyTests && !isProjectTestFile(entry.Name()) {
 			return nil
 		}
 		files++
