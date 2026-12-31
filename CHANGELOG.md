@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`check_errors` answered “0 errors” for changes that broke other files** (also in earlier releases; `review_changes` and the check after `rename_symbol` use the same code), in these cases:
+  - the workspace is a folder inside the Git repository, or `diff.noprefix` / `diff.mnemonicPrefix` is set: importers whose types broke were skipped as unaffected (TypeScript, Python);
+  - a TypeScript or Python file was moved: the importers that still use the old path were counted as errors from before the change, or not checked at all when the move was staged;
+  - a changed file has a name outside ASCII, such as Japanese, and `core.quotepath` has its default value: the file was skipped.
+- HTML reports written by codeveloce no longer count as changed files.
+
 ### Changed
 
 - **`visualize_changes` now writes a report for people, not only a diff.** The page opens with what the agent did, why, where to look and what it did not verify, and shows apart from that what codeveloce checked: compile errors, uses left unchanged, related tests, and lines on which only a name changed. `what` and `why` are required to write the page. Headings are Japanese when the text is.

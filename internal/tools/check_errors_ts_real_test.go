@@ -448,3 +448,91 @@ func TestRealCheckErrorsSkipsPythonImportersWhoseImportsKeptTheirType(t *testing
 		t.Fatalf("field rename: diagnostics %+v", diags)
 	}
 }
+
+// What Git prints for a change depends on the folder it runs in, the file
+// names and the user's configuration. Each of these cases once made
+// check_errors answer "0 errors" for an importer that no longer compiled.
+func TestRealCheckErrorsFindsBrokenImportersWhateverGitPrints(t *testing.T) {
+	const (
+		text   = "export function name(id: number): string {\n  return 'u' + id\n}\n"
+		number = "export function name(id: number): number {\n  return id\n}\n"
+	)
+	for _, c := range []struct {
+		name, file, config string
+		change             func(root string) error
+	}{
+		{"subfolder", "store", "", nil},
+		{"mnemonic prefix", "store", "diff.mnemonicPrefix", nil},
+		{"no prefix", "store", "diff.noprefix", nil},
+		{"quoted name", "設定", "core.quotepath", nil},
+		{"moved", "store", "", func(root string) error {
+			return os.Rename(filepath.Join(root, "src/store.ts"), filepath.Join(root, "src/moved.ts"))
+		}},
+		{"deleted", "store", "", func(root string) error { return os.Remove(filepath.Join(root, "src/store.ts")) }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e, root := assistEngine(t, map[string]string{
+				"tsconfig.json":         `{"compilerOptions":{"strict":true,"module":"commonjs"},"include":["src"]}`,
+				"src/" + c.file + ".ts": text,
+				"src/use.ts":            "import { name } from './" + c.file + "'\nexport const a: string = name(1)\n",
+			}, "typescript-javascript", "typescript-language-server", "--stdio")
+			// The repository starts above the workspace.
+			setup := [][]string{{"init", "-q"}, {"add", filepath.Base(root)}, {"-c", "user.email=t@example.com", "-c", "user.name=t", "-c", "commit.gpgsign=false", "commit", "-qm", "init"}}
+			if c.config != "" {
+				setup = append(setup, []string{"config", c.config, "true"})
+			}
+			for _, args := range setup {
+				if out, err := exec.Command("git", append([]string{"-C", filepath.Dir(root)}, args...)...).CombinedOutput(); err != nil {
+					t.Fatalf("git %v: %v\n%s", args, err, out)
+				}
+			}
+			if c.change == nil {
+				c.change = func(root string) error {
+					return os.WriteFile(filepath.Join(root, "src", c.file+".ts"), []byte(number), 0o644)
+				}
+			}
+			if err := c.change(root); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+			defer cancel()
+			for range 2 { // the second check starts from what the first left on the server
+				got, err := e.CheckErrors(ctx, map[string]any{})
+				if err != nil {
+					t.Fatalf("check_errors: %v", err)
+				}
+				if ds := got["diagnostics"].([]core.Diagnostic); len(ds) != 1 || ds[0].Path != "src/use.ts" {
+					t.Fatalf("diagnostics = %+v, want one in src/use.ts", ds)
+				}
+			}
+		})
+	}
+}
+
+func TestRealCheckErrorsFindsImportersOfMovedPythonModule(t *testing.T) {
+	e, root := assistEngine(t, map[string]string{
+		"pyproject.toml":  "[tool.pyright]\n",
+		"pkg/__init__.py": "",
+		"pkg/store.py":    "def name(id: int) -> str:\n    return 'u'\n",
+		"pkg/use.py":      "from pkg.store import name\n\na: str = name(1)\n",
+	}, "python", "pyright-langserver", "--stdio")
+	for _, args := range [][]string{{"init", "-q"}, {"add", "-A"}, {"-c", "user.email=t@example.com", "-c", "user.name=t", "-c", "commit.gpgsign=false", "commit", "-qm", "init"}} {
+		if out, err := exec.Command("git", append([]string{"-C", root}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	defer cancel()
+	if err := os.Rename(filepath.Join(root, "pkg/store.py"), filepath.Join(root, "pkg/moved.py")); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		got, err := e.CheckErrors(ctx, map[string]any{})
+		if err != nil {
+			t.Fatalf("check_errors: %v", err)
+		}
+		if ds := got["diagnostics"].([]core.Diagnostic); len(ds) == 0 || ds[0].Path != "pkg/use.py" {
+			t.Fatalf("diagnostics = %+v, want one in pkg/use.py", ds)
+		}
+	}
+}
