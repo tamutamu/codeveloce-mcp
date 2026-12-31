@@ -153,3 +153,11 @@ func TestRealChangeReportListsWhatWasMissed(t *testing.T) {
 		t.Error("the report's own result is not a partial list")
 	}
 }
+
+func TestFileWithAnErrorIsNotMarkedNameOnly(t *testing.T) {
+	files := []changeFile{{Path: "a.ts", RenameOnly: true}, {Path: "b.ts", RenameOnly: true}}
+	changeChecks{Errors: []changeFinding{{Path: "b.ts", Line: 3}}}.keepErrorFiles(files)
+	if !files[0].RenameOnly || files[1].RenameOnly {
+		t.Fatalf("name only = %v, %v; want true, false", files[0].RenameOnly, files[1].RenameOnly)
+	}
+}

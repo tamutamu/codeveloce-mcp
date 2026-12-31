@@ -76,6 +76,16 @@ func reviewReportedFiles(ctx context.Context, e *tools.Engine, files []changeFil
 	return checks
 }
 
+// keepErrorFiles takes the "name only" mark, which says a file can be skipped,
+// from files with an error.
+func (c changeChecks) keepErrorFiles(files []changeFile) {
+	for i := range files {
+		if slices.ContainsFunc(c.Errors, func(f changeFinding) bool { return f.Path == files[i].Path }) {
+			files[i].RenameOnly = false
+		}
+	}
+}
+
 // summary tells the agent what the page shows, so that it can fix it first.
 func (c changeChecks) summary() string {
 	if c.Problem != "" {

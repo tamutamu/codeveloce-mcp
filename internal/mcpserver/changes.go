@@ -219,6 +219,7 @@ func (s *changeStore) run(ctx context.Context, e *tools.Engine, in map[string]an
 	report.Text = reportText(args.What + args.Why)
 	report.Renames = groupRenames(report.Files)
 	report.Checks = reviewReportedFiles(whole, e, report.Files)
+	report.Checks.keepErrorFiles(report.Files)
 	var buf bytes.Buffer
 	if err := changesTemplate.Execute(&buf, report); err != nil {
 		return nil, err
