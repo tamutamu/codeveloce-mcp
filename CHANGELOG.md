@@ -8,16 +8,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.22.0] - 2027-01-01
+
 ### Fixed
 
 - **`check_errors` answered “0 errors” for changes that broke other files** (also in earlier releases; `review_changes` and the check after `rename_symbol` use the same code), in these cases:
   - the workspace is a folder inside the Git repository, or `diff.noprefix` / `diff.mnemonicPrefix` is set: importers whose types broke were skipped as unaffected (TypeScript, Python);
   - a TypeScript or Python file was moved: the importers that still use the old path were counted as errors from before the change, or not checked at all when the move was staged;
   - a changed file has a name outside ASCII, such as Japanese, and `core.quotepath` has its default value: the file was skipped.
+- TypeScript: `find_implementations` left out classes without a name of their own, such as `const X = class extends Base` and `export default class implements Runner` (also in earlier releases).
 - HTML reports written by codeveloce no longer count as changed files.
 
 ### Changed
 
+- `find_implementations` says what its list covers. For Go it names what gopls leaves out: types declared inside a function of another package, and files behind build tags.
 - **`visualize_changes` now writes a report for people, not only a diff.** The page opens with what the agent did, why, where to look and what it did not verify, and shows apart from that what codeveloce checked: compile errors, uses left unchanged, related tests, and lines on which only a name changed. `what` and `why` are required to write the page. Headings are Japanese when the text is.
 
 ## [0.21.2] - 2026-12-28
@@ -530,7 +534,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   exposing symbol search, definitions, references, implementations, type
   definitions, declarations, call hierarchy, type hierarchy, and diagnostics.
 
-[Unreleased]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.21.2...HEAD
+[Unreleased]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.22.0...HEAD
+[0.22.0]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.21.2...v0.22.0
 [0.21.2]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.21.1...v0.21.2
 [0.21.1]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.21.0...v0.21.1
 [0.21.0]: https://github.com/tamutamu/codeveloce-mcp/compare/v0.20.0...v0.21.0

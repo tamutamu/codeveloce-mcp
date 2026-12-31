@@ -638,3 +638,39 @@ func TestRenderNamesChangedDependencies(t *testing.T) {
 		t.Errorf("review:\n%s", text)
 	}
 }
+
+func TestClassNameFromPreview(t *testing.T) {
+	for line, want := range map[string]string{
+		"export class LinearRouter<T> implements Router<T> {":      "LinearRouter",
+		"  const WithExport = class<T> extends RegExpRouter<T> {":  "WithExport",
+		"export const Direct: Ctor = class implements Runner {":    "Direct",
+		"export const Named = class Inner extends Base<string> {}": "Inner",
+		"export default class implements Runner {":                 "unnamed class",
+		"export default class extends Base {":                      "unnamed class",
+		"const runner: Runner = {":                                 "",
+	} {
+		if got := classNameFromPreview(line); got != want {
+			t.Errorf("classNameFromPreview(%q) = %q, want %q", line, got, want)
+		}
+	}
+}
+
+func TestImplementationListSaysWhatItCovers(t *testing.T) {
+	for _, c := range []struct {
+		path string
+		meta core.Meta
+		want string
+	}{
+		{"src/a.ts", core.Meta{Complete: true}, "Complete list of the classes"},
+		{"a/a.go", core.Meta{Complete: true}, "Not covered: types declared inside a function of another package"},
+		{"src/a.ts", core.Meta{Warnings: []string{"2 files not loaded"}}, ""},
+	} {
+		text, _ := renderAgentSourceResponse("find_implementations", map[string]any{
+			"locations": []map[string]any{{"path": c.path, "range": map[string]any{"start": map[string]any{"line": float64(1), "column": float64(1)}}}},
+			"meta":      c.meta,
+		})
+		if c.want == "" && strings.Contains(text, "Complete list") || !strings.Contains(text, c.want) {
+			t.Errorf("%s %+v:\n%s", c.path, c.meta, text)
+		}
+	}
+}

@@ -11,11 +11,15 @@ import (
 
 // tsserver answers textDocument/implementation with two kinds of location.
 // A class that implements the interface is reported on that class's name.
+// A class without a name is reported on its first word: `const X = class
+// extends Base`, `export default class implements Runner`.
 // An object literal typed as the interface is reported on its opening brace.
 // A type position such as `runners: Runner[] = []` is reported on the value,
 // or on the interface name itself. Those are uses, and an agent that has to
 // throw them out rereads the files.
 var classOrEnumName = regexp.MustCompile(`\b(?:class|enum)\s+([A-Za-z_$][A-Za-z0-9_$]*)`)
+
+var unnamedClass = regexp.MustCompile(`^(?:@|(?:export\s+default\s+)?(?:abstract\s+)?class\b)`)
 
 func (e *Engine) keepTypeScriptClassImplementations(locs []core.Location) []core.Location {
 	linesOf := map[string][]string{}
@@ -40,7 +44,7 @@ func (e *Engine) keepTypeScriptClassImplementations(locs []core.Location) []core
 			continue
 		}
 		line := strings.TrimSuffix(lines[idx], "\r")
-		if !cursorOnClassOrEnum(line, loc.Range.Start.Column) && !cursorOnObjectLiteral(line, loc.Range.Start.Column) {
+		if !cursorOnClassOrEnum(line, loc.Range.Start.Column) && !cursorOnObjectLiteral(line, loc.Range.Start.Column) && !cursorOnUnnamedClass(line, loc.Range.Start.Column) {
 			continue
 		}
 		kept = append(kept, loc)
@@ -56,6 +60,12 @@ func cursorOnObjectLiteral(line string, column int) bool {
 		return false
 	}
 	return !strings.HasPrefix(string(runes[column-1:]), "{}")
+}
+
+// cursorOnUnnamedClass reports whether a one-based column starts a class.
+func cursorOnUnnamedClass(line string, column int) bool {
+	runes := []rune(line)
+	return column >= 1 && column <= len(runes) && unnamedClass.MatchString(string(runes[column-1:]))
 }
 
 // cursorOnClassOrEnum reports whether a one-based column sits on a class or

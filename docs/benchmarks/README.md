@@ -61,13 +61,15 @@ CLAUDE_AB_OUTPUT=~/agent-ab/hono python3 docs/benchmarks/compare_claude.py --sum
 
 ## Cost
 
+The Go tasks need a lot of disk: each clone of Hugo is built from its own path, so the build cache is never reused and grows by about 1 GB per session until the run ends. If a run is killed, delete `$CLAUDE_AB_OUTPUT/cache` yourself. The Hono tasks need about 1 GB in total.
+
 A session costs $0.05–0.40 with `claude-sonnet-5-5`. The Hono set (13 tasks × 3 arms × 2 laps, 78 sessions) cost about $6 and took 30 minutes of session time; the Hugo set is about three times that.
 
 ## Reading the result
 
 - The agent decides whether to call a tool. `sessions_calling` in the summary is the number of sessions in which it called the MCP or the LSP tool at least once; a task where it called neither measures only run-to-run variation.
 - Two laps per task is a small sample. Single slow runs move the totals; the reports list them.
-- Reports: [Claude Code runs](claude-hono-2026-12-04.md), [18 December runs](claude-2026-12-18.md), [older Codex runs](history.md).
+- Reports: [comparison with Serena, the numbers in the top-level README](serena-2027-01-01.md), [Claude Code runs](claude-hono-2026-12-04.md), [18 December runs](claude-2026-12-18.md), [older Codex runs](history.md).
 
 ## Skills + CLI comparison
 
