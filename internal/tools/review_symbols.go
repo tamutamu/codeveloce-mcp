@@ -3,6 +3,7 @@ package tools
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,6 +15,20 @@ import (
 type lineRange struct{ start, end int }
 
 func (r lineRange) overlaps(start, end int) bool { return r.start <= end && start <= r.end }
+
+// diffRanges returns the changed line ranges against HEAD by path relative to
+// root, which may be a folder inside the repository. The options undo what a
+// user's Git configuration changes in the paths of a diff.
+func diffRanges(ctx context.Context, root string, rels ...string) (old, cur map[string][]lineRange, err error) {
+	args := []string{"-c", "core.quotePath=false", "--literal-pathspecs", "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv",
+		"--src-prefix=a/", "--dst-prefix=b/", "--relative", "--no-renames", "HEAD", "--"}
+	out, err := gitOutput(ctx, root, append(args, rels...)...)
+	if err != nil {
+		return nil, nil, err
+	}
+	old, cur = parseDiffHunks(out)
+	return old, cur, nil
+}
 
 // parseDiffHunks reads `git diff -U0` and returns, per path, the lines the
 // change removed from HEAD (old) and the lines it wrote now (cur). A hunk that

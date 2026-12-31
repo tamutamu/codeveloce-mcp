@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"os/exec"
@@ -179,6 +180,7 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 	var found []core.Diagnostic
 	warnings := impact.warnings
 	var pull, push, deleted []job
+	filesDeleted := map[string]bool{} // by session key
 	var buildTagged []string
 	taggedDependents := 0
 	isDependentFile := make(map[string]bool, len(dependents))
@@ -220,6 +222,7 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 				// Deleted by the change: nothing to check in it, but the
 				// baseline must see it as it was, or its importers' errors
 				// all look new (not for TypeScript: see tsDeleted).
+				filesDeleted[p.SessionKey] = true
 				if !tsDeleted(filepath.Join(e.WS.Root(), rel), p.SessionKey) {
 					deleted = append(deleted, job{rel: rel, full: filepath.Join(e.WS.Root(), rel), languageID: p.LanguageID, key: p.SessionKey, s: s})
 				}
@@ -493,6 +496,12 @@ func (e *Engine) CheckErrors(ctx context.Context, in map[string]any) (map[string
 			if byDependency[d.Path] {
 				continue
 			}
+			if filesDeleted[j.key] && j.key != "go" && isDependent[d.Path] {
+				// Only gopls resolves an import to a file that is no longer
+				// on disk: with the others, an import that a move or a
+				// deletion broke would pass for an error from before.
+				continue
+			}
 			if isDependent[d.Path] {
 				suspects = append(suspects, j)
 			} else {
@@ -656,20 +665,36 @@ func (e *Engine) freshDiagnostics(ctx context.Context, s *session.Session, path,
 func (e *Engine) changedFiles(ctx context.Context) ([]string, error) {
 	seen := map[string]bool{}
 	var out []string
-	for _, args := range [][]string{{"diff", "--name-only", "--relative", "HEAD"}, {"ls-files", "--others", "--exclude-standard"}} {
+	for _, args := range [][]string{{"diff", "--name-only", "--no-renames", "--relative", "-z", "HEAD"}, {"ls-files", "--others", "--exclude-standard", "-z"}} {
 		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", e.WS.Root()}, args...)...)
 		b, err := cmd.Output()
 		if err != nil {
 			return nil, core.NewError(core.InvalidArgument, "git could not list changed files; pass paths")
 		}
-		for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
-			if line != "" && !seen[line] {
+		for _, line := range strings.Split(string(b), "\x00") {
+			if line != "" && !seen[line] && !(args[0] == "ls-files" && isOwnReport(filepath.Join(e.WS.Root(), line))) {
 				seen[line] = true
 				out = append(out, line)
 			}
 		}
 	}
 	return out, nil
+}
+
+// isOwnReport tells whether an untracked file is a page visualize_code or
+// visualize_changes wrote. It is output, not a change to check.
+func isOwnReport(path string) bool {
+	if !strings.EqualFold(filepath.Ext(path), ".html") {
+		return false
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	head := make([]byte, 2048)
+	n, _ := io.ReadFull(f, head)
+	return strings.Contains(string(head[:n]), "· codeveloce</title>")
 }
 
 // DescribeSymbol returns the language server's signature, type and

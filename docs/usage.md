@@ -52,25 +52,32 @@ codeveloce-mcp shared stop      # stop them all
 
 ### Turn comparisons
 
-Ask the agent to capture a turn before making edits. `visualize_changes` saves a snapshot of the selected workspace files in server memory. Include the planned names of new files. After editing, use the returned ID in the same MCP session.
+Ask the agent for a report after it has changed your code, for example “make a change report I can open in the browser”. `visualize_changes` writes one HTML page. It opens with two cards and shows the full before/after comparison below them.
 
-```text
-visualize_changes(paths=["src/parser.go", "src/parser_test.go"])
-```
+- **Written by the AI**: what it did, why, the lines you should look at, and what it did not verify. `what` and `why` are required.
+- **Checked by codeveloce**: compile errors, lines that use something that changed and were left as they are, related tests (listed, not run), and lines on which only a name changed, which you can skip. This part comes from the language server and the text, not from the agent, so a missed caller shows up even when the agent wrote “done”. When the check could not run or is incomplete, the page says so.
+
+The agent writes the text in your language. The page's own headings are English, or Japanese when the text is Japanese.
 
 ```text
 visualize_changes(
-  base="<snapshot ID>", output="turn-1.html", title="Reject empty paths",
+  base="HEAD",
+  paths=["src/parser.go", "src/parser_test.go"],
+  output="parser-report.html",
+  what="Blank input is now rejected before parsing.",
+  why="It failed later with an unclear message. A default value was considered and rejected: it hid the mistake.",
+  unchecked="Not tried with input over 1 MB.",
   notes=[
-    {"path":"src/parser.go","side":"before","line":18,"title":"Original behavior","text":"An empty path reached the file loader."},
-    {"path":"src/parser.go","line":20,"title":"Decision","text":"Validate at the boundary so the caller gets a field-specific error."}
+    {"path":"src/parser.go","line":42,"title":"Reject blank input here","text":"Validate at the boundary so the caller gets a field-specific error."}
   ]
 )
 ```
 
-The agent selects and summarizes decisions from the conversation. Each note attaches to a one-based line in a changed file, defaulting to the after side. Left and right arrows follow the supplied note order. Select a file to browse the diff or expand unchanged lines. The report includes the full text on both sides.
+Each note attaches to a one-based line in a changed file, defaulting to the after side, and is listed under “Where to look”. Left and right arrows follow the supplied note order. Select a file to browse the diff or expand unchanged lines. The page includes the full text of the selected files on both sides.
 
-Capture a fresh snapshot at the start of each turn. MCP does not signal turn boundaries. The comparison includes any concurrent edits to selected files. The server keeps the latest 16 snapshots across connections, restricted to their originating session. Reconnecting or restarting requires a new snapshot. For a Git baseline use `visualize_changes(base="HEAD", paths=["src/parser.go"], output="head.html")`. This includes older uncommitted edits. Both modes require Git on PATH. Only HEAD mode needs a repository.
+`base="HEAD"` includes every uncommitted edit of the selected paths. For one turn only, call `visualize_changes(paths=[…])` before editing, with the planned names of new files, and pass the returned snapshot ID as `base` without `paths`. MCP does not signal turn boundaries. The comparison includes any concurrent edits to selected files. The server keeps the latest 16 snapshots across connections, restricted to their originating session. Reconnecting or restarting requires a new snapshot. The checks compare with the last commit in both modes and cover Go, TypeScript, JavaScript and Python. Both modes require Git on PATH. Without a repository, only the snapshot mode works and nothing is checked.
+
+To get a report after every larger change, add a line such as “After a change that touches several files, create a change report with visualize_changes” to your own `CLAUDE.md` or `AGENTS.md`.
 
 Limits are 40 paths, 256 KiB per UTF-8 file, 2 MiB per side, 50,000 combined lines in changed files and 100 notes. Use a new workspace-relative HTML path in an existing directory.
 

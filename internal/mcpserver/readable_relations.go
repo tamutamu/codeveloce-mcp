@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/tamutamu/codeveloce-mcp/internal/core"
+	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -327,6 +329,7 @@ func renderAgentSourceResponse(name string, data map[string]any) (string, bool) 
 	}
 	if name == "find_implementations" && !truncated {
 		output.WriteString("Each result implements the queried type, including through a base type or import alias.\n")
+		output.WriteString(implementationScope(items, data))
 	}
 	if name == "find_references" {
 		// Codex called the tool three times when the reply sounded like an
@@ -530,25 +533,42 @@ func renderAgentSourceResponse(name string, data map[string]any) (string, bool) 
 	return output.String(), true
 }
 
-// classNameFromPreview pulls the TypeScript/Java class identifier from a
-// matching line or declaration body when the LSP location has no name field.
-func classNameFromPreview(s string) string {
-	const marker = "class "
-	i := strings.Index(s, marker)
-	if i < 0 {
-		return ""
-	}
-	rest := s[i+len(marker):]
-	end := 0
-	for end < len(rest) {
-		c := rest[end]
-		if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '$' {
-			end++
-			continue
+// implementationScope says what a list of implementers covers. Without it
+// the agent searched again in all four benchmark sessions: for unnamed
+// classes in TypeScript, for local types and build tags in Go.
+func implementationScope(items []map[string]any, data map[string]any) string {
+	path, _ := items[0]["path"].(string)
+	switch filepath.Ext(path) {
+	case ".go":
+		return "Not covered: types declared inside a function of another package, and files behind build tags.\n"
+	case ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs":
+		if metaIndicatesComplete(data) {
+			return "Complete list of the classes, unnamed ones and those in functions included. Objects typed as it are listed too.\n"
 		}
-		break
 	}
-	return rest[:end]
+	return ""
+}
+
+var (
+	previewClass    = regexp.MustCompile(`\bclass\s+([A-Za-z_$][\w$]*)`)
+	previewUnnamed  = regexp.MustCompile(`\bclass\b`)
+	previewVariable = regexp.MustCompile(`([A-Za-z_$][\w$]*)\s*(?::[^=]*)?=\s*(?:abstract\s+)?class\b`)
+)
+
+// classNameFromPreview pulls the class identifier from a matching line when
+// the LSP location has no name field. A class without a name goes by the
+// variable it is assigned to.
+func classNameFromPreview(s string) string {
+	if m := previewClass.FindStringSubmatch(s); m != nil && m[1] != "extends" && m[1] != "implements" {
+		return m[1]
+	}
+	if m := previewVariable.FindStringSubmatch(s); m != nil {
+		return m[1]
+	}
+	if previewUnnamed.MatchString(s) {
+		return "unnamed class"
+	}
+	return ""
 }
 
 // emptyRelationText replaces the final-answer wording for an empty list. An

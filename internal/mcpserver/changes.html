@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="{{.Text.lang}}">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{{if .Title}}{{.Title}}{{else}}Changes{{end}} · codeveloce</title>
@@ -54,15 +54,31 @@ main{margin:0 20px 35px;border:1px solid var(--line);border-radius:10px}
 .bubble p{margin:6px 0 0;white-space:pre-wrap;line-height:1.7;overflow-wrap:anywhere;color:#d3cde2}
 #progress{min-width:52px;text-align:center;font:12px var(--mono)}
 #body{overflow:hidden;border-radius:0 0 10px 10px}
+#report{max-width:980px;margin:26px auto 34px;padding:0 20px;font-size:15px;line-height:1.75}
+#report h2{font-size:19px;margin:0 0 6px;font-weight:600}
+#report h3{font-size:14px;margin:20px 0 4px;font-weight:600}
+#report p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.card{border:1px solid var(--line);border-radius:12px;background:var(--panel);padding:18px 22px;margin-bottom:16px}
+.card .from{color:var(--muted);font-size:12px;margin-bottom:12px}
+.card section+section{margin-top:18px}
+.card ul,.card ol{margin:6px 0 0;padding-left:24px}
+.card li{margin:5px 0;overflow-wrap:anywhere}
+.card a{color:var(--accent);font:13px var(--mono)}
+.card li span{color:var(--muted)}
+.ok{color:var(--green)}.bad{color:var(--red)}
+#code{margin:0 22px;font-size:16px;font-weight:600}
+nav small{margin-left:7px;color:var(--accent)}
 [hidden]{display:none!important}
 @media(max-width:760px){header{padding:10px;position:static}#head{top:0}.tools{margin:0}nav{padding:8px}main{margin:0 5px}.row{font-size:11px}.num{width:29px;padding-right:4px;font-size:10px}.cell i{display:none}.comments{display:block}.bubble,.bubble.after{margin:12px 4%}.bubble.after:before{left:70%}.caption{font-size:12px}.bar{padding:8px}}
 </style>
 <header><b><span>⌘</span> codeveloce</b><span class="muted">/</span><h1>{{if .Title}}{{.Title}}{{else}}Changes{{end}}</h1>
-<div class="tools" id="guide"><button id="notes" aria-pressed="true">Notes</button><button id="prev" aria-label="Previous note">←</button><span id="progress"></span><button id="next" aria-label="Next note">→</button></div></header>
+<div class="tools" id="guide"><button id="notes" aria-pressed="true">{{.Text.notes}}</button><button id="prev" aria-label="Previous note">←</button><span id="progress"></span><button id="next" aria-label="Next note">→</button></div></header>
+<div id="report"></div>
+<h2 id="code"></h2>
 <nav aria-label="Files"></nav>
 <main>
 <div id="head"><div class="bar"><span id="path"></span><div class="stats"><span id="status"></span><span id="adds" class="add"></span><span id="dels" class="del"></span></div><button id="full">Show full file</button></div>
-<div class="labels"><span>Before · {{.Base}}</span><span>After · working tree</span></div></div>
+<div class="labels"><span>{{.Text.before}} · {{.Base}}</span><span>{{.Text.after}} · {{.Text.tree}}</span></div></div>
 <div id="body"></div>
 </main>
 <script>
@@ -74,10 +90,69 @@ const btn=(label,fn)=>{const b=make('button','',label);b.onclick=fn;return b};
 let fileIndex=0,selected=-1,annotate=true,full=false;
 const expanded=new Set();
 $('#guide').hidden=!notes.length;
+const words=report.Text,checks=report.Checks;
+function openFile(i,line){
+ selected=-1;fileIndex=i;render();history.replaceState(null,'',location.pathname+location.search);
+ const offset=$('header').offsetHeight+$('#head').offsetHeight;
+ const target=line&&[...document.querySelectorAll('#body .row')].find(r=>r.dataset.after===String(line));
+ window.scrollBy(0,(target||$('nav')).getBoundingClientRect().top-(target?offset+80:$('header').offsetHeight));
+}
 files.forEach((f,i)=>{
- const tab=btn(f.Path,()=>{selected=-1;fileIndex=i;render();history.replaceState(null,'',location.pathname+location.search);window.scrollTo(0,0)});
+ const tab=btn(f.Path,()=>openFile(i));
+ if(f.RenameOnly)tab.append(make('small','',words.renameOnly));
  $('nav').append(tab);
 });
+// The report: the agent's words and the checked facts in separate cards.
+{
+ const box=$('#report');
+ const card=from=>{const c=make('div','card');c.append(make('div','from',from));box.append(c);return c};
+ const part=(to,title,cls)=>{const s=make('section');s.append(make('h2',cls||'',title));to.append(s);return s};
+ const place=(path,line)=>{
+  const i=files.findIndex(f=>f.Path===path),label=path+(line?':'+line:'');
+  if(i<0)return make('b','',label);
+  const a=make('a','',label);a.href='#code';a.onclick=e=>{e.preventDefault();openFile(i,line)};return a;
+ };
+ const list=(to,items,draw,tag='ul')=>{
+  const ul=make(tag);to.append(ul);
+  const show=n=>items.slice(ul.children.length,n).forEach(x=>{const li=make('li');li.append(...draw(x));ul.append(li)});
+  show(8);
+  if(items.length>8){const more=btn(words.more+' ('+items.length+')',()=>{show(items.length);more.remove()});to.append(more)}
+ };
+ const ai=card(words.byAgent);
+ part(ai,words.what).append(make('p','',report.What));
+ part(ai,words.why).append(make('p','',report.Why));
+ const look=part(ai,words.look);
+ if(notes.length)list(look,notes.map((n,i)=>[n,i]),([n,i])=>{
+  const a=make('a','',n.path+':'+n.line);a.href='#note-'+(i+1);a.onclick=e=>{e.preventDefault();jump(i)};
+  return [a,document.createTextNode(' '+(n.title||n.text.split('\n')[0]))];
+ },'ol');
+ else{
+  look.append(make('p','',words.lookNone));
+  const size=f=>f.Edits.reduce((n,[a,b,c,d])=>n+b-a+d-c,0);
+  list(look,files.filter(f=>!f.RenameOnly).sort((a,b)=>size(b)-size(a)).slice(0,3),f=>[place(f.Path)]);
+ }
+ part(ai,words.unchecked).append(make('p','',report.Unchecked||words.nothing));
+ const tool=card(words.byTool);
+ const errors=checks.Errors||[],uses=checks.Uses||[],tests=checks.Tests||[],holes=checks.Incomplete||[],renames=report.Renames||[];
+ const found=f=>{
+  const name=f.reason.match(/^(?:HEAD )?(.+) \((.+):\d+\)$/);
+  return [place(f.path,f.line),make('span','',' '+(name&&!f.kind.endsWith('_error')?words.uses1+' '+name[1]+' · '+name[2]:f.reason))];
+ };
+ if(checks.Problem)part(tool,words.problem,'bad').append(make('p','',checks.Problem));
+ else{
+  if(errors.length)list(part(tool,words.errors+' · '+errors.length,'bad'),errors,found);
+  if(uses.length){const s=part(tool,words.uses+' · '+uses.length);s.append(make('p','muted',words.usesHelp));list(s,uses,found)}
+  if(!errors.length&&!uses.length&&!holes.length)part(tool,words.clean,'ok');
+  if(holes.length)list(part(tool,words.incomplete),holes,h=>[h]);
+  if(tests.length)list(part(tool,words.tests+' · '+tests.length),tests,found);
+ }
+ if(renames.length){
+  const s=part(tool,words.renames);s.append(make('p','muted',words.renamesHelp));
+  list(s,renames,g=>[make('b','',g.Before+' → '+g.After),make('span','',' · '+g.Lines+' '+words.lines+' · '+g.Files.length+' '+words.files)]);
+ }
+ if(!checks.Problem)tool.append(make('h3','muted',words.against));
+ $('#code').textContent=words.code;
+}
 function jump(i){
  if(i<0||i>=notes.length)return;
  selected=i;annotate=true;fileIndex=files.findIndex(f=>f.Path===notes[i].path);
@@ -99,10 +174,10 @@ function render(){
  const f=files[fileIndex],body=$('#body'),frag=document.createDocumentFragment();
  $('nav').childNodes.forEach((b,i)=>b.setAttribute('aria-pressed',String(i===fileIndex)));
  $('#path').textContent=f.Path;
- $('#status').textContent=({added:'Added',deleted:'Deleted',modified:'Modified'})[f.Status];
+ $('#status').textContent=words[f.Status];
  $('#adds').textContent='+'+f.Edits.reduce((n,[a,b,c,d])=>n+d-c,0);
  $('#dels').textContent='−'+f.Edits.reduce((n,[a,b])=>n+b-a,0);
- $('#full').textContent=full?'Changes only':'Show full file';
+ $('#full').textContent=full?words.only:words.full;
  $('#notes').setAttribute('aria-pressed',String(annotate));
  $('#progress').textContent=(selected+1)+' / '+notes.length;
  $('#prev').disabled=selected<=0;$('#next').disabled=selected===notes.length-1;
@@ -115,6 +190,7 @@ function render(){
  });
  function row(a,b,changed){
   const r=make('div','row'),hits=[];
+  if(b!==null)r.dataset.after=b+1;
   for(const [side,k,lines,other] of [['before',a,f.Before,f.After[b]],['after',b,f.After,f.Before[a]]]){
    if(k===null){r.append(make('div','cell blank'));continue}
    const old=side==='before',ids=pins.get(side+(k+1))||[];
@@ -134,7 +210,7 @@ function render(){
    bubble.style.setProperty("--slot",String(++slot[n.side]));
    bubble.id='note-'+(i+1);
    const top=make('div','caption');
-   top.append(btn('#'+(i+1),()=>jump(i)),make('strong','',n.title||'Note'),make('small','',(n.side==='before'?'Before':'After')+' L'+n.line));
+   top.append(btn('#'+(i+1),()=>jump(i)),make('strong','',n.title||'Note'),make('small','',words[n.side]+' L'+n.line));
    bubble.append(top,make('p','',n.text));comments.append(bubble)
   }
  }
@@ -149,7 +225,7 @@ function render(){
    const key=fileIndex+'-'+first;
    if(expanded.has(key)){for(let j=first;j<old;j++)row(j,other+j-first,false)}
    else{
-    const gap=btn('+ Show '+(old-first)+' unchanged line'+(old-first===1?'':'s'),()=>{expanded.add(key);render()});
+    const gap=btn('+ '+(old-first)+' '+words.same,()=>{expanded.add(key);render()});
     gap.className='gap';frag.append(gap);
    }
   }
@@ -173,7 +249,7 @@ document.addEventListener('keydown',e=>{
  if(e.key==='ArrowLeft')jump(selected-1);
 });
 window.addEventListener("hashchange",()=>jump(Number(location.hash.slice(6))-1));
-const initial=Number(location.hash.match(/^#note-(\d+)$/)?.[1]||1)-1;
+const initial=Number(location.hash.match(/^#note-(\d+)$/)?.[1]||0)-1;
 if(notes[initial])window.addEventListener("load",()=>requestAnimationFrame(()=>jump(initial)));else render();
 new ResizeObserver(()=>{if(innerWidth>760)$('#head').style.top=$('header').offsetHeight+'px';else $('#head').style.top='0'}).observe($('header'));
 </script></html>

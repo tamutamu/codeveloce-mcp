@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -253,6 +254,37 @@ func TestTypeORMRelationsWithoutFileWalk(t *testing.T) {
 
 // TypeORM's QueryRunner is the corpus case: tsserver also returns array-typed
 // fields and test locals. Set CODEVELOCE_TYPEORM to the repository root.
+// A class without a name of its own implements the type as well: Hono's
+// prepared-router.ts has `const X = class<T> extends RegExpRouter<T>`, which
+// the list left out.
+func TestImplementationKeepsClassExpressions(t *testing.T) {
+	engine, _ := assistEngine(t, map[string]string{
+		"tsconfig.json": `{"compilerOptions":{"strict":true},"include":["*.ts"]}`,
+		"runner.ts":     "export interface Runner {\n  run(): void\n}\nexport class Base<T> implements Runner {\n  run() {}\n}\n",
+		"unnamed.ts": "import { Base, type Runner } from './runner'\n" +
+			"export const Direct = class implements Runner {\n  run() {}\n}\n" +
+			"export function make() {\n  const Local = class<T> extends Base<T> {\n    extra = 1\n  }\n  return new Local<string>()\n}\n" +
+			"export const Named = class Inner extends Base<string> {}\n" +
+			"export default class implements Runner {\n  run() {}\n}\n",
+	}, "typescript-javascript", "typescript-language-server", "--stdio")
+	got, err := engine.Relationship(context.Background(), "find_implementations", "textDocument/implementation", "implementation", map[string]any{
+		"path": "runner.ts", "symbol_path": "Runner",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lines []int
+	for _, loc := range got["locations"].([]core.Location) {
+		if loc.Path == "unnamed.ts" {
+			lines = append(lines, loc.Range.Start.Line)
+		}
+	}
+	slices.Sort(lines)
+	if want := []int{2, 6, 11, 12}; !slices.Equal(lines, want) {
+		t.Fatalf("implementers in unnamed.ts on lines %v, want %v", lines, want)
+	}
+}
+
 func TestTypeORMQueryRunnerImplementationsAreClassesOnly(t *testing.T) {
 	root := os.Getenv("CODEVELOCE_TYPEORM")
 	if root == "" {

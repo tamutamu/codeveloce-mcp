@@ -1,0 +1,115 @@
+repo,lap,task,arm,used,passed,attempts,seconds,cost_usd,turns,mcp_calls,tools
+hono,1,hono-plain-callers,baseline,yes,True,1,9.4234,0.0708,3,0,Bash Bash
+hono,1,hono-plain-callers,mcp-warm,yes,True,1,7.3417,0.0644,3,2,mcp__codeveloce__get_incoming_calls mcp__codeveloce__find_references
+hono,1,hono-plain-callers,serena,yes,True,1,14.6899,0.0929,5,0,ToolSearch Bash Read Read
+hono,1,hono-plain-callers,serena-guided,yes,True,1,26.4397,0.0903,5,3,ToolSearch mcp__serena__initial_instructions mcp__serena__serena_repl mcp__serena__serena_repl
+hono,2,hono-plain-callers,baseline,yes,True,1,11.1332,0.0846,4,0,ToolSearch Bash Bash
+hono,2,hono-plain-callers,mcp-warm,yes,True,1,7.4175,0.0548,2,1,mcp__codeveloce__get_incoming_calls
+hono,2,hono-plain-callers,serena,yes,True,1,12.4555,0.085,4,0,Bash Bash Bash
+hono,2,hono-plain-callers,serena-guided,yes,True,1,10.7783,0.088,4,0,ToolSearch Bash Bash
+hono,1,hono-plain-contract,baseline,yes,True,1,51.331,0.1241,5,0,Bash Bash Bash Bash
+hono,1,hono-plain-contract,mcp-warm,yes,True,1,49.3264,0.1286,6,2,mcp__codeveloce__find_references Bash Bash mcp__codeveloce__check_errors Bash
+hono,1,hono-plain-contract,serena,yes,True,1,75.7622,0.1311,6,0,Bash Bash Bash Bash Bash
+hono,1,hono-plain-contract,serena-guided,yes,True,1,130.4158,0.1339,6,1,Bash Bash Bash mcp__codeveloce__check_errors Bash
+hono,2,hono-plain-contract,baseline,yes,True,1,34.962,0.12,5,0,Bash Bash Bash Bash
+hono,2,hono-plain-contract,mcp-warm,yes,True,1,26.4486,0.1233,6,1,Bash Bash Bash mcp__codeveloce__check_errors Bash
+hono,2,hono-plain-contract,serena,yes,True,1,40.3155,0.1213,5,0,Bash Bash Bash Bash
+hono,2,hono-plain-contract,serena-guided,yes,True,1,49.2672,0.1232,6,0,Bash Bash Bash Bash Bash
+hono,1,hono-plain-iface,baseline,yes,True,1,62.2219,0.1665,6,0,Bash Bash Bash Bash Bash
+hono,1,hono-plain-iface,mcp-warm,yes,True,1,50.0972,0.1673,6,1,Bash mcp__codeveloce__find_implementations Bash Bash Bash
+hono,1,hono-plain-iface,serena,yes,True,1,70.3191,0.187,8,0,Bash ToolSearch Bash Bash Bash Bash Bash
+hono,1,hono-plain-iface,serena-guided,yes,True,1,70.5001,0.1918,10,0,Bash Bash Bash Bash Bash Bash Bash Bash Bash
+hono,2,hono-plain-iface,baseline,yes,True,1,38.5788,0.1749,6,0,Bash Bash Bash Bash Bash
+hono,2,hono-plain-iface,mcp-warm,yes,True,1,40.855,0.1672,10,1,mcp__codeveloce__find_implementations Read Bash Bash Bash Bash Bash Bash Bash
+hono,2,hono-plain-iface,serena,yes,True,1,39.5532,0.1786,7,0,Bash ToolSearch Bash Bash Bash Bash
+hono,2,hono-plain-iface,serena-guided,yes,True,1,45.7451,0.1929,7,0,Bash Bash Bash Bash Bash Bash
+hono,1,hono-plain-impl,baseline,"no (machine busy, rerun)",True,1,11.3909,0.0706,4,0,Bash ToolSearch Bash
+hono,1,hono-plain-impl,baseline,yes,True,1,14.8647,0.0993,5,0,Bash ToolSearch Bash Bash
+hono,1,hono-plain-impl,mcp-warm,"no (machine busy, rerun)",True,1,16.3518,0.0884,5,1,Bash mcp__codeveloce__find_implementations Bash Bash
+hono,1,hono-plain-impl,mcp-warm,yes,True,1,15.649,0.0913,4,1,Bash mcp__codeveloce__find_implementations Bash
+hono,1,hono-plain-impl,serena,"no (machine busy, rerun)",True,1,19.0636,0.1289,7,2,Bash ToolSearch mcp__serena__initial_instructions Bash mcp__serena__serena_repl Bash
+hono,1,hono-plain-impl,serena,yes,True,1,19.2909,0.136,4,0,Bash Bash Bash
+hono,1,hono-plain-impl,serena-guided,"no (machine busy, rerun)",True,1,18.7591,0.1017,4,0,Bash Bash Bash
+hono,1,hono-plain-impl,serena-guided,yes,True,1,14.5285,0.1102,5,0,Bash ToolSearch Bash Bash
+hono,2,hono-plain-impl,baseline,yes,True,1,14.7094,0.1138,6,0,Bash ToolSearch Bash Bash Bash
+hono,2,hono-plain-impl,mcp-warm,yes,True,1,11.442,0.0879,4,1,Bash mcp__codeveloce__find_implementations Bash
+hono,2,hono-plain-impl,serena,yes,True,1,15.2263,0.1156,4,0,Bash Bash Bash
+hono,2,hono-plain-impl,serena-guided,yes,True,1,13.8962,0.1192,5,0,Bash ToolSearch Bash Bash
+hono,1,hono-plain-refs,baseline,"no (machine busy, rerun)",True,1,9.0469,0.0571,4,0,ToolSearch Bash Bash
+hono,1,hono-plain-refs,baseline,yes,True,1,12.7167,0.0627,4,0,ToolSearch Bash Bash
+hono,1,hono-plain-refs,mcp-warm,"no (machine busy, rerun)",True,1,7.3022,0.0614,2,1,mcp__codeveloce__find_references
+hono,1,hono-plain-refs,mcp-warm,yes,True,1,6.8916,0.1206,2,1,mcp__codeveloce__find_references
+hono,1,hono-plain-refs,serena,"no (machine busy, rerun)",True,1,17.6348,0.0591,3,0,Bash Bash
+hono,1,hono-plain-refs,serena,yes,True,1,14.5925,0.0593,3,0,Bash Bash
+hono,1,hono-plain-refs,serena-guided,"no (machine busy, rerun)",True,1,13.3686,0.062,4,0,ToolSearch Bash Bash
+hono,1,hono-plain-refs,serena-guided,yes,True,1,12.2363,0.0663,4,0,ToolSearch Bash Bash
+hono,2,hono-plain-refs,baseline,yes,True,1,6.8419,0.0562,4,0,ToolSearch Bash Bash
+hono,2,hono-plain-refs,mcp-warm,yes,True,1,5.5952,0.0611,2,1,mcp__codeveloce__find_references
+hono,2,hono-plain-refs,serena,yes,True,1,10.6591,0.0599,3,0,Bash Bash
+hono,2,hono-plain-refs,serena-guided,yes,True,1,9.6679,0.0574,3,0,Bash Bash
+hono,1,hono-plain-rename,baseline,"no (machine busy, rerun)",True,1,22.5274,0.0752,4,0,Bash Bash Bash
+hono,1,hono-plain-rename,baseline,yes,True,1,78.3721,0.0749,4,0,Bash Bash Bash
+hono,1,hono-plain-rename,mcp-warm,"no (machine busy, rerun)",True,1,21.4188,0.0753,5,1,ToolSearch mcp__codeveloce__rename_symbol Bash Bash
+hono,1,hono-plain-rename,mcp-warm,yes,True,1,18.8452,0.0723,4,1,mcp__codeveloce__rename_symbol Bash Bash
+hono,1,hono-plain-rename,serena,"no (machine busy, rerun)",True,1,87.9022,0.0778,5,0,Bash Bash Bash Bash
+hono,1,hono-plain-rename,serena,yes,True,1,39.6326,0.0823,5,0,Bash Bash Bash Bash
+hono,1,hono-plain-rename,serena-guided,"no (machine busy, rerun)",True,1,52.8518,0.0771,4,0,Bash Bash Bash
+hono,1,hono-plain-rename,serena-guided,yes,True,1,22.5734,0.0707,3,0,Bash Bash
+hono,2,hono-plain-rename,baseline,yes,True,1,36.2083,0.0753,4,0,Bash Bash Bash
+hono,2,hono-plain-rename,mcp-warm,yes,True,1,16.9322,0.0895,6,2,Bash mcp__codeveloce__rename_symbol Bash mcp__codeveloce__check_errors Bash
+hono,2,hono-plain-rename,serena,yes,True,1,22.3411,0.0756,5,0,Bash Bash Bash Bash
+hono,2,hono-plain-rename,serena-guided,yes,True,1,37.4645,0.0722,4,0,Bash Bash Bash
+hono,1,hono-plain-symptom,baseline,yes,True,1,201.955,0.088,7,0,Bash Read Bash Edit Bash Bash
+hono,1,hono-plain-symptom,mcp-warm,yes,True,1,65.8805,0.096,4,0,Bash Bash Bash
+hono,1,hono-plain-symptom,serena,yes,True,1,59.6961,0.101,6,0,Bash Read Edit Bash Bash
+hono,1,hono-plain-symptom,serena-guided,yes,True,1,32.781,0.0669,4,0,Bash Bash Bash
+hono,2,hono-plain-symptom,baseline,yes,True,1,22.7041,0.0869,4,0,Bash Bash Bash
+hono,2,hono-plain-symptom,mcp-warm,yes,True,1,21.5963,0.0927,4,0,Bash Bash Bash
+hono,2,hono-plain-symptom,serena,yes,True,1,23.7898,0.0831,5,0,Bash Read Bash Bash
+hono,2,hono-plain-symptom,serena-guided,yes,True,1,73.5788,0.0942,5,0,Bash Read Bash Bash
+hugo,1,bug-sanitize,baseline,yes,True,1,34.4326,0.0671,6,0,Bash Read Read Edit Bash
+hugo,1,bug-sanitize,mcp-warm,yes,True,1,39.0402,0.0733,6,0,Bash Read Read Edit Bash
+hugo,1,bug-sanitize,serena,yes,True,1,33.5324,0.067,6,0,Bash Read Read Edit Bash
+hugo,1,bug-sanitize,serena-guided,yes,True,1,30.2404,0.0581,3,0,Bash Bash
+hugo,2,bug-sanitize,serena,yes,True,1,33.1113,0.0544,3,0,Bash Bash
+hugo,2,bug-sanitize,serena-guided,yes,True,1,26.8862,0.0554,3,0,Bash Bash
+hugo,1,callers-lang,baseline,yes,True,1,15.5185,0.0748,5,0,ToolSearch Bash Bash Bash
+hugo,1,callers-lang,mcp-warm,yes,True,1,13.6934,0.0696,3,1,mcp__codeveloce__find_references Bash
+hugo,1,callers-lang,serena,yes,True,1,19.8068,0.0738,4,0,Bash Bash Bash
+hugo,1,callers-lang,serena-guided,yes,True,1,24.3407,0.1401,11,5,Bash ToolSearch ToolSearch mcp__serena__initial_instructions ToolSearch mcp__serena__serena_repl mcp__serena__serena_repl mcp__serena__serena_repl mcp__serena__serena_repl Bash
+hugo,2,callers-lang,baseline,yes,True,1,15.9051,0.1305,5,0,Bash ToolSearch Bash Bash
+hugo,2,callers-lang,mcp-warm,yes,True,1,8.2238,0.0573,2,1,mcp__codeveloce__get_incoming_calls
+hugo,2,callers-lang,serena,yes,True,1,18.0137,0.0771,5,0,Bash Bash Bash Bash
+hugo,2,callers-lang,serena-guided,yes,True,1,27.6617,0.0819,4,0,ToolSearch Bash Bash
+hugo,1,impl-permalinker,baseline,yes,True,1,30.2226,0.0809,4,0,Bash ToolSearch Bash
+hugo,1,impl-permalinker,mcp-warm,yes,True,1,14.3152,0.0904,4,1,mcp__codeveloce__find_implementations Read Bash
+hugo,1,impl-permalinker,serena,yes,True,1,31.379,0.0818,4,1,Bash mcp__codeveloce__find_implementations Bash
+hugo,1,impl-permalinker,serena-guided,yes,True,1,29.1265,0.109,7,0,Bash Bash Bash Bash Bash Bash
+hugo,2,impl-permalinker,baseline,yes,True,1,127.0709,0.0841,5,0,Bash ToolSearch Bash Bash
+hugo,2,impl-permalinker,mcp-warm,yes,True,1,17.7707,0.1045,4,1,mcp__codeveloce__find_implementations Bash Bash
+hugo,2,impl-permalinker,serena,yes,True,1,28.2931,0.0878,5,0,Bash ToolSearch Bash Bash
+hugo,2,impl-permalinker,serena-guided,yes,True,1,138.4953,0.0897,7,0,ToolSearch Bash Bash ToolSearch TaskStop Bash
+hugo,1,refs-getorcreate,baseline,yes,True,1,14.8871,0.0804,3,0,Bash Bash
+hugo,1,refs-getorcreate,mcp-warm,yes,True,1,7.7523,0.0731,2,1,mcp__codeveloce__find_references
+hugo,1,refs-getorcreate,serena,yes,True,1,15.6118,0.1167,4,0,Bash ToolSearch Bash
+hugo,1,refs-getorcreate,serena-guided,yes,True,1,14.0331,0.0835,4,0,ToolSearch Bash Bash
+hugo,2,refs-getorcreate,baseline,yes,True,1,14.7225,0.0851,4,0,Bash ToolSearch Bash
+hugo,2,refs-getorcreate,mcp-warm,yes,True,1,7.5282,0.0726,2,1,mcp__codeveloce__find_references
+hugo,2,refs-getorcreate,serena,yes,True,1,12.3899,0.0807,3,0,Bash Bash
+hugo,2,refs-getorcreate,serena-guided,yes,True,1,25.3309,0.149,8,5,ToolSearch Bash mcp__serena__initial_instructions mcp__serena__serena_repl mcp__serena__serena_repl mcp__serena__serena_repl mcp__serena__serena_repl
+hugo,1,rename-method-plain,baseline,yes,True,1,282.4876,0.1318,7,0,Bash ToolSearch Bash Bash Bash Bash
+hugo,1,rename-method-plain,mcp-warm,yes,True,1,140.2872,0.1135,7,2,Bash mcp__codeveloce__rename_symbol mcp__codeveloce__check_errors Bash Bash Bash
+hugo,1,rename-method-plain,serena,yes,True,1,199.1868,0.1256,4,0,Bash Bash Bash
+hugo,1,rename-method-plain,serena-guided,yes,True,1,210.7247,0.1635,11,6,Bash ToolSearch mcp__serena__initial_instructions mcp__serena__serena_repl mcp__serena__serena_repl mcp__serena__serena_repl mcp__serena__serena_repl mcp__serena__serena_repl Bash Bash
+hugo,2,rename-method-plain,baseline,yes,True,1,215.159,0.1154,6,0,Bash ToolSearch Bash Bash Bash
+hugo,2,rename-method-plain,mcp-warm,yes,True,1,62.3306,0.081,5,3,mcp__codeveloce__search_symbols mcp__codeveloce__rename_symbol mcp__codeveloce__check_errors Bash
+hugo,2,rename-method-plain,serena,yes,True,1,184.2348,0.099,4,0,Bash Bash Bash
+hugo,2,rename-method-plain,serena-guided,yes,True,1,183.9041,0.1644,9,4,Bash ToolSearch mcp__serena__initial_instructions mcp__serena__serena_repl mcp__serena__serena_repl mcp__serena__serena_repl Bash Bash
+hugo,1,signature-firstupper,baseline,yes,True,1,30.5005,0.0676,3,0,Bash Bash
+hugo,1,signature-firstupper,mcp-warm,yes,True,1,34.3355,0.0859,5,1,Bash Bash mcp__codeveloce__check_errors Bash
+hugo,1,signature-firstupper,serena,yes,True,1,50.7667,0.0939,4,0,Bash Bash Bash
+hugo,1,signature-firstupper,serena-guided,yes,True,1,33.7935,0.0771,4,0,Bash Bash Bash
+hugo,2,signature-firstupper,baseline,yes,True,1,26.5203,0.0666,3,0,Bash Bash
+hugo,2,signature-firstupper,mcp-warm,yes,True,1,23.6799,0.086,5,1,Bash Bash Bash mcp__codeveloce__check_errors
+hugo,2,signature-firstupper,serena,yes,True,1,112.6625,0.1079,5,0,Bash Bash Bash Bash
+hugo,2,signature-firstupper,serena-guided,yes,True,1,49.4133,0.086,5,0,Bash Read Read Bash

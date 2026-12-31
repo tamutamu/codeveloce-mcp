@@ -202,15 +202,21 @@ func (e *Engine) changedExports(ctx context.Context, changed []string, imported 
 	if len(files) == 0 {
 		return out, true
 	}
-	args := []string{"-C", root, "diff", "-U0", "--no-color", "--no-ext-diff", "HEAD", "--"}
-	for _, f := range files {
-		args = append(args, f.rel)
+	rels := make([]string, len(files))
+	for i, f := range files {
+		rels[i] = f.rel
 	}
-	diff, err := exec.CommandContext(ctx, "git", args...).Output()
+	oldRanges, curRanges, err := diffRanges(ctx, root, rels...)
 	if err != nil {
 		return nil, false
 	}
-	oldRanges, curRanges := parseDiffHunks(diff)
+	for _, f := range files {
+		if len(oldRanges[f.rel])+len(curRanges[f.rel]) == 0 {
+			// Listed as changed, yet without a changed line: do not take it
+			// for a file that kept its types.
+			changes[f.rel].all = true
+		}
+	}
 	committed, current := map[string][]byte{}, map[string][]byte{}
 	for _, f := range files {
 		text, err := exec.CommandContext(ctx, "git", "-C", root, "show", "HEAD:./"+f.rel).Output()

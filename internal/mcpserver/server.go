@@ -456,7 +456,8 @@ func definitions() []definition {
 			}
 			// check_errors briefly shows the servers the committed content
 			// of the changed files; no other tool may read through that.
-			if name != "check_errors" && name != "review_changes" && !(name == "rename_symbol" && in["uses_only"] == true) && e != nil {
+			// visualize_changes runs a review, which takes the lock itself.
+			if name != "check_errors" && name != "review_changes" && name != "visualize_changes" && !(name == "rename_symbol" && in["uses_only"] == true) && e != nil {
 				e.OverlayMu.RLock()
 				defer e.OverlayMu.RUnlock()
 			}
@@ -535,7 +536,7 @@ func definitions() []definition {
 		}),
 	}
 	store := new(changeStore)
-	return append(catalog, visualizationDefinition(catalog), wrap("visualize_changes", "Before edits pass paths for a snapshot. After edits pass base=snapshot ID, output=.html and notes from chat (default after). Or base=HEAD with paths.", store.run, changeSchema()))
+	return append(catalog, visualizationDefinition(catalog), wrap("visualize_changes", "Report edits to people. Before edits: paths for a snapshot. After: base=snapshot (or HEAD, paths), output .html, what, why, unchecked, key-line notes.", store.run, changeSchema()))
 }
 
 // argumentExamples fill the example call of a missing-argument error.

@@ -241,12 +241,11 @@ func (e *Engine) reviewable(rel string) bool {
 // diff reads the line ranges the change touched on each side. ok is false
 // when there is no HEAD to compare with.
 func (r *reviewReport) diff(ctx context.Context) (old, cur map[string][]lineRange, ok bool) {
-	out, err := gitOutput(ctx, r.root, "-c", "core.quotePath=false", "diff", "-U0", "--no-color", "--no-ext-diff", "--relative", "--no-renames", "HEAD", "--")
+	old, cur, err := diffRanges(ctx, r.root)
 	if err != nil {
 		r.warn("HEAD unavailable; every declaration of the changed files is treated as new")
 		return nil, nil, false
 	}
-	old, cur = parseDiffHunks(out)
 	return old, cur, true
 }
 

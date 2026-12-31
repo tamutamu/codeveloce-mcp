@@ -16,7 +16,8 @@ The lsp arm is Claude Code's built-in LSP tool with the official plugin's
 server config (docs/benchmarks/lsp-plugins, loaded with --plugin-dir). The
 serena arm is Serena set up as its documentation says for Claude Code
 (--context claude-code, one project), with the project indexed before the
-session; COMPARE_SERENA names its executable. A (lap, task, arm) that already
+session; COMPARE_SERENA names its executable. serena-guided adds the sentence
+its client page recommends, as the mcp arms get their usage block. A (lap, task, arm) that already
 has a result CSV is skipped, so a stopped run resumes.
 
   COMPARE_MCP=/path/to/codeveloce-mcp python3 docs/benchmarks/compare_claude.py \
@@ -27,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
 import os
 import shutil
@@ -38,7 +40,7 @@ import time
 from pathlib import Path
 
 os.environ.setdefault("COMPARE_CORPUS", "hono")
-os.environ.setdefault("CLAUDE_AB_OUTPUT", str(Path.home() / ".local/share/codeveloce-ab/claude-v1"))
+os.environ.setdefault("CLAUDE_AB_OUTPUT", str(Path.home() / ".local/share/agent-ab/claude-v1"))
 os.environ["SESSION_OUTPUT"] = os.environ["CLAUDE_AB_OUTPUT"]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import compare_session as cs  # noqa: E402
@@ -62,6 +64,10 @@ MCP_ARGS = os.environ.get("COMPARE_MCP_ARGS", "--result-format readable").split(
 # (in the marketplace entry); a local copy loads without user settings.
 LSP_PLUGIN = Path(__file__).resolve().parent / "lsp-plugins" / {"typeorm": "typescript-lsp", "hono": "typescript-lsp", "hugo": "gopls-lsp", "fastapi": "pyright-lsp"}[cs.CORPUS]
 SERENA_BIN = os.environ.get("COMPARE_SERENA", "serena")
+SERENA_LANGUAGE = {"typeorm": "typescript", "hono": "typescript", "hugo": "go", "fastapi": "python"}[cs.CORPUS]
+# Serena's client page: "ask the agent to activate your project and read
+# Serena's initial instructions". --project already activates it.
+SERENA_GUIDANCE = "The project is activated in Serena. Read Serena's initial instructions and use its symbolic tools for semantic code retrieval and refactoring."
 MAX_ATTEMPTS = 3
 RETRY_PROMPT = "That is not correct yet. Look again and fix it."
 FIELDS = ["lap", "task", "arm", "attempts", "passed", "seconds", "api_seconds", "turns", "input_tokens",
@@ -120,7 +126,8 @@ def index_serena(work: Path) -> float:
     exclude.parent.mkdir(exist_ok=True)
     with exclude.open("a") as f:
         f.write("\n.serena/\n")
-    subprocess.run([SERENA_BIN, "project", "index", "--log-level", "ERROR", str(work)], cwd=work, env=serena_env(),
+    # Without --ls it asks which of the detected servers to enable.
+    subprocess.run([SERENA_BIN, "project", "index", "--ls", SERENA_LANGUAGE, "--log-level", "ERROR", str(work)], cwd=work, env=serena_env(),
                    stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=600, check=True)
     return time.monotonic() - start
 
@@ -173,7 +180,7 @@ def run_claude(work: Path, arm: str, prompt: str, model: str, timeout: int, log:
         servers["codeveloce"] = {"command": MCP_BIN, "args": ["--workspace", str(work), *MCP_ARGS]}
     elif arm == "mcp-warm":
         servers["codeveloce"] = {"command": MCP_BIN, "args": ["--workspace", str(work), "--result-format", "readable", "--shared"]}
-    elif arm == "serena":
+    elif arm in ("serena", "serena-guided"):
         env = serena_env()
         servers["serena"] = {"command": SERENA_BIN, "args": ["start-mcp-server", "--context", "claude-code", "--project", str(work),
                                                              "--enable-web-dashboard", "false"],
@@ -183,6 +190,8 @@ def run_claude(work: Path, arm: str, prompt: str, model: str, timeout: int, log:
             "--dangerously-skip-permissions"]
     if arm in ("mcp", "mcp-warm") and not os.environ.get("COMPARE_NO_GUIDANCE"):
         argv += ["--append-system-prompt", guidance()]
+    elif arm == "serena-guided":
+        argv += ["--append-system-prompt", SERENA_GUIDANCE]
     elif arm == "lsp":
         argv += ["--plugin-dir", str(LSP_PLUGIN)]
     if resume:
@@ -241,7 +250,10 @@ def run_claude(work: Path, arm: str, prompt: str, model: str, timeout: int, log:
 
 def run_one(task_id: str, lap: int, arm: str, model: str, timeout: int) -> dict:
     name = f"lap{lap}-{task_id}-{arm}"
-    work, base = cs.make_workspace(name, arm, claude=True)
+    # The agent sees its working directory. A path naming the arm or the
+    # product made the baseline search for codeveloce tools (31 December), so
+    # keep CLAUDE_AB_OUTPUT neutral as well.
+    work, base = cs.make_workspace("s" + hashlib.sha256(name.encode()).hexdigest()[:10], arm, claude=True)
     # Claude Code reads CLAUDE.md, not the AGENTS.md the workspace already has.
     agents = work / "AGENTS.md"
     (work / "CLAUDE.md").write_text(agents.read_text() if agents.exists() else "")
@@ -262,7 +274,7 @@ def run_one(task_id: str, lap: int, arm: str, model: str, timeout: int) -> dict:
         cs.setup_task(task_id, work, base)
         if arm == "mcp-warm":
             print(f"  warmed daemon in {warm_daemon(work):.1f}s", flush=True)
-        elif arm == "serena":
+        elif arm in ("serena", "serena-guided"):
             print(f"  indexed for Serena in {index_serena(work):.1f}s", flush=True)
         prompt = m.TASKS[task_id]["prompt"]
         while attempts < MAX_ATTEMPTS:
@@ -334,6 +346,8 @@ def main() -> None:
     if args.summary:
         summarize()
         return
+    if any(word in str(OUT).lower() for word in ("codeveloce", "serena", "lsp", "mcp")):
+        raise SystemExit(f"CLAUDE_AB_OUTPUT is visible to the agent; use a path that names no tool: {OUT}")
     for t in args.tasks:
         if t not in m.TASKS:
             raise SystemExit(f"unknown task {t}")
