@@ -57,7 +57,7 @@ func TestVisualizeChanges(t *testing.T) {
 	if def.call == nil {
 		t.Fatal("missing visualize_changes")
 	}
-	args := map[string]any{"base": "HEAD", "paths": []string{"a b.go", "created", "deleted"}, "output": "demo.html", "notes": []map[string]any{
+	args := map[string]any{"base": "HEAD", "paths": []string{"a b.go", "created", "deleted"}, "output": "demo.html", "what": "w", "why": "y", "notes": []map[string]any{
 		{"path": "a b.go", "line": 3, "text": "choice </script><script>oops()</script>"},
 		{"path": "deleted", "side": "before", "line": 1, "text": "removed"},
 	}}
@@ -126,7 +126,7 @@ func TestVisualizeChangesTurn(t *testing.T) {
 	write("turn one\n")
 	second := snapshot()
 	write("turn two\n")
-	args := map[string]any{"base": second, "output": "two.html"}
+	args := map[string]any{"base": second, "output": "two.html", "what": "w", "why": "y"}
 	if _, err := store.run(ctx, engine, args); err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +187,7 @@ func TestChangeReportInterfaceIsEnglish(t *testing.T) {
 	if err := os.WriteFile(file, []byte("new\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	args := map[string]any{"base": snap["snapshot"], "output": "out.html", "notes": []map[string]any{{"path": "work.go", "line": 1, "text": "why"}}}
+	args := map[string]any{"base": snap["snapshot"], "what": "w", "why": "y", "output": "out.html", "notes": []map[string]any{{"path": "work.go", "line": 1, "text": "why"}}}
 	if _, err := store.run(ctx, engine, args); err != nil {
 		t.Fatal(err)
 	}

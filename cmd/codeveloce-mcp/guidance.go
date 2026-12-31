@@ -42,7 +42,7 @@ After edits, check_errors also reports changes to recent answers in this connect
 
 Also available: refactor(path) lists compiler quick fixes such as implementing an interface. For interactive HTML architecture, call, data-flow or impact graphs requested by the user, use visualize_code(view, path, symbol_path, output).
 
-For a turn-by-turn HTML comparison, call visualize_changes(paths) before editing, including planned new files. In the same session, pass the returned snapshot ID as base with output and notes summarizing the decisions at specific lines. Use base="HEAD" with paths only for a Git comparison.
+When the user wants a report of your changes, call visualize_changes(base="HEAD", paths, output, what, why, unchecked, notes) after editing: plain words in the user's language, what you decided against, what you did not verify, and notes on the few lines a person should read. It adds the errors and unchanged uses it finds; fix those first. For a report of one turn only, call visualize_changes(paths) before editing and pass the returned snapshot ID as base.
 
 Do not use these tools to explore code broadly or file by file during an edit you can make by reading: rg and reading the files are faster there. When debugging, follow_definition is the one to use once you know which call misbehaves.
 ` + guidanceEnd + "\n"

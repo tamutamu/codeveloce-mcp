@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **`visualize_changes` now writes a report for people, not only a diff.** The page opens with what the agent did, why, where to look and what it did not verify, and shows apart from that what codeveloce checked: compile errors, uses left unchanged, related tests, and lines on which only a name changed. `what` and `why` are required to write the page. Headings are Japanese when the text is.
+
 ## [0.21.2] - 2026-12-28
 
 ### Fixed

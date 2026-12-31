@@ -56,20 +56,28 @@ type changeFile struct {
 	Before, After []string
 	// Zero-based half-open line ranges in both snapshots.
 	Edits [][4]int
+	// RenameOnly: every changed line only replaces one name (groupRenames).
+	RenameOnly bool
 }
 type changeReport struct {
 	Base, Title string
-	Files       []changeFile
-	Notes       []changeNote
+	// Written by the agent.
+	What, Why, Unchecked string
+	Files                []changeFile
+	Notes                []changeNote
+	// Found by codeveloce.
+	Checks  changeChecks
+	Renames []renameGroup
+	Text    map[string]string // the page's own words, in the reader's language
 }
 
 func changeSchema() map[string]any {
 	str := map[string]any{"type": "string"}
 	return map[string]any{
 		"paths": map[string]any{"type": "array", "items": str},
-		"base":  str, "output": str, "title": str,
+		"base":  str, "output": str, "title": str, "what": str, "why": str, "unchecked": str,
 		"notes": map[string]any{"type": "array", "items": leanSchema(map[string]any{
-			"path": str, "line": leanInt("1-based"), "side": map[string]any{"type": "string", "enum": []string{"before", "after"}}, "title": str, "text": str,
+			"path": str, "line": map[string]any{"type": "integer"}, "side": map[string]any{"type": "string", "enum": []string{"before", "after"}}, "title": str, "text": str,
 		}, "path", "line", "text")},
 	}
 }
@@ -78,10 +86,12 @@ func (s *changeStore) run(ctx context.Context, e *tools.Engine, in map[string]an
 	var args struct {
 		Paths               []string
 		Base, Output, Title string
+		What, Why           string
+		Unchecked           string
 		Notes               []changeNote
 	}
 	raw, err := json.Marshal(in)
-	if err != nil || json.Unmarshal(raw, &args) != nil || len(args.Notes) > 100 || len(args.Title) > 300 {
+	if err != nil || json.Unmarshal(raw, &args) != nil || len(args.Notes) > 100 || len(args.Title) > 300 || len(args.What)+len(args.Why)+len(args.Unchecked) > 20000 {
 		return nil, core.NewError(core.InvalidArgument, "invalid change report arguments")
 	}
 	root := e.WS.Root()
@@ -111,11 +121,13 @@ func (s *changeStore) run(ctx context.Context, e *tools.Engine, in map[string]an
 		return nil, core.NewError(core.InvalidArgument, "select 1 to 40 workspace files")
 	}
 	if args.Base == "" {
-		if args.Output != "" || len(args.Notes) > 0 || args.Title != "" {
+		if args.Output != "" || len(args.Notes) > 0 || args.Title != "" || args.What+args.Why+args.Unchecked != "" {
 			return nil, core.NewError(core.InvalidArgument, "use base=<snapshot ID> or base=HEAD to create HTML")
 		}
 	} else if !filepath.IsLocal(args.Output) || !strings.EqualFold(filepath.Ext(args.Output), ".html") {
 		return nil, core.NewError(core.InvalidPath, "output must be a new workspace-relative .html file")
+	} else if strings.TrimSpace(args.What) == "" || strings.TrimSpace(args.Why) == "" {
+		return nil, core.NewError(core.InvalidArgument, "pass what (what you changed, in plain words) and why (the reason, and what you decided against) in the user's language, and unchecked for what you did not verify")
 	}
 	current, err := readChangeSources(root, args.Paths)
 	if err != nil {
@@ -131,6 +143,7 @@ func (s *changeStore) run(ctx context.Context, e *tools.Engine, in map[string]an
 		s.mu.Unlock()
 		return map[string]any{"snapshot": id, "files": len(current)}, nil
 	}
+	whole := ctx
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	if args.Base == "HEAD" {
@@ -153,7 +166,7 @@ func (s *changeStore) run(ctx context.Context, e *tools.Engine, in map[string]an
 			before = append(before, old)
 		}
 	}
-	report := changeReport{Base: label, Title: args.Title, Notes: args.Notes}
+	report := changeReport{Base: label, Title: args.Title, What: args.What, Why: args.Why, Unchecked: args.Unchecked, Notes: args.Notes}
 	tmp, err := os.MkdirTemp("", "codeveloce-compare-")
 	if err != nil {
 		return nil, err
@@ -203,6 +216,9 @@ func (s *changeStore) run(ctx context.Context, e *tools.Engine, in map[string]an
 			return nil, core.NewError(core.InvalidArgument, fmt.Sprintf("note %d needs a changed path, an existing line on that side and short text", i+1))
 		}
 	}
+	report.Text = reportText(args.What + args.Why)
+	report.Renames = groupRenames(report.Files)
+	report.Checks = reviewReportedFiles(whole, e, report.Files)
 	var buf bytes.Buffer
 	if err := changesTemplate.Execute(&buf, report); err != nil {
 		return nil, err
@@ -210,7 +226,7 @@ func (s *changeStore) run(ctx context.Context, e *tools.Engine, in map[string]an
 	if err := saveHTML(root, args.Output, buf.Bytes()); err != nil {
 		return nil, err
 	}
-	return map[string]any{"output": args.Output, "base": label, "files": len(report.Files), "notes": len(report.Notes)}, nil
+	return map[string]any{"output": args.Output, "base": label, "files": len(report.Files), "notes": len(report.Notes), "checks": report.Checks.summary()}, nil
 }
 
 func readChangeSources(workspace string, paths []string) ([]changeSource, error) {
